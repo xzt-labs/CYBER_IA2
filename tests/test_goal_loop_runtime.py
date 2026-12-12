@@ -55,7 +55,7 @@ class GoalLoopRuntimeTests(unittest.TestCase):
                 success_criteria={"health_endpoint": "HTTP 200"},
                 constraints=["Only authorized service operations"],
             )
-            self.assertEqual(result["status"], "succeeded")
+            self.assertEqual(result["status"], "succeeded", result)
             self.assertEqual(result["iteration"], 2)
             self.assertIn("Verified by independent health probe", result["final_report"])
             self.assertEqual(len(planner.calls), 1)
