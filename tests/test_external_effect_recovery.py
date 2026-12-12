@@ -50,7 +50,6 @@ class ExternalEffectRecoveryTests(unittest.TestCase):
             "status": "accepted",
         }
         child = r"""
-import hashlib
 import json
 import os
 import sqlite3
@@ -120,8 +119,8 @@ run_task(task, SimulatedExternalService(), checkpoint_root=checkpoint_root)
         )
         self.assertEqual(crashed.returncode, 76, crashed.stderr)
 
-        # A separate verifier process boundary reads the service's durable
-        # operation record; it does not trust the crashed executor's memory.
+        # A separate verifier boundary reads the service's durable operation
+        # record after the executor process has terminated.
         class ExternalServiceVerifier:
             verifier_id = "simulated-service-readonly-record-v1"
 
