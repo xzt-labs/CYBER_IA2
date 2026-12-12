@@ -20,7 +20,7 @@ MAX_OUTPUT_CHARS = 16_000
 DEFAULT_TIMEOUT = 8
 SAFE_PATH_DIRS = ("/usr/sbin", "/usr/bin", "/sbin", "/bin")
 SAFE_PATH = ":".join(SAFE_PATH_DIRS)
-GATEWAY_PATTERN = re.compile(r"(?m)^default\\s+via\\s+(\\S+)(?:\\s|$)")
+GATEWAY_PATTERN = re.compile(r"(?m)^default\s+via\s+(\S+)(?:\s|$)")
 
 SNAPSHOT_COMMANDS = {
     "interfaces": ["ip", "-brief", "link"],
