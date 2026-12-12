@@ -50,3 +50,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_cold_end_to_end.py' -v
       - name: Autonomous goal loop tests
         run: python -m unittest discover -s tests -p 'test_autonomous_goal_loop.py' -v
+      - name: Goal loop runtime adapter tests
+        run: python -m unittest discover -s tests -p 'test_goal_loop_runtime.py' -v
