@@ -124,8 +124,9 @@ class AutonomousGoalLoop:
         if state.get("status") in TERMINAL:
             raise GoalLoopError("El ciclo ya alcanzó un estado terminal.")
         # A process crash during an action leaves its result uncertain. Never replay it.
-        if state.get("phase") == "action_inflight":
+        if state.get("inflight_step"):
             state["status"] = "blocked"
+            state["phase"] = "reconciliation_required"
             state["stop_reason"] = "inflight_action_requires_reconciliation"
             self._record(state, "blocked", "goal_loop.resume", {
                 "reason": state["stop_reason"], "step": state.get("inflight_step"),
