@@ -160,12 +160,24 @@ class AutonomousGoalLoop:
     def _record(self, state, status, tool, evidence):
         if self.ledger is None:
             return
+        # The ledger stores execution lifecycle states, while the goal loop has
+        # richer terminal states. Preserve the latter as metadata instead of
+        # passing unsupported values into the ledger's strict status contract.
+        if status in {"blocked", "exhausted"}:
+            ledger_status = (
+                "timeout"
+                if status == "exhausted" and state.get("stop_reason") == "wall_time_limit"
+                else "failed"
+            )
+        else:
+            ledger_status = status
         self.ledger.append(
             namespace="cyber_ia2.goal_loop", task=state["objective"],
-            status=status, tool=tool, evidence=_json_safe(evidence),
+            status=ledger_status, tool=tool, evidence=_json_safe(evidence),
             duration_ms=0, model="goal-loop-controller",
             metadata={"task_id": state["task_id"], "iteration": state["iteration"],
-                      "phase": state["phase"]},
+                      "phase": state["phase"], "goal_status": status,
+                      "stop_reason": state.get("stop_reason")},
         )
 
     def _expired(self, state):
