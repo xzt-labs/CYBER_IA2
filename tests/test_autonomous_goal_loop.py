@@ -165,6 +165,67 @@ class AutonomousGoalLoopTests(unittest.TestCase):
         self.assertEqual(second["stop_reason"], "inflight_action_requires_reconciliation")
         self.assertEqual(calls, [])
 
+    def test_planner_timeout_closes_as_blocked_and_ledger_remains_valid(self):
+        def planner(*_):
+            raise TimeoutError("simulated Ollama timeout")
+
+        loop = AutonomousGoalLoop(
+            planner=planner,
+            executor=lambda *_: {"status": "completed"},
+            verifier=lambda *_: {"verified": True, "verifier_id": "independent-v1",
+                                 "evidence": {"probe": "ok"}},
+            investigator=lambda *_: {"findings": ["unused"], "plan": [{"id": "retry"}]},
+            ledger=self.ledger,
+            checkpoint_root=self.root / "checkpoints",
+        )
+
+        result = loop.start(
+            "goal-loop-planner-timeout",
+            "Diagnose a test target",
+            success_criteria={"target": "available"},
+        )
+
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["stop_reason"], "planning_failed:TimeoutError")
+        verification = self.ledger.verify()
+        self.assertTrue(verification["valid"], verification)
+        import sqlite3
+        with sqlite3.connect(self.ledger.path) as db:
+            row = db.execute(
+                "SELECT status, metadata FROM execution_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row[0], "failed")
+        metadata = __import__("json").loads(row[1])
+        self.assertEqual(metadata["goal_status"], "blocked")
+        self.assertEqual(metadata["stop_reason"], "planning_failed:TimeoutError")
+
+    def test_wall_time_exhaustion_is_recorded_as_timeout(self):
+        loop = AutonomousGoalLoop(
+            planner=lambda *_: {"plan": [{"id": "never-run"}]},
+            executor=lambda *_: {"status": "completed"},
+            verifier=lambda *_: {"verified": False, "verifier_id": "independent-v1",
+                                 "evidence": {"probe": "not-run"}},
+            investigator=lambda *_: {"findings": ["unused"], "plan": [{"id": "retry"}]},
+            ledger=self.ledger,
+            checkpoint_root=self.root / "checkpoints",
+            max_wall_seconds=0.000001,
+        )
+        result = loop.start(
+            "goal-loop-wall-timeout",
+            "Finish within a tiny budget",
+            success_criteria={"target": "done"},
+        )
+        self.assertEqual(result["status"], "exhausted")
+        self.assertEqual(result["stop_reason"], "wall_time_limit")
+        self.assertTrue(self.ledger.verify()["valid"])
+        import sqlite3
+        with sqlite3.connect(self.ledger.path) as db:
+            row = db.execute(
+                "SELECT status, metadata FROM execution_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row[0], "timeout")
+        self.assertEqual(__import__("json").loads(row[1])["goal_status"], "exhausted")
+
     def test_requires_explicit_success_criteria(self):
         loop = AutonomousGoalLoop(
             planner=lambda *_: {}, executor=lambda *_: {},
