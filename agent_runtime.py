@@ -1,4 +1,4 @@
-"""Composition root for an Ollama-backed agent with local workspace tools."""
+"""Composition root for an Ollama-backed agent with bounded local tools."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,6 +6,7 @@ from typing import Iterable
 
 from agent_executor import ToolEnabledAgentExecutor
 from execution_ledger import ExecutionLedger
+from network_diagnostics import register_network_diagnostic_tools
 from ollama_gateway import OllamaGateway
 from tool_runtime import ToolRegistry, ToolRuntime
 from workspace_tools import register_workspace_tools
@@ -17,6 +18,8 @@ def build_ollama_workspace_agent(
     workspace: str | Path,
     *,
     allowed_tool_agents: Iterable[str] | None = None,
+    include_network_diagnostics: bool = False,
+    include_external_network_probes: bool = False,
     base_url: str = "http://127.0.0.1:11434",
     timeout: float = 120.0,
     max_model_turns: int = 6,
@@ -25,7 +28,7 @@ def build_ollama_workspace_agent(
     ledger: ExecutionLedger | None = None,
     ledger_path: str | Path | None = None,
 ) -> ToolEnabledAgentExecutor:
-    """Build an agent whose model can access only bounded workspace/Git tools."""
+    """Build an agent with bounded workspace/Git tools and opt-in network tools."""
     if not isinstance(agent_id, str) or not agent_id.strip():
         raise ValueError("agent_id is required.")
     authorized = set(allowed_tool_agents or {agent_id})
@@ -33,6 +36,11 @@ def build_ollama_workspace_agent(
         raise ValueError("The designated agent must be included in allowed_tool_agents.")
     registry = ToolRegistry()
     register_workspace_tools(registry, workspace, authorized)
+    if include_network_diagnostics or include_external_network_probes:
+        register_network_diagnostic_tools(
+            registry, authorized,
+            include_external_probes=include_external_network_probes,
+        )
     runtime = ToolRuntime(registry)
     gateway = OllamaGateway(model, base_url=base_url, timeout=timeout)
     return ToolEnabledAgentExecutor(
