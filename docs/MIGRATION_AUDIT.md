@@ -91,3 +91,14 @@ Límites conocidos: ejecución secuencial de un solo controlador; no hay concurr
 ## Regla de aceptación
 
 Un componente solo se acepta cuando: procedencia conocida, dependencias identificadas, pruebas ejecutadas en el destino, controles de seguridad revisados y límites documentados. Una prueba heredada que no se haya ejecutado en CYBER_IA2 no cuenta como validación.
+
+
+## Quinto bloque: gateway de modelos y herramientas gobernadas
+
+Se añadieron `model_gateway.py` (contrato neutral), `ollama_gateway.py` (adaptador HTTP `/api/chat`), `tool_runtime.py` (catálogo, descubrimiento por agente, esquemas, permisos y aprobación) y `agent_executor.py` (bucle de agente que conecta las respuestas del modelo con herramientas autorizadas). Se añadieron pruebas de gateway, runtime y conexión del ejecutor.
+
+**Comportamiento de seguridad:** el modelo no ejecuta llamadas por sí mismo. Cada llamada se valida de nuevo contra el registro y el agente designado. Las herramientas no registradas, deshabilitadas o no autorizadas se rechazan. Las herramientas marcadas con aprobación obligatoria bloquean la tarea y exponen una solicitud pendiente; esta primera versión no contiene todavía una interfaz ni un almacén de aprobaciones humanas.
+
+**Conexiones reales presentes:** adaptador Ollama por HTTP configurable. Las herramientas externas se conectan mediante handlers inyectados, pero no se han implementado aún conectores concretos para archivos, navegación web, GitHub, bases de datos u otros servicios. No existe un puente MCP universal en esta versión.
+
+**Validación:** el workflow ejecuta pruebas unitarias deterministas para políticas, esquema, normalización HTTP y ciclo de llamadas. La prueba real contra el Ollama local del usuario sigue pendiente; GitHub Actions no tiene acceso al equipo local. No se debe afirmar que un modelo real ya esté conectado ni que existan herramientas externas funcionales.
