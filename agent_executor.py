@@ -53,9 +53,9 @@ class ToolEnabledAgentExecutor(StepExecutor):
         messages = [
             {"role": "system", "content": self.system_prompt},
             {"role": "user", "content": (
-                f"Task objective: {task['objective']}\\n"
-                f"Step: {description}\\n"
-                f"Scope: {json.dumps(task.get('scope', {}), ensure_ascii=False)}\\n"
+                f"Task objective: {task['objective']}\n"
+                f"Step: {description}\n"
+                f"Scope: {json.dumps(task.get('scope', {}), ensure_ascii=False)}\n"
                 f"Constraints: {json.dumps(task.get('constraints', []), ensure_ascii=False)}"
             )},
         ]
@@ -64,8 +64,12 @@ class ToolEnabledAgentExecutor(StepExecutor):
         pending_recovery = []
         task_id = task.get("task_id", "direct-execution")
         step_id = step.get("id", "direct-step") if isinstance(step, dict) else "direct-step"
+        finalization_only = False
+        finalization_start = None
         for model_turn in range(1, self.max_model_turns + 1):
-            response = self.gateway.generate(messages, tools=tools or None)
+            response = self.gateway.generate(
+                messages, tools=None if finalization_only else (tools or None)
+            )
             for recovered in pending_recovery:
                 event = self._append_ledger_event(
                     task=task, step_id=step_id, status="completed",
@@ -88,10 +92,88 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 self.provider = response.provider
             if response.model != "unknown":
                 self.model = response.model
-            if not response.tool_calls:
+            if finalization_only:
+                valid_final = bool(response.content.strip()) and not response.tool_calls
+                event = self._append_ledger_event(
+                    task=task, step_id=step_id,
+                    status="completed" if valid_final else "failed",
+                    tool="model.final_response", duration_ms=0,
+                    evidence={
+                        "phase": "final_response_retry_result",
+                        "content_sha256": hashlib.sha256(
+                            response.content.encode("utf-8")
+                        ).hexdigest(),
+                        "content_nonempty": bool(response.content.strip()),
+                        "tool_call_count": len(response.tool_calls),
+                    },
+                    metadata={
+                        "phase": "final_response_retry_result",
+                        "model_turn": model_turn,
+                        "retry_start_event_id": (
+                            finalization_start.get("event_id") if finalization_start else None
+                        ),
+                    },
+                )
+                if event:
+                    evidence.append({
+                        "type": "final_response_retry",
+                        "success": valid_final, **event,
+                    })
+                if not valid_final:
+                    reason = (
+                        "unexpected_tool_call_during_finalization"
+                        if response.tool_calls else "empty_model_response"
+                    )
+                    return {
+                        "status": "blocked", "reason": reason,
+                        "output": "", "evidence_refs": evidence,
+                        "provider": self.provider, "model": self.model,
+                    }
                 return {
                     "status": "completed", "output": response.content,
                     "evidence_refs": evidence,
+                    "provider": self.provider, "model": self.model,
+                }
+            if not response.tool_calls:
+                if response.content.strip():
+                    return {
+                        "status": "completed", "output": response.content,
+                        "evidence_refs": evidence,
+                        "provider": self.provider, "model": self.model,
+                    }
+                if model_turn < self.max_model_turns:
+                    finalization_only = True
+                    finalization_start = self._append_ledger_event(
+                        task=task, step_id=step_id, status="started",
+                        tool="model.final_response", duration_ms=0,
+                        evidence={"phase": "final_response_retry_started"},
+                        metadata={"phase": "final_response_retry_started",
+                                  "model_turn": model_turn + 1},
+                    )
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Your previous response was empty. Provide the final report "
+                            "based only on the available evidence. Do not call tools."
+                        ),
+                    })
+                    continue
+                event = self._append_ledger_event(
+                    task=task, step_id=step_id, status="failed",
+                    tool="model.final_response", duration_ms=0,
+                    evidence={"phase": "empty_model_response",
+                              "content_sha256": hashlib.sha256(
+                                  response.content.encode("utf-8")
+                              ).hexdigest()},
+                    metadata={"phase": "empty_model_response",
+                              "model_turn": model_turn},
+                )
+                if event:
+                    evidence.append({"type": "final_response_retry",
+                                     "success": False, **event})
+                return {
+                    "status": "blocked", "reason": "empty_model_response",
+                    "output": "", "evidence_refs": evidence,
                     "provider": self.provider, "model": self.model,
                 }
             assistant_calls = []
