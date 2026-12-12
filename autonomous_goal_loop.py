@@ -122,6 +122,8 @@ class AutonomousGoalLoop:
             raise GoalLoopError("El checkpoint no contiene un ciclo de objetivos compatible.")
         state = copy.deepcopy(state)
         if state.get("status") in TERMINAL:
+            if state.get("status") == "blocked" and state.get("inflight_step"):
+                return state
             raise GoalLoopError("El ciclo ya alcanzó un estado terminal.")
         # A process crash during an action leaves its result uncertain. Never replay it.
         if state.get("inflight_step"):
