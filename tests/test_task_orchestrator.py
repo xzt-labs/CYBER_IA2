@@ -200,22 +200,22 @@ run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])
 
     def _create_crashed_inflight_task(self, task_id, marker, *, write_effect):
         effect_code = (
-            "with open(sys.argv[2], 'a', encoding='utf-8') as handle:\\n"
-            "    handle.write('effect' + chr(10)); handle.flush(); os.fsync(handle.fileno())\\n"
+            "with open(sys.argv[2], 'a', encoding='utf-8') as handle:\n"
+            "    handle.write('effect' + chr(10)); handle.flush(); os.fsync(handle.fileno())\n"
             if write_effect else ""
         )
         child = (
-            "import os, sys\\n"
-            "from task_contract import create_task\\n"
-            "from task_orchestrator import run_task\\n"
-            "class CrashExecutor:\\n"
-            "    provider='crash-provider'; model='crash-model'\\n"
-            "    def execute(self, task, step):\\n"
-            + "".join("        " + line + "\\n" for line in effect_code.splitlines())
-            + "        os._exit(74)\\n"
+            "import os, sys\n"
+            "from task_contract import create_task\n"
+            "from task_orchestrator import run_task\n"
+            "class CrashExecutor:\n"
+            "    provider='crash-provider'; model='crash-model'\n"
+            "    def execute(self, task, step):\n"
+            + "".join("        " + line + "\n" for line in effect_code.splitlines())
+            + "        os._exit(74)\n"
             + f"task=create_task({task_id!r}, 'Crash during side effect', "
-              "plan=[{'id':'uncertain'}, {'id':'verify'}])\\n"
-            + "run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])\\n"
+              "plan=[{'id':'uncertain'}, {'id':'verify'}])\n"
+            + "run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])\n"
         )
         crashed = subprocess.run(
             [sys.executable, "-c", child, str(self.root), str(marker)],
