@@ -58,7 +58,9 @@ Cada `ToolSpec` declara nombre, descripción, esquema de entrada/salida, handler
 
 `build_ollama_workspace_agent(agent_id, model, workspace, ...)` en `agent_runtime.py` ensambla el gateway Ollama, el registro, el runtime y el ejecutor para que pueda pasarse directamente a `run_task` del orquestador. El llamador debe proporcionar un workspace existente y el ID del agente designado. Los demás handlers se incorporan como adaptadores inyectados. Aún no hay conectores reales para navegación web, GitHub API, bases de datos o servicios externos, ni un puente MCP universal. Las herramientas nuevas deben aplicar límites de red, rutas permitidas, cuotas y auditoría.
 
-### Validación y límites
+### Prueba integral en frío
+
+`tests/test_cold_end_to_end.py` verifica el recorrido completo sin cargar un modelo real: contrato de tarea -> orquestador -> ejecutor de agente -> gateway determinista -> llamada de herramienta autorizada -> resultado devuelto al modelo -> evidencia -> checkpoint SHA-256 restaurable. Utiliza un workspace temporal y no accede a servicios externos. Ejecutar con `python -m unittest discover -s tests -p 'test_cold_end_to_end.py' -v`.
 
 La CI usa gateways y ejecutores deterministas, además de un workspace temporal real para probar el adaptador de archivos y Git. Las pruebas no acreditan que Ollama esté instalado o accesible en el equipo del usuario, ni que un modelo real produzca llamadas correctas. No se ha probado inferencia real.
 
