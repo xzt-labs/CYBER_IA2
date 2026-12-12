@@ -192,6 +192,30 @@ executor.execute(
             self.assertEqual(marker_path.read_text(encoding="utf-8").splitlines(), ["invoked"])
             self.assertTrue(recovered.verify()["valid"])
 
+    def test_task_prompt_uses_real_line_breaks(self):
+        class CapturingGateway:
+            provider = "fake"
+            model = "prompt-test"
+            def __init__(self):
+                self.messages = None
+            def generate(self, messages, *, tools=None, options=None):
+                self.messages = messages
+                return ModelResponse(content="Prompt received.", provider=self.provider, model=self.model)
+
+        gateway = CapturingGateway()
+        result = ToolEnabledAgentExecutor(
+            "researcher", gateway, ToolRuntime(ToolRegistry()),
+        ).execute(
+            {"objective": "Inspect repository", "scope": {"path": "src"},
+             "constraints": ["Read only"]},
+            {"id": "inspect", "description": "Inspect files"},
+        )
+        self.assertEqual(result["status"], "completed")
+        prompt = gateway.messages[-1]["content"]
+        self.assertIn("Inspect repository\nStep: Inspect files", prompt)
+        self.assertIn('Scope: {"path": "src"}\nConstraints:', prompt)
+        self.assertNotIn("\\n", prompt)
+
     def test_empty_response_gets_one_tool_free_finalization_retry(self):
         class EmptyThenFinalGateway:
             provider = "fake"
