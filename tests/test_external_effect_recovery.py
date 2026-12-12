@@ -65,7 +65,7 @@ response = {
     "status": "accepted",
 }
 connection = sqlite3.connect(database)
-connection.execute("""
+connection.execute('''
     CREATE TABLE IF NOT EXISTS operations (
         idempotency_key TEXT PRIMARY KEY,
         task_id TEXT NOT NULL,
@@ -73,7 +73,7 @@ connection.execute("""
         request_sha256 TEXT NOT NULL,
         response_json TEXT NOT NULL
     )
-""")
+''')
 connection.commit()
 
 class SimulatedExternalService:
