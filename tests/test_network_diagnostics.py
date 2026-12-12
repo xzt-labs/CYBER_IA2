@@ -1,6 +1,8 @@
 """Tests for fixed-command, bounded network diagnostic tools."""
 import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
 from agent_executor import ToolEnabledAgentExecutor
 from model_gateway import ModelResponse, ToolCall
@@ -137,9 +139,15 @@ class NetworkDiagnosticTests(unittest.TestCase):
 
 
     def test_production_capture_is_bounded_while_draining_large_output(self):
-        result = _bounded_process(["head", "-c", "1000000", "/dev/zero"], timeout=5)
+        command = [
+            "python", "-c",
+            "import sys; sys.stdout.write('x' * 1000000); sys.stderr.write('y' * 1000000)",
+        ]
+        with patch("network_diagnostics._resolve_executable", return_value=sys.executable):
+            result = _bounded_process(command, timeout=5)
         self.assertEqual(result["status"], "ok")
         self.assertEqual(len(result["stdout"]), MAX_OUTPUT_CHARS)
+        self.assertEqual(len(result["stderr"]), MAX_OUTPUT_CHARS)
         self.assertTrue(result["truncated"])
 
     def test_real_executor_discovers_invokes_and_returns_snapshot_to_model(self):
