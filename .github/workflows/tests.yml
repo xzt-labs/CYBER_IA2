@@ -1,0 +1,26 @@
+name: CYBER_IA2 tests
+
+on:
+  push:
+    branches:
+      - main
+      - codex/**
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Secret redaction tests
+        run: python -m unittest discover -s tests -p 'test_secret_redaction.py' -v
+      - name: Execution ledger tests
+        run: python -m unittest discover -s tests -p 'test_execution_ledger.py' -v
