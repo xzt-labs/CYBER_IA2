@@ -2,9 +2,17 @@
 
 Plataforma agéntica modular, verificable y agnóstica de proveedores y modelos.
 
-Estado: fundación arquitectónica. La migración desde CYBER_AI será selectiva y basada en evidencia. El repositorio original no se modifica.
+Estado: fundación arquitectónica en construcción. La migración desde CYBER_AI es selectiva y basada en evidencia. El repositorio original no se modifica.
 
+## Capacidades en la rama de trabajo
 
-## Estado de migración
+- Contrato versionado de tareas y checkpoints verificables.
+- Orquestación secuencial con recuperación.
+- Gateway neutral de modelos con adaptador inicial para Ollama.
+- Registro y descubrimiento de herramientas por agente.
+- Validación de entradas/salidas, permisos y aprobación para operaciones sensibles.
+- CI con pruebas unitarias de los contratos y adaptadores.
 
-La migración desde [CYBER_AI](https://github.com/Xero-29/CYBER_AI) es selectiva y basada en evidencia. Consulta [la auditoría de migración](docs/MIGRATION_AUDIT.md) y la [arquitectura base](docs/ARCHITECTURE.md). El primer bloque de ledger y sanitización está migrado y pendiente de validación en este repositorio.
+Consulta [la arquitectura](docs/ARCHITECTURE.md) y la [auditoría de migración](docs/MIGRATION_AUDIT.md).
+
+**Estado de integración:** el gateway Ollama está implementado, pero requiere un servidor Ollama accesible y un modelo instalado para inferencia real. El runtime de herramientas está conectado a agentes mediante handlers inyectados; todavía no se han añadido conectores reales para filesystem, web, GitHub, bases de datos ni servicios externos. La CI prueba los flujos con dobles deterministas, no con servicios reales.
