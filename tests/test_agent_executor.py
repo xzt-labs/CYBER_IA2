@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -103,6 +106,91 @@ class AgentExecutorTests(unittest.TestCase):
             calls = [event["metadata"].get("call_id") for event in events]
             self.assertIn("retry-1", calls)
             self.assertIn("retry-2", calls)
+
+    def test_real_executor_process_crash_is_reconciled_without_reexecuting_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = Path(tmp) / "crash-ledger.sqlite3"
+            marker_path = Path(tmp) / "tool-invocations.txt"
+            child = r"""
+import os
+import sys
+from agent_executor import ToolEnabledAgentExecutor
+from execution_ledger import ExecutionLedger
+from model_gateway import ModelResponse, ToolCall
+from tool_runtime import ToolRegistry, ToolRuntime, ToolSpec
+
+class CrashGateway:
+    provider = "test"
+    model = "crash-fixture"
+    def generate(self, messages, *, tools=None, options=None):
+        return ModelResponse(
+            tool_calls=(ToolCall("crash-call-001", "fixture.crash", {}),),
+            provider=self.provider, model=self.model,
+        )
+
+def crash_after_side_effect(_args):
+    with open(sys.argv[2], "a", encoding="utf-8") as marker:
+        marker.write("invoked\\n")
+        marker.flush()
+        os.fsync(marker.fileno())
+    os._exit(73)
+
+ledger = ExecutionLedger(sys.argv[1])
+registry = ToolRegistry()
+registry.register(ToolSpec(
+    name="fixture.crash",
+    description="Deterministic crash fixture.",
+    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    handler=crash_after_side_effect,
+    allowed_agents=frozenset({"crash-agent"}),
+))
+executor = ToolEnabledAgentExecutor(
+    "crash-agent", CrashGateway(), ToolRuntime(registry), ledger=ledger,
+)
+executor.execute(
+    {"task_id": "crash-task-001", "objective": "Crash during tool execution",
+     "scope": {}, "constraints": []},
+    {"id": "crash-step-001", "description": "Invoke the crash fixture"},
+)
+"""
+            completed = subprocess.run(
+                [sys.executable, "-c", child, str(ledger_path), str(marker_path)],
+                cwd=str(Path(__file__).resolve().parents[1]),
+                check=False,
+                timeout=15,
+            )
+            self.assertEqual(completed.returncode, 73)
+            self.assertEqual(marker_path.read_text(encoding="utf-8").splitlines(), ["invoked"])
+
+            # A fresh process/ledger instance observes the committed start with no terminal event.
+            recovered = ExecutionLedger(ledger_path)
+            before = recovered.history(namespace="cyber_ia2.agent_tools", limit=10)
+            self.assertEqual([event["status"] for event in before], ["started"])
+            self.assertTrue(recovered.verify()["valid"])
+
+            result = recovered.reconcile_interrupted(
+                namespace="cyber_ia2.agent_tools", stale_after_seconds=0,
+            )
+            self.assertEqual(result["reconciled"], 1)
+            history = sorted(
+                recovered.history(namespace="cyber_ia2.agent_tools", limit=10),
+                key=lambda event: event["sequence"],
+            )
+            self.assertEqual(
+                [event["status"] for event in history], ["started", "interrupted"],
+            )
+            self.assertEqual(
+                history[1]["metadata"]["start_event_id"], history[0]["event_id"],
+            )
+            self.assertEqual(
+                history[1]["metadata"]["recovered_by"],
+                "execution_ledger.reconcile_interrupted",
+            )
+            self.assertEqual(recovered.reconcile_interrupted(
+                namespace="cyber_ia2.agent_tools", stale_after_seconds=0,
+            )["reconciled"], 0)
+            self.assertEqual(marker_path.read_text(encoding="utf-8").splitlines(), ["invoked"])
+            self.assertTrue(recovered.verify()["valid"])
 
     def test_approval_required_blocks_agent(self):
         registry = ToolRegistry()
