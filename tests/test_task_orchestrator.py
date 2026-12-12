@@ -4,12 +4,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from execution_ledger import ExecutionLedger
 from task_contract import create_task
 from task_orchestrator import (
-    OrchestrationError, TaskExecutionError, resume_task, run_task,
+    OrchestrationError, TaskExecutionError, reconcile_inflight_step, resume_task, run_task,
 )
 
 
@@ -195,6 +196,195 @@ run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])
         run_task(self.make_task(), executor, checkpoint_root=self.root)
         with self.assertRaises(OrchestrationError):
             resume_task("orchestrated-001", FakeExecutor([]), checkpoint_root=self.root)
+
+
+    def _create_crashed_inflight_task(self, task_id, marker, *, write_effect):
+        effect_code = (
+            "with open(sys.argv[2], 'a', encoding='utf-8') as handle:\\n"
+            "    handle.write('effect' + chr(10)); handle.flush(); os.fsync(handle.fileno())\\n"
+            if write_effect else ""
+        )
+        child = (
+            "import os, sys\\n"
+            "from task_contract import create_task\\n"
+            "from task_orchestrator import run_task\\n"
+            "class CrashExecutor:\\n"
+            "    provider='crash-provider'; model='crash-model'\\n"
+            "    def execute(self, task, step):\\n"
+            + "".join("        " + line + "\\n" for line in effect_code.splitlines())
+            + "        os._exit(74)\\n"
+            + f"task=create_task({task_id!r}, 'Crash during side effect', "
+              "plan=[{'id':'uncertain'}, {'id':'verify'}])\\n"
+            + "run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])\\n"
+        )
+        crashed = subprocess.run(
+            [sys.executable, "-c", child, str(self.root), str(marker)],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            check=False, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(crashed.returncode, 74, crashed.stderr)
+
+    def _proof_verifier(self, outcome, result=None, *, marker=None):
+        class Verifier:
+            verifier_id = "test-authoritative-marker-v1"
+
+            def __call__(inner, task, step, checkpoint_sha256):
+                if marker is not None:
+                    exists = marker.exists()
+                    if outcome == "confirmed_applied":
+                        assert exists and marker.read_text(encoding="utf-8").splitlines() == ["effect"]
+                    if outcome == "confirmed_not_applied":
+                        assert not exists
+                proof = {
+                    "verified": True,
+                    "task_id": task["task_id"],
+                    "step_id": step["id"],
+                    "checkpoint_sha256": checkpoint_sha256,
+                    "verifier_id": inner.verifier_id,
+                    "outcome": outcome,
+                    "evidence": {"source": "isolated-test-marker",
+                                 "marker_exists": bool(marker and marker.exists())},
+                }
+                if result is not None:
+                    proof["result"] = result
+                return proof
+        return Verifier()
+
+    def test_reconcile_confirmed_applied_after_real_process_crash_without_replay(self):
+        marker = Path(self.tmp.name) / "applied-marker.txt"
+        self._create_crashed_inflight_task(
+            "reconcile-applied-001", marker, write_effect=True,
+        )
+        recovered = reconcile_inflight_step(
+            "reconcile-applied-001",
+            self._proof_verifier(
+                "confirmed_applied",
+                {"status": "completed", "output": "effect recovered from marker"},
+                marker=marker,
+            ),
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(recovered["completed_steps"], ["uncertain"])
+        self.assertEqual(recovered["pending_steps"], ["verify"])
+        self.assertIsNone(recovered.get("inflight_step"))
+        self.assertEqual(
+            recovered["results"]["uncertain"]["output"],
+            "effect recovered from marker",
+        )
+
+        next_executor = FakeExecutor([{"status": "completed", "output": "verified"}])
+        final = resume_task(
+            "reconcile-applied-001", next_executor,
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(final["status"], "completed")
+        self.assertEqual(next_executor.calls, [("reconcile-applied-001", "verify")])
+        self.assertEqual(marker.read_text(encoding="utf-8").splitlines(), ["effect"])
+        events = self.ledger.history(namespace="cyber_ia2.orchestration", limit=1000)
+        reconciliations = [
+            event for event in events
+            if event["tool"] == "task_orchestrator.reconcile_inflight"
+        ]
+        self.assertEqual(len(reconciliations), 1)
+        self.assertTrue(self.ledger.verify()["valid"])
+
+    def test_reconcile_confirmed_not_applied_allows_pending_step_to_run(self):
+        marker = Path(self.tmp.name) / "absent-marker.txt"
+        self._create_crashed_inflight_task(
+            "reconcile-absent-001", marker, write_effect=False,
+        )
+        recovered = reconcile_inflight_step(
+            "reconcile-absent-001",
+            self._proof_verifier("confirmed_not_applied", marker=marker),
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(recovered["completed_steps"], [])
+        self.assertEqual(recovered["pending_steps"][0], "uncertain")
+        self.assertIsNone(recovered.get("inflight_step"))
+
+        executor = FakeExecutor([
+            {"status": "completed", "output": "safe retry"},
+            {"status": "completed", "output": "verified"},
+        ])
+        final = resume_task(
+            "reconcile-absent-001", executor,
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(final["status"], "completed")
+        self.assertEqual(
+            executor.calls,
+            [("reconcile-absent-001", "uncertain"),
+             ("reconcile-absent-001", "verify")],
+        )
+        self.assertFalse(marker.exists())
+
+    def test_unknown_reconciliation_keeps_step_inflight_and_blocks_resume(self):
+        marker = Path(self.tmp.name) / "unknown-marker.txt"
+        self._create_crashed_inflight_task(
+            "reconcile-unknown-001", marker, write_effect=True,
+        )
+        recovered = reconcile_inflight_step(
+            "reconcile-unknown-001",
+            self._proof_verifier("unknown", marker=marker),
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(recovered.get("inflight_step"), "uncertain")
+        with self.assertRaisesRegex(OrchestrationError, "resultado es incierto"):
+            resume_task(
+                "reconcile-unknown-001", FakeExecutor([{"status": "completed"}]),
+                checkpoint_root=self.root, ledger=self.ledger,
+            )
+        self.assertEqual(marker.read_text(encoding="utf-8").splitlines(), ["effect"])
+
+    def test_reconciliation_rejects_wrong_task_step_or_checkpoint_binding(self):
+        marker = Path(self.tmp.name) / "wrong-binding-marker.txt"
+        self._create_crashed_inflight_task(
+            "reconcile-binding-001", marker, write_effect=True,
+        )
+        verifier = self._proof_verifier("unknown", marker=marker)
+
+        class WrongBinding:
+            verifier_id = verifier.verifier_id
+            def __call__(self, task, step, checkpoint_sha256):
+                proof = verifier(task, step, checkpoint_sha256)
+                proof["checkpoint_sha256"] = "0" * 64
+                return proof
+
+        with self.assertRaisesRegex(OrchestrationError, "no está vinculada"):
+            reconcile_inflight_step(
+                "reconcile-binding-001", WrongBinding(),
+                checkpoint_root=self.root, ledger=self.ledger,
+            )
+
+    def test_reconciliation_ledger_event_is_idempotent_if_checkpoint_write_fails(self):
+        marker = Path(self.tmp.name) / "idempotent-marker.txt"
+        self._create_crashed_inflight_task(
+            "reconcile-idempotent-001", marker, write_effect=True,
+        )
+        verifier = self._proof_verifier(
+            "confirmed_applied",
+            {"status": "completed", "output": "recovered"},
+            marker=marker,
+        )
+        with patch("task_orchestrator._persist", side_effect=OrchestrationError("simulated checkpoint failure")):
+            with self.assertRaisesRegex(OrchestrationError, "simulated checkpoint failure"):
+                reconcile_inflight_step(
+                    "reconcile-idempotent-001", verifier,
+                    checkpoint_root=self.root, ledger=self.ledger,
+                )
+
+        recovered = reconcile_inflight_step(
+            "reconcile-idempotent-001", verifier,
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(recovered["completed_steps"], ["uncertain"])
+        events = self.ledger.history(namespace="cyber_ia2.orchestration", limit=1000)
+        reconciliations = [
+            event for event in events
+            if event["tool"] == "task_orchestrator.reconcile_inflight"
+        ]
+        self.assertEqual(len(reconciliations), 1)
+        self.assertTrue(self.ledger.verify()["valid"])
 
 
 if __name__ == "__main__":
