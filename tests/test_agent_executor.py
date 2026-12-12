@@ -130,7 +130,7 @@ class CrashGateway:
 
 def crash_after_side_effect(_args):
     with open(sys.argv[2], "a", encoding="utf-8") as marker:
-        marker.write("invoked\\n")
+        marker.write("invoked" + chr(10))
         marker.flush()
         os.fsync(marker.fileno())
     os._exit(73)
