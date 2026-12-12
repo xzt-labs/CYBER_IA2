@@ -214,7 +214,7 @@ executor.execute(
         prompt = gateway.messages[-1]["content"]
         self.assertIn("Inspect repository\nStep: Inspect files", prompt)
         self.assertIn('Scope: {"path": "src"}\nConstraints:', prompt)
-        self.assertNotIn("\\n", prompt)
+        self.assertNotIn("\n", prompt)
 
     def test_empty_response_gets_one_tool_free_finalization_retry(self):
         class EmptyThenFinalGateway:
@@ -324,15 +324,15 @@ executor.execute(
                 self.calls.append({"messages": messages, "tools": tools})
                 if len(self.calls) == 1:
                     return ModelResponse(
-                        content="# Informe\\n\\n## Herramientas utilizadas\\n- wifi.scan\\n- network.dns",
+                        content="# Informe\n\n## Herramientas utilizadas\n- wifi.scan\n- network.dns",
                         provider=self.provider, model=self.model,
                     )
                 return ModelResponse(
                     content=(
-                        "# Diagnóstico\\n\\n## Hechos\\nLa interfaz tiene enlace activo.\\n\\n"
-                        "## Hallazgos\\nNo hay evidencia de fallo de direccionamiento en los datos recibidos.\\n\\n"
-                        "## Incertidumbres\\nNo se midió pérdida de paquetes ni latencia.\\n\\n"
-                        "## Recomendaciones\\nMedir latencia y pérdida antes de atribuir degradación."
+                        "# Diagnóstico\n\n## Hechos\nLa interfaz tiene enlace activo.\n\n"
+                        "## Hallazgos\nNo hay evidencia de fallo de direccionamiento en los datos recibidos.\n\n"
+                        "## Incertidumbres\nNo se midió pérdida de paquetes ni latencia.\n\n"
+                        "## Recomendaciones\nMedir latencia y pérdida antes de atribuir degradación."
                     ),
                     provider=self.provider, model=self.model,
                 )
@@ -366,7 +366,7 @@ executor.execute(
             def generate(self, messages, *, tools=None, options=None):
                 self.calls += 1
                 return ModelResponse(
-                    content="# Informe\\n\\n## Herramientas utilizadas\\n- wifi.scan\\n- network.dns",
+                    content="# Informe\n\n## Herramientas utilizadas\n- wifi.scan\n- network.dns",
                     provider=self.provider, model=self.model,
                 )
 
@@ -388,8 +388,14 @@ executor.execute(
         self.assertEqual(gateway.calls, 2)
 
     def test_report_validator_exception_fails_closed(self):
+        class FinalTextGateway:
+            provider = "fake"
+            model = "validator-exception"
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(content="A substantive report.", provider=self.provider, model=self.model)
+
         executor = ToolEnabledAgentExecutor(
-            "researcher", FakeGateway(), ToolRuntime(ToolRegistry()),
+            "researcher", FinalTextGateway(), ToolRuntime(ToolRegistry()),
             max_model_turns=1,
             final_response_validator=lambda content, task, step, evidence: 1 / 0,
         )
