@@ -33,4 +33,12 @@ Implementado y probado en CI en la rama de migración:
 - I/O seguro para almacenamiento privado y escritura atómica.
 - Checkpoints de recuperación con validación de esquema, SHA-256 y registro de modelos activos; barrera fail-closed antes de una descarga.
 
-Pendiente de implementación: integración de esa barrera con un runtime real de modelos, restauración de estado de tareas dentro del orquestador, contratos de proveedor, sandbox de herramientas, biblioteca documental y motor de investigación autónoma. Las pruebas CI de los módulos aislados no acreditan esas integraciones.
+### Contrato de tareas (primera implementación)
+
+`task_contract.py` define un contrato versionado (`cyber-ia2-task-v1`) independiente del proveedor: identidad, objetivo, alcance, restricciones, estado, plan, pasos completados/pendientes, decisiones, referencias de evidencia, artefactos, fallos, contexto, resultados y metadatos de ejecución. Incluye validación estricta, revisiones explícitas y máquina de estados que bloquea transiciones ilegales y cambios desde estados terminales.
+
+El adaptador convierte el contrato al formato requerido por `recovery_checkpoint.py`, guarda y restaura el estado completo y verifica el hash SHA-256 existente. Antes de persistir, aplica la redacción de secretos. De forma opcional, el guardado añade un evento al ledger append-only; el ledger registra evidencia del checkpoint y no se usa como almacén mutable del estado.
+
+Validación CI añadida para el contrato: creación, esquema, transiciones, revisiones, round-trip, cambio de proveedor, integridad, identidad, redacción y ledger.
+
+**Límites:** no existe todavía un orquestador que consuma este contrato, ni integración con un runtime de modelos, ejecución de herramientas, recuperación automática de workers o migración de tareas históricas. El cambio de proveedor probado aquí es la portabilidad de los datos del contrato, no una ejecución real entre proveedores.
