@@ -28,3 +28,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_experience_recorder.py' -v
       - name: Experience history tests
         run: python -m unittest discover -s tests -p 'test_experience_history.py' -v
+      - name: Safe I/O tests
+        run: python -m unittest discover -s tests -p 'test_safe_io.py' -v
+      - name: Recovery checkpoint tests
+        run: python -m unittest discover -s tests -p 'test_recovery_checkpoint.py' -v
