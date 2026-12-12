@@ -22,7 +22,7 @@ class WifiToolTests(unittest.TestCase):
     def test_scan_reads_cache_and_never_forces_rescan(self):
         registry = ToolRegistry()
         wifi_tools.register_wifi_tools(registry, "wifi-reader")
-        with patch.object(wifi_tools, "_run", return_value="Home:AA:BB:CC:DD:EE:FF:6:130 Mbit/s:78:WPA2\n") as run:
+        with patch.object(wifi_tools, "_run", return_value="Home:AA\\\\:BB\\\\:CC\\\\:DD\\\\:EE\\\\:FF:6:130 Mbit/s:78:WPA2\n") as run:
             result = ToolRuntime(registry).invoke("wifi-reader", "wifi.scan", {})
         self.assertFalse(result["data"]["active_rescan"])
         self.assertEqual(result["data"]["count"], 1)
