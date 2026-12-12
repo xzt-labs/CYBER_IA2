@@ -29,6 +29,13 @@ Se trasladaron desde `codex/institutional-consolidation-2026-11-30`:
 - `execution_ledger.py`
 - `tests/test_secret_redaction.py`
 - `tests/test_execution_ledger.py`
+- `experience_recorder.py`
+- `experience_history.py`
+- `task_playbooks/catalog.json`
+- `tests/test_experience_recorder.py`
+- `tests/test_experience_history.py`
+
+Los dos últimos módulos y el catálogo se tomaron de `codex/hybrid-autonomous-research-2026-12-12`. El historial se conecta al ledger migrado; el recorder valida y registra eventos de experiencia.
 
 Motivo: forman un bloque inicial pequeño, centrado en persistencia de evidencias, integridad verificable y reducción de exposición de secretos. El ledger usa SQLite y biblioteca estándar; su dependencia directa de sanitización se migró junto con él.
 
@@ -37,7 +44,7 @@ Motivo: forman un bloque inicial pequeño, centrado en persistencia de evidencia
 - [x] Código y pruebas copiados al destino.
 - [x] Procedencia de los cuatro archivos identificada.
 - [ ] Ejecución local de pruebas en CYBER_IA2.
-- [ ] Ejecución de CI en la rama de destino.
+- [x] Los cuatro grupos de pruebas heredadas ejecutaron sus pasos en GitHub Actions con resultado `success` (redacción, ledger, recorder e historial); el cierre del job estaba aún en curso al registrar esta auditoría.
 - [ ] Revisión de seguridad independiente del almacenamiento y de la redacción.
 - [ ] Integración con el modelo de tareas y eventos propio de CYBER_IA2.
 
@@ -45,11 +52,10 @@ Hasta completar las casillas pendientes, este bloque es **migrado, pendiente de 
 
 ## Candidatos siguientes
 
-1. Historial de experiencias y playbooks: revisar compatibilidad con el ledger ya migrado.
-2. Checkpoints y recuperación de tareas: extraer interfaces y contratos antes de portar el runtime acoplado.
-3. Investigación autónoma: migrar primero política, cola y pruebas; mantenerla desactivada por defecto y sin promoción automática de conocimiento.
-4. Biblioteca documental: migrar catálogo, esquemas, fuentes y provenance por separado, con detección de duplicados y licencias.
-5. Adaptadores de modelos y orquestación: rediseñar para neutralidad de proveedor en lugar de heredar acoplamientos.
+1. Checkpoints y recuperación de tareas: extraer interfaces y contratos antes de portar el runtime acoplado.
+2. Investigación autónoma: migrar primero política, cola y pruebas; mantenerla desactivada por defecto y sin promoción automática de conocimiento.
+3. Biblioteca documental: migrar catálogo, esquemas, fuentes y provenance por separado, con detección de duplicados y licencias.
+4. Adaptadores de modelos y orquestación: rediseñar para neutralidad de proveedor en lugar de heredar acoplamientos.
 
 ## Regla de aceptación
 
