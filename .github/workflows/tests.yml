@@ -24,3 +24,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_secret_redaction.py' -v
       - name: Execution ledger tests
         run: python -m unittest discover -s tests -p 'test_execution_ledger.py' -v
+      - name: Experience recorder tests
+        run: python -m unittest discover -s tests -p 'test_experience_recorder.py' -v
+      - name: Experience history tests
+        run: python -m unittest discover -s tests -p 'test_experience_history.py' -v
