@@ -19,7 +19,28 @@ class AgentRuntimeTests(unittest.TestCase):
             names = [item["name"] for item in agent.runtime.registry.discover("researcher")]
             self.assertIn("workspace.read_text", names)
             self.assertIn("git.status", names)
+            self.assertNotIn("network.snapshot", names)
             self.assertEqual(agent.runtime.registry.discover("other-agent"), [])
+
+    def test_factory_can_opt_in_to_local_network_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            agent = build_ollama_workspace_agent(
+                "network-auditor", "model", directory,
+                include_network_diagnostics=True,
+            )
+            names = [item["name"] for item in agent.runtime.registry.discover("network-auditor")]
+            self.assertIn("network.snapshot", names)
+            self.assertNotIn("network.connectivity", names)
+
+    def test_external_network_probes_are_opt_in_and_approval_gated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            agent = build_ollama_workspace_agent(
+                "network-auditor", "model", directory,
+                include_external_network_probes=True,
+            )
+            spec = agent.runtime.registry.get("network.connectivity")
+            self.assertTrue(spec.approval_required)
+            self.assertEqual(spec.risk, "medium")
 
     def test_factory_rejects_mismatched_agent_allowlist(self):
         with tempfile.TemporaryDirectory() as directory:
