@@ -99,6 +99,15 @@ Se añadieron `model_gateway.py` (contrato neutral), `ollama_gateway.py` (adapta
 
 **Comportamiento de seguridad:** el modelo no ejecuta llamadas por sí mismo. Cada llamada se valida de nuevo contra el registro y el agente designado. Las herramientas no registradas, deshabilitadas o no autorizadas se rechazan. Las herramientas marcadas con aprobación obligatoria bloquean la tarea y exponen una solicitud pendiente; esta primera versión no contiene todavía una interfaz ni un almacén de aprobaciones humanas.
 
-**Conexiones reales presentes:** adaptador Ollama por HTTP configurable. Las herramientas externas se conectan mediante handlers inyectados, pero no se han implementado aún conectores concretos para archivos, navegación web, GitHub, bases de datos u otros servicios. No existe un puente MCP universal en esta versión.
+**Conexiones reales presentes:** adaptador Ollama por HTTP configurable. Se añadió `workspace_tools.py` con herramientas conectadas al directorio local configurado para listar, leer y buscar archivos, más Git de solo lectura (`status`, `diff --stat`, `log`). No se exponen escritura ni shell arbitraria. Siguen pendientes conectores concretos para navegación web, GitHub API, bases de datos y servicios externos; tampoco existe un puente MCP universal.
 
 **Validación:** el workflow ejecuta pruebas unitarias deterministas para políticas, esquema, normalización HTTP y ciclo de llamadas. La prueba real contra el Ollama local del usuario sigue pendiente; GitHub Actions no tiene acceso al equipo local. No se debe afirmar que un modelo real ya esté conectado ni que existan herramientas externas funcionales.
+
+
+## Sexto bloque: herramientas locales de workspace y Git
+
+Se incorporó `workspace_tools.py`, que registra seis herramientas para agentes designados: listar archivos, leer texto, buscar texto, consultar el estado Git, obtener el resumen del diff y consultar commits recientes. Las rutas se resuelven y restringen al directorio configurado; las lecturas están limitadas a 1 MB y la búsqueda limita el número de archivos y resultados. Git se ejecuta sin shell y solo con subcomandos de lectura predefinidos.
+
+Se añadieron pruebas con un workspace temporal, repositorio Git real de prueba, restricción por agente y traversal de rutas. El workflow de CI incluye este grupo. No se habilita escritura de archivos, shell arbitraria ni comandos Git mutables.
+
+**Pendiente:** los conectores de web, GitHub API y bases de datos todavía no están implementados. El adaptador Ollama no se ha probado contra el servidor local del usuario.
