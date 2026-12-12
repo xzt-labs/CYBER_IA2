@@ -38,6 +38,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_task_orchestrator.py' -v
       - name: Governed tool runtime tests
         run: python -m unittest discover -s tests -p 'test_tool_runtime.py' -v
+      - name: Workspace and Git tool tests
+        run: python -m unittest discover -s tests -p 'test_workspace_tools.py' -v
       - name: Ollama gateway tests
         run: python -m unittest discover -s tests -p 'test_ollama_gateway.py' -v
       - name: Agent executor integration tests
