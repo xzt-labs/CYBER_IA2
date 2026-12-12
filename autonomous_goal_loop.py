@@ -180,10 +180,9 @@ class AutonomousGoalLoop:
         while state["status"] == "running":
             if self._expired(state):
                 return self._stop(state, "exhausted", "wall_time_limit")
-            if state["iteration"] >= self.max_iterations:
-                return self._stop(state, "exhausted", "iteration_limit")
-
             if not state["plan"]:
+                if state["iteration"] >= self.max_iterations:
+                    return self._stop(state, "exhausted", "iteration_limit")
                 state["phase"] = "planning"
                 self._checkpoint(state)
                 try:
@@ -320,8 +319,27 @@ class AutonomousGoalLoop:
             proposed = investigation.get("plan")
             if not isinstance(proposed, list) or not proposed:
                 return self._stop(state, "blocked", "investigation_did_not_propose_next_plan")
+            proposed = _json_safe(proposed)
+            if any(not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                   or not item["id"].strip() for item in proposed):
+                return self._stop(state, "blocked", "investigation_proposed_invalid_plan")
+            proposed_ids = [item["id"] for item in proposed]
+            if len(proposed_ids) != len(set(proposed_ids)):
+                return self._stop(state, "blocked", "investigation_proposed_duplicate_step_ids")
+            fingerprint = _plan_fingerprint(proposed)
+            if fingerprint in state["plan_fingerprints"]:
+                return self._stop(state, "exhausted", "investigation_repeated_identical_plan")
+            state["plan_fingerprints"].append(fingerprint)
+            state["iteration"] += 1
             state["plan"] = proposed
-            self._record(state, "started", "goal_loop.investigate", investigation)
+            state["iterations"].append({
+                "iteration": state["iteration"], "plan": proposed,
+                "actions": [], "verification": None,
+            })
+            self._record(state, "started", "goal_loop.investigate", {
+                "investigation": investigation, "next_plan": proposed,
+                "plan_sha256": fingerprint,
+            })
             self._checkpoint(state)
 
         return state
