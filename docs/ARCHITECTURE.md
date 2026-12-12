@@ -36,6 +36,7 @@
 - Registro de herramientas (`ToolRegistry`), descubrimiento limitado al agente, validación de argumentos/resultados, política de autorización y gate de aprobación (`tool_runtime.py`).
 - Ejecutor de agente (`agent_executor.py`) que conecta respuestas del gateway con el runtime gobernado de herramientas.
 - Adaptadores locales iniciales (`workspace_tools.py`): listar, leer y buscar archivos dentro de un workspace configurado, además de Git de solo lectura (status, diff stat y commits recientes).
+- Composición lista para usar (`agent_runtime.py`): conecta Ollama, el agente designado y el paquete de herramientas locales.
 
 ### Contrato de tareas
 
@@ -55,7 +56,7 @@ Cada `ToolSpec` declara nombre, descripción, esquema de entrada/salida, handler
 
 `workspace_tools.py` ofrece herramientas reales conectadas al directorio local configurado: `workspace.list_files`, `workspace.read_text`, `workspace.search_text`, `git.status`, `git.diff_stat` y `git.recent_commits`. Las rutas se limitan al workspace, las lecturas tienen límite de tamaño y Git solo acepta subcomandos fijos de consulta. No se exponen escritura, shell arbitraria ni comandos Git de modificación.
 
-Los demás handlers se incorporan como adaptadores inyectados. Aún no hay conectores reales para navegación web, GitHub API, bases de datos o servicios externos, ni un puente MCP universal. Las herramientas nuevas deben aplicar límites de red, rutas permitidas, cuotas y auditoría.
+`build_ollama_workspace_agent(agent_id, model, workspace, ...)` en `agent_runtime.py` ensambla el gateway Ollama, el registro, el runtime y el ejecutor para que pueda pasarse directamente a `run_task` del orquestador. El llamador debe proporcionar un workspace existente y el ID del agente designado. Los demás handlers se incorporan como adaptadores inyectados. Aún no hay conectores reales para navegación web, GitHub API, bases de datos o servicios externos, ni un puente MCP universal. Las herramientas nuevas deben aplicar límites de red, rutas permitidas, cuotas y auditoría.
 
 ### Validación y límites
 
