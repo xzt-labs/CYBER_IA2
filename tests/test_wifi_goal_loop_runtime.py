@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from execution_ledger import ExecutionLedger
 from ollama_gateway import OllamaGateway
-from tool_runtime import ToolRegistry, ToolRuntime
+from tool_runtime import ToolPermissionError
 from wifi_goal_loop import _ollama_role_agent, build_ollama_wifi_goal_loop
 
 
@@ -51,7 +51,7 @@ class WifiGoalLoopRuntimeTests(unittest.TestCase):
             {"wifi.scan", "wifi.interfaces", "wifi.current_link",
              "network.addresses", "network.routes", "network.dns"},
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(ToolPermissionError):
             reader.runtime.invoke("wifi-planner", "wifi.interfaces", {})
 
     def test_builder_creates_bounded_goal_loop_without_loading_four_models(self):
