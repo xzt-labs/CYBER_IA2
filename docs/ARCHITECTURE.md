@@ -41,4 +41,13 @@ El adaptador convierte el contrato al formato requerido por `recovery_checkpoint
 
 Validación CI añadida para el contrato: creación, esquema, transiciones, revisiones, round-trip, cambio de proveedor, integridad, identidad, redacción y ledger.
 
-**Límites:** no existe todavía un orquestador que consuma este contrato, ni integración con un runtime de modelos, ejecución de herramientas, recuperación automática de workers o migración de tareas históricas. El cambio de proveedor probado aquí es la portabilidad de los datos del contrato, no una ejecución real entre proveedores.
+**Límites del contrato aislado:** no incluye por sí mismo un runtime de modelos ni recuperación automática de workers.
+
+### Orquestación secuencial durable (primera integración)
+
+`task_orchestrator.py` consume el contrato central mediante un protocolo de ejecutor inyectable (`execute(task, step)`). No importa SDKs ni presupone un proveedor: el runtime concreto debe implementar ese protocolo. El orquestador valida el plan, evita IDs duplicados, gestiona transiciones, ejecuta pasos secuencialmente y persiste checkpoints antes y después de cada paso. Un ejecutor puede completar, bloquear o fallar un paso; las tareas bloqueadas pueden reanudarse desde el último checkpoint verificado mediante `resume_task`. Se registran eventos de ciclo de vida y resultados en el ledger append-only.
+
+La CI prueba ejecución completa con ejecutores deterministas, pausa por límite de pasos, reanudación con metadatos de otro proveedor, bloqueo y reanudación, excepción del ejecutor, resultado inválido, IDs duplicados y rechazo de reanudación de estados terminales.
+
+**Límites:** no se incluyen adaptadores de inferencia reales, selección automática de proveedor, concurrencia, ejecución paralela, leases/locks multiworker, herramientas externas ni recuperación tras una muerte abrupta entre la respuesta del ejecutor y su checkpoint. La semántica es secuencial y de un solo controlador. El protocolo permite integrar esos runtimes después, pero no acredita que ya existan.
+
