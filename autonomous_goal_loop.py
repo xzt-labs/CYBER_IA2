@@ -320,6 +320,8 @@ class AutonomousGoalLoop:
             proposed = investigation.get("plan")
             if not isinstance(proposed, list) or not proposed:
                 return self._stop(state, "blocked", "investigation_did_not_propose_next_plan")
+            if state["iteration"] >= self.max_iterations:
+                return self._stop(state, "exhausted", "iteration_limit")
             proposed = _json_safe(proposed)
             if any(not isinstance(item, dict) or not isinstance(item.get("id"), str)
                    or not item["id"].strip() for item in proposed):
