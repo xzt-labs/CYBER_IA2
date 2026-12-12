@@ -11,8 +11,10 @@ Estado: fundación arquitectónica en construcción. La migración desde CYBER_A
 - Gateway neutral de modelos con adaptador inicial para Ollama.
 - Registro y descubrimiento de herramientas por agente.
 - Validación de entradas/salidas, permisos y aprobación para operaciones sensibles.
-- CI con pruebas unitarias de los contratos y adaptadores.
+- Herramientas locales para listar, leer y buscar archivos dentro de un workspace configurado.
+- Herramientas Git de solo lectura: estado, resumen del diff y commits recientes.
+- CI con pruebas unitarias de contratos y adaptadores.
 
 Consulta [la arquitectura](docs/ARCHITECTURE.md) y la [auditoría de migración](docs/MIGRATION_AUDIT.md).
 
-**Estado de integración:** el gateway Ollama está implementado, pero requiere un servidor Ollama accesible y un modelo instalado para inferencia real. El runtime de herramientas está conectado a agentes mediante handlers inyectados; todavía no se han añadido conectores reales para filesystem, web, GitHub, bases de datos ni servicios externos. La CI prueba los flujos con dobles deterministas, no con servicios reales.
+**Estado de integración:** Ollama requiere un servidor accesible y un modelo instalado para inferencia real. Los adaptadores de workspace/Git se conectan a un directorio local cuando el runtime los registra. No se han añadido aún conectores para web, GitHub API, bases de datos ni servicios externos. La CI prueba el workspace en un directorio temporal y usa dobles deterministas para el gateway; no prueba el equipo local del usuario.
