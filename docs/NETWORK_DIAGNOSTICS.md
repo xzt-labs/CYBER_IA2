@@ -67,7 +67,8 @@ todavía no proporciona una interfaz persistente para concederla.
 
 - No acepta comandos, hosts, URLs, interfaces ni argumentos arbitrarios del modelo.
 - Ejecuta listas argv fijas con `shell=False`; no utiliza shell.
-- Cada comando tiene timeout; salida limitada a 16.000 caracteres por comprobación.
+- Cada comando tiene timeout; stdout y stderr se capturan por streaming con un máximo de 16.000 bytes cada uno. Se drenan los pipes aunque se alcance el límite, para evitar bloquear el proceso.
+- Los ejecutables se resuelven únicamente desde directorios de sistema fijos; no se hereda el PATH del usuario.
 - Las herramientas solo se descubren para los agentes explícitamente autorizados.
 - La puerta de red externa está deshabilitada por defecto y exige aprobación.
 - Un resultado de comando correcto demuestra que el comando terminó sin error,
@@ -84,5 +85,4 @@ python -m unittest discover -s tests -p 'test_agent_runtime.py' -v
 python -m unittest discover -s tests -v
 ```
 
-Las pruebas usan un runner simulado: no generan tráfico real. La validación
-caliente en el equipo local sigue siendo necesaria.
+Las pruebas de integración usan un gateway de modelo y un runner de comandos simulados para comprobar el recorrido del executor; una prueba adicional usa el ejecutable local `yes` para comprobar el límite de captura. No se generan probes de red externos. La validación caliente con Ollama real en el equipo local sigue siendo necesaria.
