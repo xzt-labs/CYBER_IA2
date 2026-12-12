@@ -65,6 +65,14 @@ El bloque guarda el objetivo, contexto, mensajes, plan, decisiones, archivos, re
 
 **Límite importante:** el gate de checkpoint está migrado y probado como módulo aislado, pero todavía no está conectado al runtime de descarga/cambio de modelos de CYBER_IA2. Tampoco se ha migrado la restauración del estado interno de `agent_runner` o de bases SQLite históricas. No se debe afirmar todavía continuidad completa entre proveedores.
 
+## Tercer bloque: contrato central de tareas
+
+Se implementó `task_contract.py` y `tests/test_task_contract.py` en la rama de destino. El contrato `cyber-ia2-task-v1` es agnóstico del proveedor e incluye objetivo, alcance, restricciones, estado, plan, progreso, decisiones, evidencias, artefactos, fallos y contexto. Se añadieron validación, control de revisiones y transiciones de estado, adaptadores de serialización a checkpoints y restauración con verificación SHA-256. El guardado admite registrar evidencia en el ledger append-only y redacta datos sensibles antes de persistir.
+
+La CI incorpora el nuevo grupo de pruebas. Las pruebas cubren round-trip, cambio de metadatos de proveedor, integridad, datos incompletos, transiciones inválidas, redacción y ledger. Hasta que el workflow del commit actual finalice en `success`, este bloque debe considerarse implementado y pendiente de validación CI final.
+
+**Límite:** el contrato y su adaptador de persistencia no equivalen a un orquestador operativo ni a continuidad automática entre modelos. No se han conectado workers, runtime de inferencia ni herramientas.
+
 ## Candidatos siguientes
 
 1. Diseñar el contrato de tarea persistente y conectar checkpoint/restore a un runtime nuevo, sin portar `agent_runner` acoplado.
