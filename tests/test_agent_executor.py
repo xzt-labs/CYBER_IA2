@@ -314,5 +314,93 @@ executor.execute(
         self.assertEqual(result["pending_approval"]["tool"], "system.deploy")
 
 
+    def test_tool_inventory_only_report_is_rejected_then_repaired(self):
+        class WeakThenStrongGateway:
+            provider = "fake"
+            model = "report-contract"
+            def __init__(self):
+                self.calls = []
+            def generate(self, messages, *, tools=None, options=None):
+                self.calls.append({"messages": messages, "tools": tools})
+                if len(self.calls) == 1:
+                    return ModelResponse(
+                        content="# Informe\\n\\n## Herramientas utilizadas\\n- wifi.scan\\n- network.dns",
+                        provider=self.provider, model=self.model,
+                    )
+                return ModelResponse(
+                    content=(
+                        "# Diagnóstico\\n\\n## Hechos\\nLa interfaz tiene enlace activo.\\n\\n"
+                        "## Hallazgos\\nNo hay evidencia de fallo de direccionamiento en los datos recibidos.\\n\\n"
+                        "## Incertidumbres\\nNo se midió pérdida de paquetes ni latencia.\\n\\n"
+                        "## Recomendaciones\\nMedir latencia y pérdida antes de atribuir degradación."
+                    ),
+                    provider=self.provider, model=self.model,
+                )
+
+        def report_contract(content, task, step, evidence):
+            required = ("## Hechos", "## Hallazgos", "## Incertidumbres", "## Recomendaciones")
+            if all(section in content for section in required) and len(content) >= 180:
+                return True, "substantive_report"
+            return False, "missing_analysis_sections"
+
+        gateway = WeakThenStrongGateway()
+        executor = ToolEnabledAgentExecutor(
+            "wifi-auditor", gateway, ToolRuntime(ToolRegistry()),
+            max_model_turns=2, final_response_validator=report_contract,
+        )
+        result = executor.execute(
+            {"objective": "Diagnosticar la red", "scope": {}, "constraints": []},
+            {"id": "diagnose", "description": "Analizar evidencias"},
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("## Hallazgos", result["output"])
+        self.assertIsNone(gateway.calls[1]["tools"])
+        self.assertIn("missing_analysis_sections", gateway.calls[1]["messages"][-1]["content"])
+
+    def test_report_contract_blocks_repeated_tool_inventory(self):
+        class RepeatedWeakGateway:
+            provider = "fake"
+            model = "repeated-weak-report"
+            def __init__(self):
+                self.calls = 0
+            def generate(self, messages, *, tools=None, options=None):
+                self.calls += 1
+                return ModelResponse(
+                    content="# Informe\\n\\n## Herramientas utilizadas\\n- wifi.scan\\n- network.dns",
+                    provider=self.provider, model=self.model,
+                )
+
+        gateway = RepeatedWeakGateway()
+        executor = ToolEnabledAgentExecutor(
+            "wifi-auditor", gateway, ToolRuntime(ToolRegistry()),
+            max_model_turns=2,
+            final_response_validator=lambda content, task, step, evidence: (
+                False, "missing_diagnostic_analysis"
+            ),
+        )
+        result = executor.execute(
+            {"objective": "Diagnosticar la red", "scope": {}, "constraints": []},
+            {"id": "diagnose", "description": "Analizar evidencias"},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "invalid_final_response")
+        self.assertEqual(result["validation_reason"], "missing_diagnostic_analysis")
+        self.assertEqual(gateway.calls, 2)
+
+    def test_report_validator_exception_fails_closed(self):
+        executor = ToolEnabledAgentExecutor(
+            "researcher", FakeGateway(), ToolRuntime(ToolRegistry()),
+            max_model_turns=1,
+            final_response_validator=lambda content, task, step, evidence: 1 / 0,
+        )
+        result = executor.execute(
+            {"objective": "Report findings", "scope": {}, "constraints": []},
+            {"id": "report", "description": "Write report"},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "invalid_final_response")
+        self.assertEqual(result["validation_reason"], "validator_error")
+
+
 if __name__ == "__main__":
     unittest.main()
