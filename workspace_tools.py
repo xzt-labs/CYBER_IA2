@@ -135,19 +135,19 @@ def register_workspace_tools(registry: ToolRegistry, workspace: str | os.PathLik
     ))
     registry.register(ToolSpec(
         name="git.status", description="Read-only git status --short for the configured workspace.",
-        input_schema={"type": "object", "additionalProperties": False},
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         handler=lambda _: {"status": _git(root, ["status", "--short"])},
         **common,
     ))
     registry.register(ToolSpec(
         name="git.diff_stat", description="Read-only git diff --stat for the configured workspace.",
-        input_schema={"type": "object", "additionalProperties": False},
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         handler=lambda _: {"diff_stat": _git(root, ["diff", "--stat"])},
         **common,
     ))
     registry.register(ToolSpec(
         name="git.recent_commits", description="Read-only list of the last 10 commits in the configured workspace.",
-        input_schema={"type": "object", "additionalProperties": False},
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         handler=lambda _: {"commits": _git(root, ["log", "-10", "--oneline"])},
         **common,
     ))
