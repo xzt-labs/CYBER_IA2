@@ -2,8 +2,12 @@
 import subprocess
 import unittest
 
+from agent_executor import ToolEnabledAgentExecutor
+from model_gateway import ModelResponse, ToolCall
+
 from network_diagnostics import (
     MAX_OUTPUT_CHARS,
+    _bounded_process,
     SNAPSHOT_COMMANDS,
     register_network_diagnostic_tools,
 )
@@ -130,6 +134,74 @@ class NetworkDiagnosticTests(unittest.TestCase):
     def test_invalid_agent_allowlist_is_rejected(self):
         with self.assertRaises(ValueError):
             register_network_diagnostic_tools(ToolRegistry(), set())
+
+
+    def test_production_capture_is_bounded_while_draining_large_output(self):
+        result = _bounded_process(["yes"], timeout=1)
+        self.assertEqual(result["status"], "timeout")
+        self.assertEqual(len(result["stdout"]), MAX_OUTPUT_CHARS)
+        self.assertTrue(result["truncated"])
+
+    def test_real_executor_discovers_invokes_and_returns_snapshot_to_model(self):
+        calls = []
+
+        def runner(argv, **_kwargs):
+            calls.append(argv)
+            if argv == SNAPSHOT_COMMANDS["interfaces"]:
+                return FakeCompleted(argv, stdout="lo UNKNOWN loopback")
+            return FakeCompleted(argv, stdout="fixture-" + argv[0])
+
+        class SnapshotGateway:
+            provider = "fixture"
+            model = "snapshot-integration"
+
+            def __init__(self):
+                self.turn = 0
+                self.first_turn_tools = None
+                self.received_snapshot = False
+
+            def generate(self, messages, *, tools=None, options=None):
+                self.turn += 1
+                if self.turn == 1:
+                    self.first_turn_tools = tools
+                    return ModelResponse(
+                        tool_calls=(ToolCall("snapshot-call-1", "network.snapshot", {}),),
+                        provider=self.provider, model=self.model,
+                    )
+                tool_messages = [item for item in messages if item.get("role") == "tool"]
+                self.received_snapshot = bool(
+                    tool_messages
+                    and '"scope": "local_read_only"' in tool_messages[-1]["content"]
+                    and "lo UNKNOWN loopback" in tool_messages[-1]["content"]
+                )
+                return ModelResponse(
+                    content="Snapshot received: loopback interface observed.",
+                    provider=self.provider, model=self.model,
+                )
+
+        registry = ToolRegistry()
+        register_network_diagnostic_tools(
+            registry, {"network-auditor"}, runner=runner,
+        )
+        gateway = SnapshotGateway()
+        executor = ToolEnabledAgentExecutor(
+            "network-auditor", gateway, ToolRuntime(registry),
+            max_model_turns=3, max_tool_calls=2,
+        )
+        result = executor.execute(
+            {"objective": "Inspect local network state", "scope": {},
+             "constraints": ["Read-only local diagnostics; no external probes"]},
+            {"id": "snapshot", "description": "Collect a local network snapshot"},
+        )
+
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("loopback interface observed", result["output"])
+        self.assertEqual(
+            [item["function"]["name"] for item in gateway.first_turn_tools],
+            ["network.snapshot"],
+        )
+        self.assertEqual(calls, list(SNAPSHOT_COMMANDS.values()))
+        self.assertTrue(gateway.received_snapshot)
 
 
 if __name__ == "__main__":
