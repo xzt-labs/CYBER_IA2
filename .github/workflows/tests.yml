@@ -36,3 +36,9 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_task_contract.py' -v
       - name: Task orchestrator tests
         run: python -m unittest discover -s tests -p 'test_task_orchestrator.py' -v
+      - name: Governed tool runtime tests
+        run: python -m unittest discover -s tests -p 'test_tool_runtime.py' -v
+      - name: Ollama gateway tests
+        run: python -m unittest discover -s tests -p 'test_ollama_gateway.py' -v
+      - name: Agent executor integration tests
+        run: python -m unittest discover -s tests -p 'test_agent_executor.py' -v
