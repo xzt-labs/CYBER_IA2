@@ -85,4 +85,4 @@ python -m unittest discover -s tests -p 'test_agent_runtime.py' -v
 python -m unittest discover -s tests -v
 ```
 
-Las pruebas de integración usan un gateway de modelo y un runner de comandos simulados para comprobar el recorrido del executor; una prueba adicional usa el ejecutable local `yes` para comprobar el límite de captura. No se generan probes de red externos. La validación caliente con Ollama real en el equipo local sigue siendo necesaria.
+Las pruebas de integración usan un gateway de modelo y un runner de comandos simulado para comprobar el recorrido del executor. La prueba de captura limitada usa un proceso Python controlado y sustituye únicamente la resolución del ejecutable, sin depender de utilidades del sistema. No se generan probes de red externos. La validación caliente con Ollama real en el equipo local sigue siendo necesaria.
