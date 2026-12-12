@@ -1,0 +1,41 @@
+"""Composition root for an Ollama-backed agent with local workspace tools."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Iterable
+
+from agent_executor import ToolEnabledAgentExecutor
+from ollama_gateway import OllamaGateway
+from tool_runtime import ToolRegistry, ToolRuntime
+from workspace_tools import register_workspace_tools
+
+
+def build_ollama_workspace_agent(
+    agent_id: str,
+    model: str,
+    workspace: str | Path,
+    *,
+    allowed_tool_agents: Iterable[str] | None = None,
+    base_url: str = "http://127.0.0.1:11434",
+    timeout: float = 120.0,
+    max_model_turns: int = 6,
+    max_tool_calls: int = 12,
+    system_prompt: str = "You are a task execution agent. Use only the supplied tools.",
+) -> ToolEnabledAgentExecutor:
+    """Build an agent whose model can access only bounded workspace/Git tools."""
+    if not isinstance(agent_id, str) or not agent_id.strip():
+        raise ValueError("agent_id is required.")
+    authorized = set(allowed_tool_agents or {agent_id})
+    if agent_id not in authorized:
+        raise ValueError("The designated agent must be included in allowed_tool_agents.")
+    registry = ToolRegistry()
+    register_workspace_tools(registry, workspace, authorized)
+    runtime = ToolRuntime(registry)
+    gateway = OllamaGateway(model, base_url=base_url, timeout=timeout)
+    return ToolEnabledAgentExecutor(
+        agent_id, gateway, runtime, max_model_turns=max_model_turns,
+        max_tool_calls=max_tool_calls, system_prompt=system_prompt,
+    )
+
+
+__all__ = ["build_ollama_workspace_agent"]
