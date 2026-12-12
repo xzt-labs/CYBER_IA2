@@ -42,7 +42,10 @@ class NetworkDiagnosticTests(unittest.TestCase):
         outcomes = iter([FileNotFoundError(), subprocess.TimeoutExpired("ip", 8)])
 
         def runner(_argv, **_kwargs):
-            error = next(outcomes)
+            try:
+                error = next(outcomes)
+            except StopIteration:
+                return FakeCompleted([], stdout="available")
             raise error
 
         registry = ToolRegistry()
@@ -50,6 +53,7 @@ class NetworkDiagnosticTests(unittest.TestCase):
         result = ToolRuntime(registry).invoke("network-auditor", "network.snapshot", {})
         statuses = [item["status"] for item in result["checks"].values()]
         self.assertEqual(statuses[:2], ["unavailable", "timeout"])
+        self.assertTrue(all(status == "ok" for status in statuses[2:]))
 
     def test_snapshot_bounds_command_output(self):
         def runner(argv, **_kwargs):
@@ -73,7 +77,7 @@ class NetworkDiagnosticTests(unittest.TestCase):
     def test_external_probes_require_approval_and_use_fixed_targets(self):
         calls = []
 
-        def runner(argv, **kwargs):
+        def runner(argv, **_kwargs):
             calls.append(argv)
             if argv == ["ip", "route", "show", "default"]:
                 return FakeCompleted(argv, stdout="default via 192.0.2.1 dev wlan0\n")
@@ -97,6 +101,25 @@ class NetworkDiagnosticTests(unittest.TestCase):
         self.assertIn(["dig", "+time=3", "+tries=1", "example.com"], calls)
         self.assertIn("https://example.com", calls[-1][-1])
         self.assertTrue(all(isinstance(argv, list) for argv in calls))
+
+    def test_invalid_gateway_is_never_passed_to_ping(self):
+        calls = []
+
+        def runner(argv, **_kwargs):
+            calls.append(argv)
+            if argv == ["ip", "route", "show", "default"]:
+                return FakeCompleted(argv, stdout="default via --bad-option dev wlan0\n")
+            return FakeCompleted(argv, stdout="ok")
+
+        registry = ToolRegistry()
+        register_network_diagnostic_tools(
+            registry, {"network-auditor"}, include_external_probes=True, runner=runner
+        )
+        result = ToolRuntime(registry).invoke(
+            "network-auditor", "network.connectivity", {}, approval_granted=True
+        )
+        self.assertEqual(result["checks"]["gateway_ping"]["status"], "skipped")
+        self.assertNotIn(["ping", "-c", "3", "-W", "2", "--bad-option"], calls)
 
     def test_tools_are_restricted_to_designated_agents(self):
         registry = ToolRegistry()
