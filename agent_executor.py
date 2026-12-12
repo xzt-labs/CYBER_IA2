@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from typing import Any
+from typing import Any, Callable
 
 from execution_ledger import ExecutionLedger
 
@@ -23,7 +23,8 @@ class ToolEnabledAgentExecutor(StepExecutor):
     def __init__(self, agent_id: str, gateway: ModelGateway, runtime: ToolRuntime, *,
                  max_model_turns: int = 6, max_tool_calls: int = 12,
                  system_prompt: str = "You are a task execution agent. Use only the supplied tools.",
-                 ledger: ExecutionLedger | None = None):
+                 ledger: ExecutionLedger | None = None,
+                 final_response_validator: Callable | None = None):
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("agent_id is required.")
         if max_model_turns < 1 or max_tool_calls < 0:
@@ -35,6 +36,9 @@ class ToolEnabledAgentExecutor(StepExecutor):
         self.max_tool_calls = max_tool_calls
         self.system_prompt = system_prompt
         self.ledger = ledger
+        if final_response_validator is not None and not callable(final_response_validator):
+            raise ValueError("final_response_validator must be callable.")
+        self.final_response_validator = final_response_validator
         self.provider = gateway.provider
         self.model = gateway.model
 
@@ -66,6 +70,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
         step_id = step.get("id", "direct-step") if isinstance(step, dict) else "direct-step"
         finalization_only = False
         finalization_start = None
+        finalization_reason = None
         for model_turn in range(1, self.max_model_turns + 1):
             response = self.gateway.generate(
                 messages, tools=None if finalization_only else (tools or None)
@@ -93,7 +98,8 @@ class ToolEnabledAgentExecutor(StepExecutor):
             if response.model != "unknown":
                 self.model = response.model
             if finalization_only:
-                valid_final = bool(response.content.strip()) and not response.tool_calls
+                valid_final, validation_reason = self._validate_final_response(response.content, task, step, evidence)
+                valid_final = valid_final and not response.tool_calls
                 event = self._append_ledger_event(
                     task=task, step_id=step_id,
                     status="completed" if valid_final else "failed",
@@ -105,6 +111,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
                         ).hexdigest(),
                         "content_nonempty": bool(response.content.strip()),
                         "tool_call_count": len(response.tool_calls),
+                        "validation_reason": validation_reason,
                     },
                     metadata={
                         "phase": "final_response_retry_result",
@@ -122,10 +129,13 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 if not valid_final:
                     reason = (
                         "unexpected_tool_call_during_finalization"
-                        if response.tool_calls else "empty_model_response"
+                        if response.tool_calls else
+                        "empty_model_response" if not response.content.strip() else
+                        "invalid_final_response"
                     )
                     return {
                         "status": "blocked", "reason": reason,
+                        "validation_reason": validation_reason,
                         "output": "", "evidence_refs": evidence,
                         "provider": self.provider, "model": self.model,
                     }
@@ -135,7 +145,8 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     "provider": self.provider, "model": self.model,
                 }
             if not response.tool_calls:
-                if response.content.strip():
+                valid_final, validation_reason = self._validate_final_response(response.content, task, step, evidence)
+                if valid_final:
                     return {
                         "status": "completed", "output": response.content,
                         "evidence_refs": evidence,
@@ -143,6 +154,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     }
                 if model_turn < self.max_model_turns:
                     finalization_only = True
+                    finalization_reason = validation_reason
                     finalization_start = self._append_ledger_event(
                         task=task, step_id=step_id, status="started",
                         tool="model.final_response", duration_ms=0,
@@ -153,26 +165,32 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     messages.append({
                         "role": "user",
                         "content": (
-                            "Your previous response was empty. Provide the final report "
-                            "based only on the available evidence. Do not call tools."
+                            "Your previous final response did not satisfy the report contract "
+                            f"({finalization_reason}). Correct it and provide a substantive final "
+                            "report based only on the available evidence. Distinguish facts, "
+                            "hypotheses, unknowns, findings, and justified recommendations as "
+                            "required by the task. Do not merely list tools. Do not call tools."
                         ),
                     })
                     continue
                 event = self._append_ledger_event(
                     task=task, step_id=step_id, status="failed",
                     tool="model.final_response", duration_ms=0,
-                    evidence={"phase": "empty_model_response",
+                    evidence={"phase": "invalid_final_response",
                               "content_sha256": hashlib.sha256(
                                   response.content.encode("utf-8")
-                              ).hexdigest()},
-                    metadata={"phase": "empty_model_response",
+                              ).hexdigest(),
+                              "validation_reason": validation_reason},
+                    metadata={"phase": "invalid_final_response",
                               "model_turn": model_turn},
                 )
                 if event:
                     evidence.append({"type": "final_response_retry",
                                      "success": False, **event})
                 return {
-                    "status": "blocked", "reason": "empty_model_response",
+                    "status": "blocked",
+                    "reason": "empty_model_response" if not response.content.strip() else "invalid_final_response",
+                    "validation_reason": validation_reason,
                     "output": "", "evidence_refs": evidence,
                     "provider": self.provider, "model": self.model,
                 }
@@ -264,6 +282,26 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 "provider": self.provider, "model": self.model,
                 "evidence_refs": evidence}
 
+
+    def _validate_final_response(self, content, task, step, evidence):
+        if not isinstance(content, str) or not content.strip():
+            return False, "empty_response"
+        if self.final_response_validator is None:
+            return True, "not_configured"
+        try:
+            verdict = self.final_response_validator(content, task, step, evidence)
+            if isinstance(verdict, tuple) and len(verdict) == 2:
+                accepted, reason = verdict
+            else:
+                accepted, reason = verdict, "validator_rejected"
+            if not isinstance(accepted, bool):
+                return False, "invalid_validator_result"
+            if accepted:
+                return True, "accepted"
+            reason = str(reason).strip() if reason is not None else "validator_rejected"
+            return False, reason[:160] or "validator_rejected"
+        except Exception:
+            return False, "validator_error"
 
     def _append_ledger_event(self, *, task, step_id, status, tool,
                              duration_ms, evidence, metadata):
