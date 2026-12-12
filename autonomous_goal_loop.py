@@ -257,7 +257,9 @@ class AutonomousGoalLoop:
                            "evidence": {"error": str(error)}}
             if not isinstance(verdict, dict) or not isinstance(verdict.get("verified"), bool):
                 return self._stop(state, "blocked", "verifier_returned_invalid_result")
-            if verdict["verified"] and not verdict.get("evidence"):
+            if not isinstance(verdict.get("verifier_id"), str) or not verdict["verifier_id"].strip():
+                return self._stop(state, "blocked", "verifier_identity_missing")
+            if not verdict.get("evidence"):
                 return self._stop(state, "blocked", "verifier_did_not_supply_evidence")
             iteration["verification"] = _json_safe(verdict)
             state["verification"] = _json_safe(verdict)
