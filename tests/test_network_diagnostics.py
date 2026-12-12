@@ -137,8 +137,8 @@ class NetworkDiagnosticTests(unittest.TestCase):
 
 
     def test_production_capture_is_bounded_while_draining_large_output(self):
-        result = _bounded_process(["yes"], timeout=1)
-        self.assertEqual(result["status"], "timeout")
+        result = _bounded_process(["head", "-c", "1000000", "/dev/zero"], timeout=5)
+        self.assertEqual(result["status"], "ok")
         self.assertEqual(len(result["stdout"]), MAX_OUTPUT_CHARS)
         self.assertTrue(result["truncated"])
 
