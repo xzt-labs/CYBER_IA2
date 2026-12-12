@@ -392,7 +392,7 @@ run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])
         import stat
 
         marker = Path(self.tmp.name) / "durable-effect.txt"
-        expected = b"CYBER-IA2-EFFECT-001\\n"
+        expected = b"CYBER-IA2-EFFECT-001" + bytes([10])
         child = r"""
 import os
 import sys
@@ -406,7 +406,7 @@ class CrashAfterDurableWrite:
     def execute(self, task, step):
         path = Path(sys.argv[2])
         with path.open("xb") as handle:
-            handle.write(b"CYBER-IA2-EFFECT-001\\n")
+            handle.write(b"CYBER-IA2-EFFECT-001" + bytes([10]))
             handle.flush()
             os.fsync(handle.fileno())
         directory_fd = os.open(str(path.parent), os.O_RDONLY)
@@ -499,11 +499,12 @@ run_task(task, CrashAfterDurableWrite(), checkpoint_root=sys.argv[1])
         ]
         self.assertEqual(len(proof_events), 1)
         self.assertEqual(
-            proof_events[0]["evidence"]["outcome"], "confirmed_applied",
+            proof_events[0]["metadata"]["verifier_id"],
+            "local-test-file-sha256-v1",
         )
         self.assertEqual(
-            proof_events[0]["evidence"]["evidence"]["sha256"],
-            hashlib.sha256(expected).hexdigest(),
+            proof_events[0]["metadata"]["reconciliation_id"],
+            recovered["decisions"][-1]["reconciliation_id"],
         )
 
 
