@@ -73,6 +73,14 @@ La CI incorpora el nuevo grupo de pruebas. Las pruebas cubren round-trip, cambio
 
 **Límite:** el contrato y su adaptador de persistencia no equivalen a un orquestador operativo ni a continuidad automática entre modelos. No se han conectado workers, runtime de inferencia ni herramientas.
 
+## Cuarto bloque: orquestador secuencial durable
+
+Se añadió `task_orchestrator.py` con protocolo `StepExecutor`, ejecución secuencial por pasos, validación del plan, checkpoints antes/después de cada ejecución, registro de eventos y API `resume_task` para restaurar tareas desde checkpoints verificados. Los ejecutores retornan resultados estructurados (`completed`, `blocked`, `failed`); excepciones quedan registradas como fallo persistido. El runtime se inyecta y no está acoplado a un SDK o proveedor.
+
+`tests/test_task_orchestrator.py` cubre ejecución de dos pasos, checkpoint parcial, reanudación con otro proveedor/modelo, bloqueo y reanudación, excepción, respuesta inválida, IDs duplicados y estados terminales. Se incorpora al workflow de CI. La portabilidad entre proveedores se prueba con ejecutores falsos deterministas; no es prueba de inferencia real.
+
+Límites conocidos: ejecución secuencial de un solo controlador; no hay concurrencia/leases, ejecución paralela, selección automática de proveedor, adaptadores de inferencia reales ni herramientas externas. Una caída entre respuesta del ejecutor y checkpoint puede requerir reconciliación manual; no se garantiza semántica exactly-once.
+
 ## Candidatos siguientes
 
 1. Diseñar el contrato de tarea persistente y conectar checkpoint/restore a un runtime nuevo, sin portar `agent_runner` acoplado.
