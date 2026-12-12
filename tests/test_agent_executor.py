@@ -214,7 +214,7 @@ executor.execute(
         prompt = gateway.messages[-1]["content"]
         self.assertIn("Inspect repository\nStep: Inspect files", prompt)
         self.assertIn('Scope: {"path": "src"}\nConstraints:', prompt)
-        self.assertNotIn("\n", prompt)
+        self.assertNotIn("\\n", prompt)
 
     def test_empty_response_gets_one_tool_free_finalization_retry(self):
         class EmptyThenFinalGateway:
