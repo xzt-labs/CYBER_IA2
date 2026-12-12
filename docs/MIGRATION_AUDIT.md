@@ -111,3 +111,8 @@ Se incorporó `workspace_tools.py`, que registra seis herramientas para agentes 
 Se añadieron pruebas con un workspace temporal, repositorio Git real de prueba, restricción por agente y traversal de rutas. El workflow de CI incluye este grupo. No se habilita escritura de archivos, shell arbitraria ni comandos Git mutables.
 
 **Pendiente:** los conectores de web, GitHub API y bases de datos todavía no están implementados. El adaptador Ollama no se ha probado contra el servidor local del usuario.
+
+
+## Séptimo bloque: composición del agente designado
+
+Se añadió `agent_runtime.py` con `build_ollama_workspace_agent(agent_id, model, workspace, ...)`. Esta función conecta en una sola composición el adaptador Ollama, el registro de herramientas, el runtime gobernado, los adaptadores de workspace/Git y el ejecutor compatible con `StepExecutor`. El resultado puede entregarse a `run_task` o `resume_task` del orquestador. La allowlist se valida para incluir al agente designado. Las pruebas verifican composición y aislamiento del catálogo por agente; no ejecutan inferencia contra Ollama.
