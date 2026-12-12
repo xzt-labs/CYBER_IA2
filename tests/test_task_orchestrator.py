@@ -387,5 +387,125 @@ run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])
         self.assertTrue(self.ledger.verify()["valid"])
 
 
+    def test_real_file_effect_is_recovered_by_independent_sha256_verifier_after_crash(self):
+        import hashlib
+        import stat
+
+        marker = Path(self.tmp.name) / "durable-effect.txt"
+        expected = b"CYBER-IA2-EFFECT-001\\n"
+        child = r"""
+import os
+import sys
+from pathlib import Path
+from task_contract import create_task
+from task_orchestrator import run_task
+
+class CrashAfterDurableWrite:
+    provider = "file-effect-test"
+    model = "deterministic"
+    def execute(self, task, step):
+        path = Path(sys.argv[2])
+        with path.open("xb") as handle:
+            handle.write(b"CYBER-IA2-EFFECT-001\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        directory_fd = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        os._exit(75)
+
+task = create_task(
+    "real-file-reconcile-001", "Recover a durable file effect after process crash",
+    plan=[{"id": "write_effect"}, {"id": "verify_followup"}],
+)
+run_task(task, CrashAfterDurableWrite(), checkpoint_root=sys.argv[1])
+"""
+        crashed = subprocess.run(
+            [sys.executable, "-c", child, str(self.root), str(marker)],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            check=False, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(crashed.returncode, 75, crashed.stderr)
+        self.assertTrue(marker.is_file())
+        self.assertEqual(marker.read_bytes(), expected)
+        self.assertEqual(hashlib.sha256(marker.read_bytes()).hexdigest(),
+                         hashlib.sha256(expected).hexdigest())
+
+        class FileHashVerifier:
+            verifier_id = "local-test-file-sha256-v1"
+
+            def __call__(inner, task, step, checkpoint_sha256):
+                file_stat = marker.lstat()
+                if not stat.S_ISREG(file_stat.st_mode) or marker.is_symlink():
+                    raise AssertionError("Effect evidence is not a regular file.")
+                data = marker.read_bytes()
+                digest = hashlib.sha256(data).hexdigest()
+                expected_digest = hashlib.sha256(expected).hexdigest()
+                if data != expected or digest != expected_digest:
+                    raise AssertionError("Durable effect content/hash mismatch.")
+                return {
+                    "verified": True,
+                    "task_id": task["task_id"],
+                    "step_id": step["id"],
+                    "checkpoint_sha256": checkpoint_sha256,
+                    "verifier_id": inner.verifier_id,
+                    "outcome": "confirmed_applied",
+                    "evidence": {
+                        "source": "independent-local-file-verifier",
+                        "path": marker.name,
+                        "sha256": digest,
+                        "size_bytes": len(data),
+                        "expected_sha256": expected_digest,
+                        "content_match": True,
+                    },
+                    "result": {
+                        "status": "completed",
+                        "output": "Recovered durable file effect by independent SHA-256 verification.",
+                        "artifacts": [{
+                            "path": marker.name, "sha256": digest,
+                            "size_bytes": len(data),
+                        }],
+                    },
+                }
+
+        recovered = reconcile_inflight_step(
+            "real-file-reconcile-001", FileHashVerifier(),
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(recovered["completed_steps"], ["write_effect"])
+        self.assertEqual(recovered["pending_steps"], ["verify_followup"])
+        self.assertIsNone(recovered.get("inflight_step"))
+        self.assertEqual(
+            recovered["results"]["write_effect"]["artifacts"][0]["sha256"],
+            hashlib.sha256(expected).hexdigest(),
+        )
+
+        followup = FakeExecutor([{"status": "completed", "output": "follow-up verified"}])
+        final = resume_task(
+            "real-file-reconcile-001", followup,
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(final["status"], "completed")
+        self.assertEqual(followup.calls, [("real-file-reconcile-001", "verify_followup")])
+        self.assertEqual(marker.read_bytes(), expected)
+        self.assertEqual(len(marker.read_bytes().splitlines()), 1)
+        self.assertTrue(self.ledger.verify()["valid"])
+        events = self.ledger.history(namespace="cyber_ia2.orchestration", limit=1000)
+        proof_events = [
+            event for event in events
+            if event["tool"] == "task_orchestrator.reconcile_inflight"
+        ]
+        self.assertEqual(len(proof_events), 1)
+        self.assertEqual(
+            proof_events[0]["evidence"]["outcome"], "confirmed_applied",
+        )
+        self.assertEqual(
+            proof_events[0]["evidence"]["evidence"]["sha256"],
+            hashlib.sha256(expected).hexdigest(),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
