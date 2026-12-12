@@ -35,6 +35,7 @@
 - Gateway neutral de modelos (`model_gateway.py`) y adaptador Ollama HTTP (`ollama_gateway.py`).
 - Registro de herramientas (`ToolRegistry`), descubrimiento limitado al agente, validación de argumentos/resultados, política de autorización y gate de aprobación (`tool_runtime.py`).
 - Ejecutor de agente (`agent_executor.py`) que conecta respuestas del gateway con el runtime gobernado de herramientas.
+- Adaptadores locales iniciales (`workspace_tools.py`): listar, leer y buscar archivos dentro de un workspace configurado, además de Git de solo lectura (status, diff stat y commits recientes).
 
 ### Contrato de tareas
 
@@ -52,10 +53,12 @@
 
 Cada `ToolSpec` declara nombre, descripción, esquema de entrada/salida, handler, riesgo, agentes autorizados, estado habilitado y necesidad de aprobación. El agente descubre únicamente las herramientas habilitadas que su política permite. El runtime vuelve a validar permisos y argumentos en cada invocación; no confía en que el modelo respete el catálogo. Las operaciones sensibles pueden exigir aprobación humana y devuelven estado bloqueado hasta que exista un mecanismo explícito de aprobación.
 
-Los handlers son adaptadores inyectados: así se conectarán integraciones concretas (archivos, búsqueda, repositorios, bases de datos, APIs o sistemas externos) sin dar al modelo acceso ambiental. No se incluyen todavía conectores funcionales para esas categorías ni un puente MCP universal. No hay ejecución arbitraria de shell o Python. Las herramientas deben aplicar sus propios límites de red, rutas permitidas, cuotas y auditoría.
+`workspace_tools.py` ofrece herramientas reales conectadas al directorio local configurado: `workspace.list_files`, `workspace.read_text`, `workspace.search_text`, `git.status`, `git.diff_stat` y `git.recent_commits`. Las rutas se limitan al workspace, las lecturas tienen límite de tamaño y Git solo acepta subcomandos fijos de consulta. No se exponen escritura, shell arbitraria ni comandos Git de modificación.
+
+Los demás handlers se incorporan como adaptadores inyectados. Aún no hay conectores reales para navegación web, GitHub API, bases de datos o servicios externos, ni un puente MCP universal. Las herramientas nuevas deben aplicar límites de red, rutas permitidas, cuotas y auditoría.
 
 ### Validación y límites
 
-La CI usa gateways, ejecutores y handlers deterministas simulados para probar contratos, políticas y flujos. Las pruebas no acreditan que Ollama esté instalado o accesible en el equipo del usuario, ni que un modelo real produzca llamadas correctas. No se ha probado inferencia real.
+La CI usa gateways y ejecutores deterministas, además de un workspace temporal real para probar el adaptador de archivos y Git. Las pruebas no acreditan que Ollama esté instalado o accesible en el equipo del usuario, ni que un modelo real produzca llamadas correctas. No se ha probado inferencia real.
 
-Límites pendientes: adaptadores para proveedores distintos de Ollama; aprobación humana persistente y UI; conectores reales de herramientas; sandbox por herramienta; aislamiento de red y filesystem; cuotas globales; concurrencia/leases; recuperación exactly-once. El orquestador sigue siendo secuencial y de un solo controlador.
+Límites pendientes: adaptadores para proveedores distintos de Ollama; aprobación humana persistente y UI; conectores web/GitHub/DB; sandbox por herramienta; aislamiento de red y filesystem; cuotas globales; concurrencia/leases; recuperación exactly-once. El orquestador sigue siendo secuencial y de un solo controlador.
