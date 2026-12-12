@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Iterable
 
 from agent_executor import ToolEnabledAgentExecutor
+from execution_ledger import ExecutionLedger
 from ollama_gateway import OllamaGateway
 from tool_runtime import ToolRegistry, ToolRuntime
 from workspace_tools import register_workspace_tools
@@ -21,6 +22,8 @@ def build_ollama_workspace_agent(
     max_model_turns: int = 6,
     max_tool_calls: int = 12,
     system_prompt: str = "You are a task execution agent. Use only the supplied tools.",
+    ledger: ExecutionLedger | None = None,
+    ledger_path: str | Path | None = None,
 ) -> ToolEnabledAgentExecutor:
     """Build an agent whose model can access only bounded workspace/Git tools."""
     if not isinstance(agent_id, str) or not agent_id.strip():
@@ -35,6 +38,7 @@ def build_ollama_workspace_agent(
     return ToolEnabledAgentExecutor(
         agent_id, gateway, runtime, max_model_turns=max_model_turns,
         max_tool_calls=max_tool_calls, system_prompt=system_prompt,
+        ledger=ledger if ledger is not None else ExecutionLedger(ledger_path),
     )
 
 
