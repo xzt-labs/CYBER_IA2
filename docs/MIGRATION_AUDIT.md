@@ -43,16 +43,31 @@ Motivo: forman un bloque inicial pequeño, centrado en persistencia de evidencia
 
 - [x] Código y pruebas copiados al destino.
 - [x] Procedencia de los cuatro archivos identificada.
-- [ ] Ejecución local de pruebas en CYBER_IA2.
-- [x] Los cuatro grupos de pruebas heredadas ejecutaron sus pasos en GitHub Actions con resultado `success` (redacción, ledger, recorder e historial); el cierre del job estaba aún en curso al registrar esta auditoría.
+- [ ] Ejecución local en el equipo del usuario (pendiente).
+- [x] GitHub Actions: redacción, ledger, recorder e historial — `success`.
+- [x] GitHub Actions: I/O seguro — `success`.
+- [x] GitHub Actions: checkpoints de recuperación — `success`.
 - [ ] Revisión de seguridad independiente del almacenamiento y de la redacción.
 - [ ] Integración con el modelo de tareas y eventos propio de CYBER_IA2.
 
 Hasta completar las casillas pendientes, este bloque es **migrado, pendiente de validación**, no aprobado para producción.
 
+## Segundo bloque: checkpoints y recuperación
+
+Se trasladaron desde `codex/institutional-consolidation-2026-11-30`:
+
+- `safe_io.py`
+- `recovery_checkpoint.py`
+- `tests/test_safe_io.py`
+- `tests/test_recovery_checkpoint.py`
+
+El bloque guarda el objetivo, contexto, mensajes, plan, decisiones, archivos, resultados, pendientes y metadatos; calcula SHA-256, verifica después de escribir y usa almacenamiento privado con permisos restrictivos. El registro de modelos activos permite marcar una generación como pendiente y bloquear la descarga si no existe un checkpoint confirmado. Las pruebas de ambos módulos terminaron en `success` en GitHub Actions.
+
+**Límite importante:** el gate de checkpoint está migrado y probado como módulo aislado, pero todavía no está conectado al runtime de descarga/cambio de modelos de CYBER_IA2. Tampoco se ha migrado la restauración del estado interno de `agent_runner` o de bases SQLite históricas. No se debe afirmar todavía continuidad completa entre proveedores.
+
 ## Candidatos siguientes
 
-1. Checkpoints y recuperación de tareas: extraer interfaces y contratos antes de portar el runtime acoplado.
+1. Diseñar el contrato de tarea persistente y conectar checkpoint/restore a un runtime nuevo, sin portar `agent_runner` acoplado.
 2. Investigación autónoma: migrar primero política, cola y pruebas; mantenerla desactivada por defecto y sin promoción automática de conocimiento.
 3. Biblioteca documental: migrar catálogo, esquemas, fuentes y provenance por separado, con detección de duplicados y licencias.
 4. Adaptadores de modelos y orquestación: rediseñar para neutralidad de proveedor en lugar de heredar acoplamientos.
