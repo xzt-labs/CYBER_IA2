@@ -192,6 +192,89 @@ executor.execute(
             self.assertEqual(marker_path.read_text(encoding="utf-8").splitlines(), ["invoked"])
             self.assertTrue(recovered.verify()["valid"])
 
+    def test_empty_response_gets_one_tool_free_finalization_retry(self):
+        class EmptyThenFinalGateway:
+            provider = "fake"
+            model = "empty-then-final"
+            def __init__(self):
+                self.calls = []
+            def generate(self, messages, *, tools=None, options=None):
+                self.calls.append({"tools": tools, "messages": messages})
+                if len(self.calls) == 1:
+                    return ModelResponse(content="   ", provider=self.provider, model=self.model)
+                return ModelResponse(content="Recovered final report.", provider=self.provider, model=self.model)
+
+        gateway = EmptyThenFinalGateway()
+        executor = ToolEnabledAgentExecutor(
+            "researcher", gateway, ToolRuntime(ToolRegistry()), max_model_turns=2,
+        )
+        result = executor.execute(
+            {"objective": "Report findings", "scope": {}, "constraints": []},
+            {"id": "finalize", "description": "Report"},
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["output"], "Recovered final report.")
+        self.assertIsNone(gateway.calls[1]["tools"])
+        self.assertIn("Do not call tools", gateway.calls[1]["messages"][-1]["content"])
+
+    def test_repeated_empty_response_is_blocked_not_completed(self):
+        class AlwaysEmptyGateway:
+            provider = "fake"
+            model = "always-empty"
+            def __init__(self):
+                self.calls = 0
+            def generate(self, messages, *, tools=None, options=None):
+                self.calls += 1
+                return ModelResponse(content="", provider=self.provider, model=self.model)
+
+        gateway = AlwaysEmptyGateway()
+        executor = ToolEnabledAgentExecutor(
+            "researcher", gateway, ToolRuntime(ToolRegistry()), max_model_turns=3,
+        )
+        result = executor.execute(
+            {"objective": "Report findings", "scope": {}, "constraints": []},
+            {"id": "finalize", "description": "Report"},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "empty_model_response")
+        self.assertEqual(result["output"], "")
+        self.assertEqual(gateway.calls, 2)
+
+    def test_finalization_retry_does_not_execute_returned_tool_calls(self):
+        class ToolCallOnRetryGateway:
+            provider = "fake"
+            model = "tool-on-retry"
+            def __init__(self):
+                self.calls = 0
+            def generate(self, messages, *, tools=None, options=None):
+                self.calls += 1
+                if self.calls == 1:
+                    return ModelResponse(content="", provider=self.provider, model=self.model)
+                return ModelResponse(
+                    tool_calls=(ToolCall("unexpected", "notes.search", {"query": "x"}),),
+                    provider=self.provider, model=self.model,
+                )
+
+        registry = ToolRegistry()
+        invocations = []
+        registry.register(ToolSpec(
+            name="notes.search", description="Search notes.",
+            input_schema={"type": "object", "properties": {"query": {"type": "string"}},
+                          "required": ["query"], "additionalProperties": False},
+            handler=lambda args: invocations.append(args) or {"items": []},
+            allowed_agents=frozenset({"researcher"}),
+        ))
+        gateway = ToolCallOnRetryGateway()
+        result = ToolEnabledAgentExecutor(
+            "researcher", gateway, ToolRuntime(registry), max_model_turns=2,
+        ).execute(
+            {"objective": "Report findings", "scope": {}, "constraints": []},
+            {"id": "finalize", "description": "Report"},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unexpected_tool_call_during_finalization")
+        self.assertEqual(invocations, [])
+
     def test_approval_required_blocks_agent(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
