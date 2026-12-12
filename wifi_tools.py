@@ -115,7 +115,7 @@ def _split_nmcli_row(line: str) -> list[str]:
         if escaped:
             current.append(char)
             escaped = False
-        elif char == "\\\\":
+        elif char == "\\":
             escaped = True
         elif char == ":":
             fields.append("".join(current))
