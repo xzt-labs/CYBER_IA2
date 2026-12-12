@@ -1,8 +1,12 @@
 """Agent StepExecutor joining a model gateway to policy-governed tools."""
 from __future__ import annotations
 
+import hashlib
 import json
+import time
 from typing import Any
+
+from execution_ledger import ExecutionLedger
 
 from model_gateway import ModelGateway
 from task_orchestrator import StepExecutor
@@ -18,7 +22,8 @@ class ToolEnabledAgentExecutor(StepExecutor):
 
     def __init__(self, agent_id: str, gateway: ModelGateway, runtime: ToolRuntime, *,
                  max_model_turns: int = 6, max_tool_calls: int = 12,
-                 system_prompt: str = "You are a task execution agent. Use only the supplied tools."):
+                 system_prompt: str = "You are a task execution agent. Use only the supplied tools.",
+                 ledger: ExecutionLedger | None = None):
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("agent_id is required.")
         if max_model_turns < 1 or max_tool_calls < 0:
@@ -29,6 +34,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
         self.max_model_turns = max_model_turns
         self.max_tool_calls = max_tool_calls
         self.system_prompt = system_prompt
+        self.ledger = ledger
         self.provider = gateway.provider
         self.model = gateway.model
 
@@ -55,8 +61,29 @@ class ToolEnabledAgentExecutor(StepExecutor):
         ]
         calls_used = 0
         evidence = []
-        for _ in range(self.max_model_turns):
+        pending_recovery = []
+        task_id = task.get("task_id", "direct-execution")
+        step_id = step.get("id", "direct-step") if isinstance(step, dict) else "direct-step"
+        for model_turn in range(1, self.max_model_turns + 1):
             response = self.gateway.generate(messages, tools=tools or None)
+            for recovered in pending_recovery:
+                event = self._append_ledger_event(
+                    task=task, step_id=step_id, status="completed",
+                    tool=recovered["tool"], duration_ms=0,
+                    evidence={"phase": "tool_result_returned_to_model",
+                              "call_id": recovered["call_id"],
+                              "result_sha256": recovered["result_sha256"]},
+                    metadata={"phase": "tool_result_returned_to_model",
+                              "call_id": recovered["call_id"],
+                              "model_turn": model_turn,
+                              "tool_event_id": recovered["tool_event_id"]},
+                )
+                if event:
+                    evidence.append({"type": "tool_result_returned_to_model",
+                                     "tool": recovered["tool"],
+                                     "call_id": recovered["call_id"],
+                                     "success": True, **event})
+            pending_recovery = []
             if response.provider != "unknown":
                 self.provider = response.provider
             if response.model != "unknown":
@@ -75,9 +102,35 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     return {"status": "blocked", "reason": "tool_call_limit_reached",
                             "provider": self.provider, "model": self.model,
                             "evidence_refs": evidence}
+                started_at = time.monotonic()
+                start_event = self._append_ledger_event(
+                    task=task, step_id=step_id, status="started",
+                    tool=call.name, duration_ms=0,
+                    evidence={"phase": "model_requested_tool",
+                              "call_id": call.id, "arguments": call.arguments},
+                    metadata={"phase": "model_requested_tool",
+                              "call_id": call.id, "model_turn": model_turn,
+                              "task_id": task_id, "step_id": step_id,
+                              "arguments": call.arguments},
+                )
                 try:
                     result = self.runtime.invoke(self.agent_id, call.name, call.arguments)
                 except ToolApprovalRequired as error:
+                    elapsed = int((time.monotonic() - started_at) * 1000)
+                    denied_event = self._append_ledger_event(
+                        task=task, step_id=step_id, status="denied",
+                        tool=call.name, duration_ms=elapsed,
+                        evidence={"phase": "tool_denied", "call_id": call.id,
+                                  "reason": error.reason, "arguments": call.arguments},
+                        metadata={"phase": "tool_denied", "call_id": call.id,
+                                  "model_turn": model_turn, "task_id": task_id,
+                                  "step_id": step_id,
+                                  "start_event_id": start_event.get("event_id") if start_event else None},
+                    )
+                    if denied_event:
+                        evidence.append({"type": "tool_invocation", "tool": call.name,
+                                         "call_id": call.id, "success": False,
+                                         "status": "denied", **denied_event})
                     return {
                         "status": "blocked",
                         "reason": "approval_required",
@@ -89,16 +142,38 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     }
                 except ToolError as error:
                     result = {"error": type(error).__name__, "message": str(error)}
-                evidence.append({"type": "tool_invocation", "tool": call.name,
-                                 "call_id": call.id, "success": "error" not in result
-                                 if isinstance(result, dict) else True})
+                elapsed = int((time.monotonic() - started_at) * 1000)
+                succeeded = not (isinstance(result, dict) and "error" in result)
+                terminal_event = self._append_ledger_event(
+                    task=task, step_id=step_id,
+                    status="completed" if succeeded else "failed",
+                    tool=call.name, duration_ms=elapsed,
+                    evidence={"phase": "tool_execution_result", "call_id": call.id,
+                              "arguments": call.arguments, "result": result},
+                    metadata={"phase": "tool_execution_result", "call_id": call.id,
+                              "model_turn": model_turn, "task_id": task_id,
+                              "step_id": step_id,
+                              "start_event_id": start_event.get("event_id") if start_event else None},
+                )
+                entry = {"type": "tool_invocation", "tool": call.name,
+                         "call_id": call.id, "success": succeeded,
+                         "status": "completed" if succeeded else "failed"}
+                if terminal_event:
+                    entry.update(terminal_event)
+                evidence.append(entry)
                 assistant_calls.append({
                     "function": {"name": call.name, "arguments": call.arguments},
                     "id": call.id, "type": "function",
                 })
+                tool_content = json.dumps(result, ensure_ascii=False, default=str)
                 tool_messages.append({
                     "role": "tool", "tool_name": call.name,
-                    "content": json.dumps(result, ensure_ascii=False, default=str),
+                    "content": tool_content,
+                })
+                pending_recovery.append({
+                    "tool": call.name, "call_id": call.id,
+                    "result_sha256": hashlib.sha256(tool_content.encode("utf-8")).hexdigest(),
+                    "tool_event_id": terminal_event.get("event_id") if terminal_event else None,
                 })
             messages.append({"role": "assistant", "content": response.content,
                              "tool_calls": assistant_calls})
@@ -106,6 +181,24 @@ class ToolEnabledAgentExecutor(StepExecutor):
         return {"status": "blocked", "reason": "model_turn_limit_reached",
                 "provider": self.provider, "model": self.model,
                 "evidence_refs": evidence}
+
+
+    def _append_ledger_event(self, *, task, step_id, status, tool,
+                             duration_ms, evidence, metadata):
+        if self.ledger is None:
+            return None
+        event = self.ledger.append(
+            namespace="cyber_ia2.agent_tools",
+            task=str(task.get("objective", "direct agent execution")),
+            status=status, tool=tool, evidence=evidence,
+            duration_ms=duration_ms, model=self.model,
+            metadata={**metadata, "agent_id": self.agent_id,
+                      "provider": self.provider, "step_id": step_id},
+        )
+        return {"ledger_sequence": event["sequence"],
+                "event_id": event["event_id"],
+                "event_hash": event["event_hash"],
+                "evidence_sha256": event["evidence_sha256"]}
 
 
 __all__ = ["ToolEnabledAgentExecutor", "AgentExecutorError"]
