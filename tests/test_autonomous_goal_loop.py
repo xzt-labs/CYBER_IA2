@@ -33,9 +33,11 @@ class AutonomousGoalLoopTests(unittest.TestCase):
         def verifier(state, criteria):
             calls["verifications"] += 1
             if calls["verifications"] == 1:
-                return {"verified": False, "reason": "Health check still failing",
+                return {"verified": False, "verifier_id": "test-health-check-v1",
+                        "reason": "Health check still failing",
                         "evidence": {"health_check": "failed"}}
-            return {"verified": True, "evidence": {"health_check": "passed", "source": "independent-probe"}}
+            return {"verified": True, "verifier_id": "test-health-check-v1",
+                    "evidence": {"health_check": "passed", "source": "independent-probe"}}
 
         def investigator(state, failed_iteration):
             calls["investigations"] += 1
@@ -68,7 +70,7 @@ class AutonomousGoalLoopTests(unittest.TestCase):
         loop = AutonomousGoalLoop(
             planner=lambda state, investigation: {"plan": [{"id": "do"}]},
             executor=lambda state, step: {"status": "completed", "output": "I succeeded"},
-            verifier=lambda state, criteria: {"verified": True, "evidence": None},
+            verifier=lambda state, criteria: {"verified": True, "verifier_id": "test-verifier-v1", "evidence": None},
             investigator=lambda state, failed: {"findings": ["not used"], "plan": [{"id": "retry"}]},
             checkpoint_root=self.root / "checkpoints",
         )
@@ -82,7 +84,8 @@ class AutonomousGoalLoopTests(unittest.TestCase):
 
         def verifier(state, criteria):
             calls["verify"] += 1
-            return {"verified": False, "evidence": {"check": calls["verify"]}}
+            return {"verified": False, "verifier_id": "test-verifier-v1",
+                    "evidence": {"check": calls["verify"]}}
 
         loop = AutonomousGoalLoop(
             planner=lambda state, investigation: {"plan": [{"id": "same"}]},
@@ -107,7 +110,8 @@ class AutonomousGoalLoopTests(unittest.TestCase):
                 "plan": [{"id": "one"}, {"id": "two"}]
             },
             executor=lambda state, step: calls.append(step["id"]) or {"status": "completed"},
-            verifier=lambda state, criteria: {"verified": False, "evidence": {"probe": False}},
+            verifier=lambda state, criteria: {"verified": False, "verifier_id": "test-verifier-v1",
+                "evidence": {"probe": False}},
             investigator=lambda state, failed: {
                 "findings": ["Need another attempt."],
                 "plan": [{"id": "three"}],
