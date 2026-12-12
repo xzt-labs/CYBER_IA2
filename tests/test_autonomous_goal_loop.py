@@ -4,6 +4,7 @@ from pathlib import Path
 
 from autonomous_goal_loop import AutonomousGoalLoop, GoalLoopError
 from execution_ledger import ExecutionLedger
+from recovery_checkpoint import save_recovery_checkpoint
 
 
 class AutonomousGoalLoopTests(unittest.TestCase):
@@ -118,6 +119,47 @@ class AutonomousGoalLoopTests(unittest.TestCase):
         self.assertEqual(result["status"], "exhausted")
         self.assertEqual(result["stop_reason"], "action_limit")
         self.assertEqual(calls, ["one"])
+
+
+    def test_resume_never_replays_an_uncertain_inflight_action(self):
+        calls = []
+        state = {
+            "schema": "cyber-ia2-goal-loop-v1",
+            "task_id": "goal-loop-inflight",
+            "objective": "Perform a potentially non-idempotent action",
+            "success_criteria": {"done": True}, "scope": {}, "constraints": [],
+            "context": {}, "status": "running", "phase": "action_inflight",
+            "iteration": 1, "action_count": 0, "plan": [{"id": "write"}],
+            "plan_fingerprints": [], "iterations": [{
+                "iteration": 1, "plan": [{"id": "write"}], "actions": [],
+                "verification": None,
+            }], "investigations": [], "verification": None,
+            "final_report": None, "stop_reason": None,
+            "inflight_step": "write",
+        }
+        save_recovery_checkpoint("goal-loop-inflight", {
+            "task_id": "goal-loop-inflight",
+            "objective": state["objective"],
+            "context": {"goal_loop": state},
+            "messages": [], "plan": {"items": state["plan"]},
+            "decisions": {"items": []}, "files": [], "results": {},
+            "pending": ["action_inflight"], "metadata": {"schema": "cyber-ia2-goal-loop-v1"},
+        }, root=self.root / "checkpoints")
+
+        loop = AutonomousGoalLoop(
+            planner=lambda *_: {"plan": [{"id": "write"}]},
+            executor=lambda *_: calls.append("executed") or {"status": "completed"},
+            verifier=lambda *_: {"verified": True, "evidence": {"proof": True}},
+            investigator=lambda *_: {"findings": ["failure"], "plan": [{"id": "retry"}]},
+            checkpoint_root=self.root / "checkpoints",
+        )
+        first = loop.resume("goal-loop-inflight")
+        second = loop.resume("goal-loop-inflight")
+        self.assertEqual(first["status"], "blocked")
+        self.assertEqual(second["status"], "blocked")
+        self.assertEqual(first["stop_reason"], "inflight_action_requires_reconciliation")
+        self.assertEqual(second["stop_reason"], "inflight_action_requires_reconciliation")
+        self.assertEqual(calls, [])
 
     def test_requires_explicit_success_criteria(self):
         loop = AutonomousGoalLoop(
