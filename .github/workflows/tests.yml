@@ -44,3 +44,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_ollama_gateway.py' -v
       - name: Agent executor integration tests
         run: python -m unittest discover -s tests -p 'test_agent_executor.py' -v
+      - name: Agent runtime composition tests
+        run: python -m unittest discover -s tests -p 'test_agent_runtime.py' -v
