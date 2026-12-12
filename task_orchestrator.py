@@ -133,6 +133,9 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         step_id = current["pending_steps"][0]
         index = next(i for i, item in enumerate(current["plan"]) if _step_id(item, i) == step_id)
         step = copy.deepcopy(current["plan"][index])
+        # Persist the in-flight step before calling the executor. If the process
+        # dies during the call, resume_task must fail closed rather than replay it.
+        current = update_task(current, inflight_step=step_id)
         _persist(current, checkpoint_root, ledger)
         started = time.monotonic()
         try:
@@ -141,7 +144,9 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
             elapsed = int((time.monotonic() - started) * 1000)
             failure = {"step_id": step_id, "error_type": type(error).__name__,
                        "message": str(error), "recorded_at": current["updated_at"]}
-            current = update_task(current, failures=current["failures"] + [failure])
+            current = update_task(
+                current, inflight_step=None, failures=current["failures"] + [failure]
+            )
             current = transition_task(current, "failed", reason="executor_exception")
             _persist(current, checkpoint_root, ledger)
             _record(ledger, current, status="failed", tool="task_orchestrator.execute",
@@ -171,8 +176,9 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         results = copy.deepcopy(current["results"])
         results[step_id] = copy.deepcopy(result)
         current = update_task(
-            current, execution=execution, messages=messages, decisions=decisions,
-            evidence_refs=evidence_refs, artifacts=artifacts, results=results,
+            current, execution=execution, inflight_step=None, messages=messages,
+            decisions=decisions, evidence_refs=evidence_refs, artifacts=artifacts,
+            results=results,
         )
 
         if result["status"] == "completed":
@@ -226,6 +232,13 @@ def resume_task(task_id: str, executor: StepExecutor, *, checkpoint_root=None,
     except (RecoveryCheckpointError, TaskContractError) as error:
         raise OrchestrationError(f"No se puede reanudar {task_id}: checkpoint inválido o ausente.") from error
     task = restored["task"]
+    inflight_step = task.get("inflight_step")
+    if inflight_step:
+        raise OrchestrationError(
+            f"No se reanudará {task_id}: el paso {inflight_step} quedó en ejecución "
+            "cuando el proceso terminó. Su resultado es incierto; requiere reconciliación "
+            "explícita antes de continuar."
+        )
     if task["status"] not in {"pending", "running", "blocked"}:
         raise OrchestrationError(f"La tarea {task_id} está en estado terminal: {task['status']}.")
     return run_task(task, executor, checkpoint_root=checkpoint_root, ledger=ledger,
