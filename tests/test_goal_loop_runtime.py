@@ -40,6 +40,7 @@ class GoalLoopRuntimeTests(unittest.TestCase):
                 checks["count"] += 1
                 return {
                     "verified": checks["count"] == 2,
+                    "verifier_id": "independent-health-probe-v1",
                     "evidence": {"source": "independent-health-probe",
                                  "healthy": checks["count"] == 2},
                 }
