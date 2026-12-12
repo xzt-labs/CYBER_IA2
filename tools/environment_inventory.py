@@ -32,7 +32,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     "web_security": ("nikto", "sqlmap", "gobuster", "ffuf", "whatweb"),
     "credential_audit": ("john", "hashcat", "hydra"),
     "forensics_and_malware": (
-        "file", "strings", " yara", "volatility", "foremost", "binwalk",
+        "file", "strings", "yara", "volatility", "foremost", "binwalk",
     ),
     "runtime_and_development": ("python3", "git", "docker", "ollama"),
 }
@@ -42,26 +42,37 @@ PYTHON_MODULES = (
     "paramiko", "impacket", "psutil", "bs4", "playwright",
 )
 
-VERSION_FLAGS = ("--version", "-V", "version")
+# Use only known version arguments; unsupported tools keep a null version.
+VERSION_ARGS: dict[str, tuple[str, ...]] = {
+    "ip": ("-V",), "iw": ("--version",), "nmcli": ("--version",),
+    "rfkill": ("--version",), "ping": ("-V",), "tracepath": ("-V",),
+    "mtr": ("--version",), "dig": ("-v",), "resolvectl": ("--version",),
+    "curl": ("--version",), "wget": ("--version",), "openssl": ("version",),
+    "nmap": ("--version",), "tcpdump": ("--version",), "file": ("--version",),
+    "strings": ("--version",), "python3": ("--version",), "git": ("--version",),
+    "docker": ("--version",), "ollama": ("--version",),
+}
 
 
 def _version(executable: str) -> str | None:
-    for flag in VERSION_FLAGS:
-        try:
-            result = subprocess.run(
-                [executable, flag],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                timeout=2,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        output = (result.stdout or "").strip().splitlines()
-        if output:
-            return output[0][:240]
+    args = VERSION_ARGS.get(Path(executable).name)
+    if not args:
+        return None
+    try:
+        result = subprocess.run(
+            [executable, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    output = (result.stdout or "").strip().splitlines()
+    if result.returncode == 0 and output:
+        return output[0][:240]
     return None
 
 
@@ -153,6 +164,16 @@ def main() -> int:
     print("CYBER_IA2 — INVENTARIO LOCAL DE HERRAMIENTAS")
     print(f"Sistema: {report['host']['system']} {report['host']['release']}")
     print(f"Python: {report['host']['python']} | CPU lógicas: {report['host']['cpu_count']}")
+    memory = report["resources"]["memory"]
+    disk = report["resources"]["workspace_disk"]
+    if memory:
+        total_gib = memory["total_bytes"] / (1024 ** 3)
+        available_gib = memory["available_bytes"] / (1024 ** 3)
+        print(f"RAM: {available_gib:.2f} GiB disponibles / {total_gib:.2f} GiB")
+    if disk:
+        free_gib = disk["free_bytes"] / (1024 ** 3)
+        total_gib = disk["total_bytes"] / (1024 ** 3)
+        print(f"Disco del workspace: {free_gib:.2f} GiB libres / {total_gib:.2f} GiB")
     for group, entries in report["tools"].items():
         print(f"\n[{group}]")
         for item in entries:
