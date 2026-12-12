@@ -5,6 +5,7 @@ are opt-in and require the runtime's approval gate.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import subprocess
@@ -33,19 +34,11 @@ def _run_command(runner: Callable, argv: list[str], *, timeout: int) -> dict:
     """Run one fixed argv without a shell and return bounded, explicit evidence."""
     try:
         result = runner(
-            argv,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=timeout,
-            check=False,
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, timeout=timeout, check=False,
             shell=False,
-            env={
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "LC_ALL": "C",
-                "SYSTEMD_COLORS": "0",
-            },
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                 "LC_ALL": "C", "SYSTEMD_COLORS": "0"},
         )
     except FileNotFoundError:
         return {"status": "unavailable", "error": "executable_not_found"}
@@ -78,19 +71,24 @@ def _snapshot(runner: Callable) -> dict:
 
 def _connectivity(runner: Callable) -> dict:
     route = _run_command(runner, ["ip", "route", "show", "default"], timeout=DEFAULT_TIMEOUT)
-    route_text = route.get("stdout", "")
-    match = GATEWAY_PATTERN.search(route_text)
+    match = GATEWAY_PATTERN.search(route.get("stdout", ""))
     checks = {"default_route": route}
 
+    gateway = None
     if match:
-        gateway = match.group(1)
+        try:
+            gateway = str(ipaddress.ip_address(match.group(1)))
+        except ValueError:
+            pass
+
+    if gateway:
         checks["gateway_ping"] = _run_command(
             runner, ["ping", "-c", "3", "-W", "2", gateway], timeout=9
         )
     else:
         checks["gateway_ping"] = {
             "status": "skipped",
-            "reason": "default_gateway_not_detected",
+            "reason": "default_gateway_not_detected_or_invalid",
         }
 
     checks["external_ip_ping"] = _run_command(
@@ -160,7 +158,4 @@ def register_network_diagnostic_tools(
         ))
 
 
-__all__ = [
-    "SNAPSHOT_COMMANDS",
-    "register_network_diagnostic_tools",
-]
+__all__ = ["SNAPSHOT_COMMANDS", "register_network_diagnostic_tools"]
