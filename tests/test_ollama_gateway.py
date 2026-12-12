@@ -1,0 +1,50 @@
+import io
+import json
+import unittest
+
+from ollama_gateway import ModelGatewayError, OllamaGateway
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self, size=-1):
+        return self.payload[:size]
+
+
+class OllamaGatewayTests(unittest.TestCase):
+    def test_normalizes_text_and_tool_calls(self):
+        captured = {}
+        payload = {"message": {"content": "Need a tool", "tool_calls": [
+            {"id": "c1", "function": {"name": "notes.search", "arguments": {"query": "x"}}}
+        ]}, "done": True, "eval_count": 3}
+        def opener(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = json.loads(request.data)
+            captured["timeout"] = timeout
+            return FakeResponse(json.dumps(payload).encode())
+        response = OllamaGateway("qwen3.5:9b", opener=opener).generate(
+            [{"role": "user", "content": "hello"}], tools=[{"type": "function"}])
+        self.assertEqual(response.content, "Need a tool")
+        self.assertEqual(response.tool_calls[0].name, "notes.search")
+        self.assertEqual(response.tool_calls[0].arguments, {"query": "x"})
+        self.assertEqual(captured["url"], "http://127.0.0.1:11434/api/chat")
+        self.assertEqual(captured["body"]["model"], "qwen3.5:9b")
+        self.assertFalse(captured["body"]["stream"])
+
+    def test_rejects_malformed_response(self):
+        gateway = OllamaGateway("model", opener=lambda *a, **k: FakeResponse(b"{}"))
+        with self.assertRaises(ModelGatewayError):
+            gateway.generate([{"role": "user", "content": "x"}])
+
+    def test_requires_messages(self):
+        with self.assertRaises(ValueError):
+            OllamaGateway("model").generate([])
+
+
+if __name__ == "__main__":
+    unittest.main()
