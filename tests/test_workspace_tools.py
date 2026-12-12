@@ -39,6 +39,12 @@ class WorkspaceToolsTests(unittest.TestCase):
         self.assertIsInstance(status["status"], str)
         self.assertNotIn("git.commit", [x["name"] for x in self.registry.discover("builder")])
 
+    def test_all_tool_schemas_have_object_properties(self):
+        for tool in self.registry.discover("builder"):
+            schema = tool["input_schema"]
+            self.assertEqual(schema.get("type"), "object")
+            self.assertIsInstance(schema.get("properties"), dict, tool["name"])
+
     def test_tools_are_agent_scoped(self):
         with self.assertRaises(ToolPermissionError):
             self.runtime.invoke("other-agent", "workspace.list_files", {})
