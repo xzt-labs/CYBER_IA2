@@ -32,3 +32,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_safe_io.py' -v
       - name: Recovery checkpoint tests
         run: python -m unittest discover -s tests -p 'test_recovery_checkpoint.py' -v
+      - name: Task contract tests
+        run: python -m unittest discover -s tests -p 'test_task_contract.py' -v
