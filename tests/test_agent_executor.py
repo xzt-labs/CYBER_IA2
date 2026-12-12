@@ -9,6 +9,7 @@ from execution_ledger import ExecutionLedger
 
 from agent_executor import ToolEnabledAgentExecutor
 from model_gateway import ModelResponse, ToolCall
+from report_contracts import validate_wifi_diagnostic_report
 from tool_runtime import ToolRegistry, ToolRuntime, ToolSpec
 
 
@@ -406,6 +407,40 @@ executor.execute(
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["reason"], "invalid_final_response")
         self.assertEqual(result["validation_reason"], "validator_error")
+
+
+    def test_wifi_report_contract_accepts_evidence_based_diagnostic(self):
+        report = """# Diagnóstico de red Wi-Fi
+
+## Hechos
+La interfaz inalámbrica mantiene un enlace activo y la señal observada debe interpretarse según su RSSI en dBm. La información de conectividad procede de las herramientas locales ejecutadas.
+
+## Hallazgos
+La dirección IP local y las rutas disponibles permiten revisar el direccionamiento y el camino de salida. La configuración DNS informa qué resolvedores se han configurado, pero no demuestra por sí sola que la resolución funcione.
+
+## Incertidumbres
+No se ejecutaron pruebas de latencia, pérdida de paquetes ni resolución DNS activa. Por tanto, no se puede atribuir una degradación de Internet únicamente a estos datos.
+
+## Recomendaciones
+Realizar pruebas controladas de conectividad, comprobar el gateway y verificar la resolución de nombres. Comparar la señal y el enlace en distintos puntos antes de cambiar la configuración.
+"""
+        accepted, reason = validate_wifi_diagnostic_report(report, {}, {}, [])
+        self.assertTrue(accepted)
+        self.assertEqual(reason, "wifi_diagnostic_report_accepted")
+
+    def test_wifi_report_contract_rejects_tool_inventory(self):
+        report = """# Informe
+## Herramientas utilizadas
+- wifi.scan
+- wifi.interfaces
+- wifi.current_link
+- network.addresses
+- network.routes
+- network.dns
+"""
+        accepted, reason = validate_wifi_diagnostic_report(report, {}, {}, [])
+        self.assertFalse(accepted)
+        self.assertEqual(reason, "report_too_short")
 
 
 if __name__ == "__main__":
