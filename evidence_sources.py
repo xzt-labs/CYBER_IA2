@@ -62,7 +62,10 @@ class LocalFileEvidenceSource:
                 raise EvidenceSourceError("Symlinks are not accepted in evidence paths.")
             if parent == self.root:
                 break
-        resolved = candidate.resolve(strict=True)
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError as error:
+            raise EvidenceSourceError("Evidence reference does not resolve to an existing file.") from error
         try:
             resolved.relative_to(self.root)
         except ValueError as error:
