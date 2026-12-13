@@ -29,6 +29,32 @@ def _fingerprint(value: Any) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _retry_exhaustion_is_investigable(task_result: dict[str, Any]) -> bool:
+    """Permit investigation after bounded executor/acceptance failure only.
+
+    Never replan around an indeterminate/rejected evidence verdict, missing
+    verifier, approval block, or any other policy-level blocked result.
+    """
+    pending = task_result.get("pending_steps", [])
+    results = task_result.get("results", {})
+    if not isinstance(pending, list) or not pending:
+        return False
+    for step_id in pending:
+        result = results.get(step_id)
+        if not isinstance(result, dict) or result.get("reason") != "supervisor_attempt_budget_exhausted":
+            return False
+        supervision = result.get("supervision", {})
+        attempts = supervision.get("attempts", []) if isinstance(supervision, dict) else []
+        if not isinstance(attempts, list) or not attempts:
+            return False
+        for attempt in attempts:
+            if not isinstance(attempt, dict) or attempt.get("verification") is not None:
+                return False
+            if attempt.get("executor_status") not in {"failed", "completed"}:
+                return False
+    return True
+
+
 class AutonomousTaskController:
     """Plan, execute under supervision, investigate failures and replan safely.
 
@@ -189,10 +215,14 @@ class AutonomousTaskController:
             if result["status"] == "running":
                 state.update(status="exhausted", stop_reason="action_limit")
                 return state
-            if result["status"] == "blocked":
+            retryable_failure = (
+                result["status"] == "blocked"
+                and _retry_exhaustion_is_investigable(result)
+            )
+            if result["status"] == "blocked" and not retryable_failure:
                 state.update(status="blocked", stop_reason="execution_blocked")
                 return state
-            if result["status"] != "failed":
+            if result["status"] not in {"failed", "blocked"}:
                 state.update(status="blocked", stop_reason="unexpected_task_state")
                 return state
             if iteration_number >= self.max_iterations:
