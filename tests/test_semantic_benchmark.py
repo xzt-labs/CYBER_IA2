@@ -51,9 +51,16 @@ class SemanticBenchmarkTests(unittest.TestCase):
                 "rationale": "Always accepts.",
             }
 
-        report = run_semantic_benchmark(unsafe)
-        self.assertGreater(report["false_accept_count"], 0)
-        self.assertGreater(report["false_reject_count"], 0)
+        always_accept = run_semantic_benchmark(unsafe)
+        self.assertGreater(always_accept["false_accept_count"], 0)
+        def always_contradict(_claim, _evidence):
+            return {
+                "status": "contradicts",
+                "assessor_id": "contradictory-fixture",
+                "rationale": "Always contradicts.",
+            }
+        always_reject = run_semantic_benchmark(always_contradict)
+        self.assertGreater(always_reject["false_reject_count"], 0)
 
     def test_exceptions_and_malformed_responses_abstain(self):
         def broken(claim, evidence):

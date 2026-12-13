@@ -88,11 +88,13 @@ def _normalize_prediction(value: Any) -> str:
 
 def run_semantic_benchmark(
     assessor: Callable[[dict[str, Any], list[dict[str, str]]], dict[str, Any]],
-    cases: Iterable[dict[str, Any]] = DEFAULT_CASES,
+    cases: Iterable[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run a blind-label benchmark; the assessor never receives expected labels."""
     if not callable(assessor):
         raise TypeError("assessor must be callable")
+    if cases is None:
+        cases = DEFAULT_CASES
     rows = []
     confusion = {actual: {predicted: 0 for predicted in sorted(VALID_LABELS)}
                  for actual in sorted(VALID_LABELS)}
