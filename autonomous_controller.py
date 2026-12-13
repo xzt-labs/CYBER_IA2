@@ -186,6 +186,9 @@ class AutonomousTaskController:
                 state.update(status="succeeded", stop_reason="all_steps_independently_verified")
                 return state
 
+            if result["status"] == "running":
+                state.update(status="exhausted", stop_reason="action_limit")
+                return state
             if result["status"] == "blocked":
                 state.update(status="blocked", stop_reason="execution_blocked")
                 return state
