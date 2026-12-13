@@ -54,9 +54,17 @@ class LocalFileEvidenceSource:
         if (not isinstance(reference, str) or not reference.strip()
                 or "\x00" in reference or Path(reference).is_absolute()):
             raise EvidenceSourceError("A valid relative file reference is required.")
-        candidate = (self.root / reference).resolve(strict=True)
+        candidate = self.root / reference
+        for parent in (candidate, *candidate.parents):
+            if parent == self.root.parent:
+                break
+            if parent != self.root and parent.is_symlink():
+                raise EvidenceSourceError("Symlinks are not accepted in evidence paths.")
+            if parent == self.root:
+                break
+        resolved = candidate.resolve(strict=True)
         try:
-            candidate.relative_to(self.root)
+            resolved.relative_to(self.root)
         except ValueError as error:
             raise EvidenceSourceError("Evidence reference escapes the configured root.") from error
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -86,7 +94,7 @@ class LocalFileEvidenceSource:
         except UnicodeDecodeError as error:
             raise EvidenceSourceError("Evidence file must be UTF-8 text.") from error
         return {
-            "path": candidate.relative_to(self.root).as_posix(),
+            "path": resolved.relative_to(self.root).as_posix(),
             "content": content,
             "file_sha256": hashlib.sha256(raw).hexdigest(),
         }
