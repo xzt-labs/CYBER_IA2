@@ -13,8 +13,11 @@ class EvidenceSourceTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         (self.root / "status.txt").write_text("service=healthy\n", encoding="utf-8")
+        second_root = self.root / "independent-source"
+        second_root.mkdir()
+        (second_root / "status.txt").write_text("service=healthy\\n", encoding="utf-8")
         self.source_a = LocalFileEvidenceSource("local-a", "admin-a", self.root)
-        self.source_b = LocalFileEvidenceSource("local-b", "admin-b", self.root)
+        self.source_b = LocalFileEvidenceSource("local-b", "admin-b", second_root)
         self.registry = EvidenceSourceRegistry([self.source_a, self.source_b])
 
     def tearDown(self):
