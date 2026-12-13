@@ -128,10 +128,27 @@ class SupervisedStepExecutor:
             verification_required = verification_policy.get("required", False)
             if not isinstance(verification_required, bool):
                 raise TaskSupervisorError("step verification.required must be boolean.")
+            minimum_sources = verification_policy.get("min_independent_sources", 2)
+            if (isinstance(minimum_sources, bool) or not isinstance(minimum_sources, int)
+                    or not 1 <= minimum_sources <= 16):
+                raise TaskSupervisorError("verification.min_independent_sources must be between 1 and 16.")
             if result["status"] == "completed" and comparison["status"] == "passed" and verification_required:
                 if self.evidence_verifier is None:
                     return {
                         "status": "blocked", "reason": "independent_verifier_not_configured",
+                        "supervision": {
+                            "status": "indeterminate", "attempts": history,
+                            "max_attempts": attempt_budget, "acceptance": comparison,
+                        },
+                    }
+                configured_minimum = getattr(
+                    self.evidence_verifier, "min_independent_sources", None
+                )
+                if (isinstance(configured_minimum, bool)
+                        or not isinstance(configured_minimum, int)
+                        or configured_minimum < minimum_sources):
+                    return {
+                        "status": "blocked", "reason": "independent_verifier_policy_too_weak",
                         "supervision": {
                             "status": "indeterminate", "attempts": history,
                             "max_attempts": attempt_budget, "acceptance": comparison,
