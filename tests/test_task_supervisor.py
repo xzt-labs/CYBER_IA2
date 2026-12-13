@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from result_comparator import ResultComparisonError, compare_result
 from task_contract import create_task
@@ -125,7 +127,11 @@ class TaskSupervisorTests(unittest.TestCase):
             {"status": "completed", "exit_code": 1, "artifact": "bad"},
             {"status": "completed", "exit_code": 0, "artifact": "good.bin"},
         ])
-        result = run_task(self.task(), SupervisedStepExecutor(executor), checkpoint_root=None)
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_task(
+                self.task(), SupervisedStepExecutor(executor),
+                checkpoint_root=Path(directory) / "checkpoints",
+            )
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["results"]["build"]["supervision"]["status"], "passed")
         self.assertEqual(result["completed_steps"], ["build"])
