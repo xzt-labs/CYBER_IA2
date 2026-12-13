@@ -28,6 +28,10 @@ class TaskPlanner:
         research_tools: Iterable[str] = (),
         max_subtasks: int = 24,
         max_model_turns: int = 1,
+        max_execution_attempts: int = 3,
+        max_execution_model_turns: int = 6,
+        max_execution_tool_calls: int = 12,
+        max_execution_seconds: int = 3600,
         skill_catalog: dict[str, dict] | None = None,
     ):
         if gateway is None or not callable(getattr(gateway, "generate", None)):
@@ -36,10 +40,33 @@ class TaskPlanner:
             raise TaskPlanningError("max_subtasks must be between 1 and 64.")
         if max_model_turns != 1:
             raise TaskPlanningError("Planner generation is single-turn; retries require an explicit outer policy.")
+        limits = {
+            "max_execution_attempts": max_execution_attempts,
+            "max_execution_model_turns": max_execution_model_turns,
+            "max_execution_tool_calls": max_execution_tool_calls,
+            "max_execution_seconds": max_execution_seconds,
+        }
+        for name, value in limits.items():
+            minimum = 0 if name == "max_execution_tool_calls" else 1
+            if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+                raise TaskPlanningError(f"{name} is outside its allowed range.")
+        try:
+            tool_names = tuple(sorted(set(available_tools)))
+            research_names = tuple(sorted(set(research_tools)))
+        except TypeError as error:
+            raise TaskPlanningError("Tool allowlists must contain hashable string names.") from error
+        if any(not isinstance(name, str) or not name.strip() for name in tool_names + research_names):
+            raise TaskPlanningError("Tool allowlists must contain non-empty string names.")
         self.gateway = gateway
-        self.available_tools = tuple(sorted(set(available_tools)))
-        self.research_tools = tuple(sorted(set(research_tools)))
+        self.available_tools = tool_names
+        self.research_tools = research_names
         self.max_subtasks = max_subtasks
+        self.execution_limits = {
+            "max_attempts": max_execution_attempts,
+            "max_model_turns": max_execution_model_turns,
+            "max_tool_calls": max_execution_tool_calls,
+            "time_limit_seconds": max_execution_seconds,
+        }
         self.skill_catalog = skill_catalog if skill_catalog is not None else load_skill_catalog()
 
     def _planning_prompt(self, objective: str, context: dict[str, Any] | None) -> str:
@@ -58,6 +85,7 @@ class TaskPlanner:
             "do not use Markdown fences and do not request or call tools.\n"
             f"Schema: {PLAN_SCHEMA}, schema_version: 1.\n"
             f"Maximum subtasks: {self.max_subtasks}.\n"
+            f"Per-subtask execution budget ceilings: {json.dumps(self.execution_limits)}.\n"
             "Required top-level fields: schema, schema_version, plan_id, objective, "
             "assumptions, knowledge_assessment, research, subtasks.\n"
             "knowledge_assessment fields: available_skills (known IDs only), gaps.\n"
@@ -119,6 +147,12 @@ class TaskPlanner:
             raise TaskPlanningError(f"Plan rejected: {error}") from error
         if len(checked["subtasks"]) > self.max_subtasks:
             raise TaskPlanningError("Plan exceeds configured max_subtasks.")
+        for step in checked["subtasks"]:
+            for budget_name, ceiling in self.execution_limits.items():
+                if step["budget"][budget_name] > ceiling:
+                    raise TaskPlanningError(
+                        f"{step['id']} exceeds configured execution budget {budget_name}."
+                    )
         if checked["research"]["required"]:
             referenced = {
                 skill_id
