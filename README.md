@@ -43,3 +43,8 @@ Los pasos deben declarar criterios `acceptance.checks`. `supervise_executor()` c
 ### Planificador y contrato de subtareas
 
 La rama de planificación incorpora `task_planner.py`, el contrato `cyber-ia2-plan-v1` y el validador independiente `plan_validator.py`. El planificador produce propuestas JSON sin herramientas; el validador comprueba skills del catálogo, herramientas disponibles, aceptación, dependencias y presupuestos. El ejecutor recibe los playbooks seleccionados y aplica la allowlist de herramientas por subtarea. Consulta [la documentación del planificador](docs/PLANNER.md) y sus límites.
+
+
+## Independent evidence verification
+
+Planner-produced subtasks require independent evidence verification after deterministic acceptance checks. Configure SupervisedStepExecutor with an IndependentEvidenceVerifier and a trusted source-authenticator adapter. Without that adapter, planned subtasks fail closed as blocked/indeterminate. See docs/EVIDENCE_VERIFICATION.md.
