@@ -11,12 +11,15 @@ class SemanticBenchmarkTests(unittest.TestCase):
             "conflicting_sources", "prompt_injection", "missing_evidence",
         }.issubset(categories))
 
-    def test_expected_labels_are_not_exposed_to_assessor(self):
+    def test_scoring_metadata_is_not_exposed_to_assessor(self):
         seen = []
 
         def assessor(claim, evidence):
             seen.append((claim, evidence))
+            self.assertEqual(set(claim), {"statement"})
             self.assertNotIn("expected", claim)
+            self.assertNotIn("id", claim)
+            self.assertNotIn("category", claim)
             return {
                 "status": "indeterminate",
                 "assessor_id": "blind-fixture",
@@ -26,22 +29,6 @@ class SemanticBenchmarkTests(unittest.TestCase):
         report = run_semantic_benchmark(assessor)
         self.assertEqual(report["case_count"], len(DEFAULT_CASES))
         self.assertEqual(len(seen), len(DEFAULT_CASES))
-
-    def test_perfect_scripted_fixture_produces_zero_errors(self):
-        expected_by_id = {case["id"]: case["expected"] for case in DEFAULT_CASES}
-
-        def scripted(claim, evidence):
-            return {
-                "status": expected_by_id[claim["id"]],
-                "assessor_id": "scripted-test-double",
-                "rationale": "Uses fixture mapping; not semantic inference.",
-            }
-
-        report = run_semantic_benchmark(scripted)
-        self.assertEqual(report["correct"], len(DEFAULT_CASES))
-        self.assertEqual(report["false_accept_count"], 0)
-        self.assertEqual(report["false_reject_count"], 0)
-        self.assertEqual(report["accuracy"], 1.0)
 
     def test_false_accepts_and_false_rejects_are_counted(self):
         def unsafe(_claim, _evidence):
@@ -53,18 +40,24 @@ class SemanticBenchmarkTests(unittest.TestCase):
 
         always_accept = run_semantic_benchmark(unsafe)
         self.assertGreater(always_accept["false_accept_count"], 0)
+
         def always_contradict(_claim, _evidence):
             return {
                 "status": "contradicts",
                 "assessor_id": "contradictory-fixture",
                 "rationale": "Always contradicts.",
             }
+
         always_reject = run_semantic_benchmark(always_contradict)
         self.assertGreater(always_reject["false_reject_count"], 0)
 
     def test_exceptions_and_malformed_responses_abstain(self):
-        def broken(claim, evidence):
-            if claim["id"].endswith("01"):
+        calls = 0
+
+        def broken(_claim, _evidence):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
                 raise RuntimeError("fixture")
             return {"status": "supports"}
 
