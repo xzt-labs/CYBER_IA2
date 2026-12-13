@@ -109,3 +109,13 @@ Uso: envolver el ejecutor antes de pasarlo a `run_task`:
 `run_task(task, supervise_executor(executor, max_attempts=3))`.
 La ejecución sigue usando el runtime de herramientas y sus políticas; el
 supervisor no concede permisos ni amplía el alcance.
+
+## Planificación estructurada
+
+La planificación se separa de la ejecución. `TaskPlanner` genera una propuesta de texto/JSON sin herramientas; `plan_validator.py` valida el contrato de forma determinista e independiente del modelo. Las subtareas declaran dependencias, playbooks, capacidades, herramientas permitidas, evidencias, aceptación, presupuestos y condiciones de parada.
+
+La ejecución actual sigue siendo secuencial. Las dependencias deben estar en orden topológico y el orquestador rechaza dependencias que no hayan aparecido antes en el plan. No hay ejecución DAG concurrente.
+
+El ejecutor incorpora los playbooks seleccionados como procedimientos de referencia y aplica la allowlist de herramientas por subtarea además de la política por agente. Los presupuestos de subtarea no pueden ampliar los límites globales. El presupuesto temporal se comprueba entre llamadas, no interrumpe una inferencia ya iniciada.
+
+El catálogo de playbooks no es una biblioteca de conocimiento ni evidencia de dominio. La plantilla `WEB-RESEARCH` existe, pero no hay conector web de investigación; un plan que requiera investigación se bloquea si no se configura explícitamente un adaptador de investigación. La validación determinista del plan tampoco reemplaza una verificación semántica independiente de los resultados.
