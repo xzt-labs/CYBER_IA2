@@ -16,12 +16,10 @@ class TaskSupervisorError(ValueError):
 
 
 class SupervisedStepExecutor:
-    """Wrap a step executor and retry until its declared acceptance checks pass.
+    """Wrap a step executor and retry until declared acceptance checks pass.
 
-    The comparator is deterministic and does not invoke a model. A step without
-    an acceptance contract retains legacy one-shot behavior. Retry limits are
-    cumulative across checkpoint/resume cycles and exhaustion returns blocked,
-    allowing a planner or operator to change the strategy.
+    Per-step retry budgets may lower, but never raise, the supervisor-wide cap.
+    The comparator is deterministic and does not authenticate evidence.
     """
 
     def __init__(self, executor: Executor, *, max_attempts: int = 3,
@@ -30,10 +28,10 @@ class SupervisedStepExecutor:
             raise TaskSupervisorError("executor must implement execute(task, step).")
         if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
             raise TaskSupervisorError("max_attempts must be a positive integer.")
-        self.executor = executor
         if not isinstance(require_acceptance, bool):
             raise TaskSupervisorError("require_acceptance must be a boolean.")
-        max_attempts = max_attempts
+        self.executor = executor
+        self.max_attempts = max_attempts
         self.require_acceptance = require_acceptance
         self.provider = getattr(executor, "provider", None)
         self.model = getattr(executor, "model", None)
@@ -42,11 +40,12 @@ class SupervisedStepExecutor:
         budget = step.get("budget", {}) if isinstance(step, dict) else {}
         if not isinstance(budget, dict):
             raise TaskSupervisorError("step budget must be an object.")
-        max_attempts = budget.get("max_attempts", max_attempts)
-        if (isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
-                or not 1 <= max_attempts <= self.max_attempts):
+        attempt_budget = budget.get("max_attempts", self.max_attempts)
+        if (isinstance(attempt_budget, bool) or not isinstance(attempt_budget, int)
+                or not 1 <= attempt_budget <= self.max_attempts):
             raise TaskSupervisorError("step max_attempts must be between 1 and the supervisor limit.")
-        acceptance = step.get("acceptance")
+
+        acceptance = step.get("acceptance") if isinstance(step, dict) else None
         if acceptance is None:
             if self.require_acceptance:
                 return {
@@ -54,7 +53,7 @@ class SupervisedStepExecutor:
                     "reason": "acceptance_contract_required",
                     "supervision": {
                         "status": "indeterminate", "attempts": [],
-                        "max_attempts": max_attempts,
+                        "max_attempts": attempt_budget,
                         "last_feedback": "Define explicit acceptance.checks before execution.",
                     },
                 }
@@ -70,25 +69,24 @@ class SupervisedStepExecutor:
         history = copy.deepcopy(prior_supervision.get("attempts", []))
         if not isinstance(history, list):
             raise TaskSupervisorError("Persisted supervision attempts are malformed.")
-        if len(history) >= max_attempts:
+        if len(history) >= attempt_budget:
             return {
                 "status": "blocked",
                 "reason": "supervisor_attempt_budget_exhausted",
                 "supervision": {
                     "status": "exhausted", "attempts": history,
-                    "max_attempts": max_attempts,
+                    "max_attempts": attempt_budget,
                 },
             }
 
-        feedback = None
-        if history:
-            feedback = prior_supervision.get("last_feedback")
-        while len(history) < max_attempts:
+        feedback = prior_supervision.get("last_feedback") if history else None
+        while len(history) < attempt_budget:
             attempt_number = len(history) + 1
             task_for_attempt = copy.deepcopy(task)
             task_for_attempt.setdefault("context", {})
             task_for_attempt["context"]["supervision_retry"] = {
-                "attempt": attempt_number, "max_attempts": max_attempts,
+                "attempt": attempt_number,
+                "max_attempts": attempt_budget,
                 "previous_feedback": copy.deepcopy(feedback),
             }
             step_for_attempt = copy.deepcopy(step)
@@ -106,7 +104,7 @@ class SupervisedStepExecutor:
                     **result,
                     "supervision": {
                         "status": "blocked", "attempts": history,
-                        "max_attempts": max_attempts,
+                        "max_attempts": attempt_budget,
                     },
                 }
 
@@ -116,7 +114,8 @@ class SupervisedStepExecutor:
                 else {"status": "failed", "checks": [], "reason": result.get("error", "executor_failed")}
             )
             history.append({
-                "attempt": attempt_number, "executor_status": result["status"],
+                "attempt": attempt_number,
+                "executor_status": result["status"],
                 "comparison": comparison,
             })
             if result["status"] == "completed" and comparison["status"] == "passed":
@@ -124,7 +123,7 @@ class SupervisedStepExecutor:
                     **result,
                     "supervision": {
                         "status": "passed", "attempts": history,
-                        "max_attempts": max_attempts,
+                        "max_attempts": attempt_budget,
                         "acceptance": comparison,
                     },
                 }
@@ -141,16 +140,13 @@ class SupervisedStepExecutor:
             "error": "Acceptance criteria were not satisfied within the configured attempt budget.",
             "supervision": {
                 "status": "exhausted", "attempts": history,
-                "max_attempts": max_attempts, "last_feedback": feedback,
+                "max_attempts": attempt_budget, "last_feedback": feedback,
             },
         }
 
 
 def supervise_executor(executor: Executor, *, max_attempts: int = 3) -> SupervisedStepExecutor:
-    """Convenience factory for passing a supervised executor to run_task."""
-    return SupervisedStepExecutor(
-        executor, max_attempts=max_attempts, require_acceptance=True
-    )
+    return SupervisedStepExecutor(executor, max_attempts=max_attempts, require_acceptance=True)
 
 
 __all__ = ["TaskSupervisorError", "SupervisedStepExecutor", "supervise_executor"]
