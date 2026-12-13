@@ -106,5 +106,18 @@ class TaskPlannerTests(unittest.TestCase):
             planner.create_plan("  ")
 
 
+    def test_rejects_execution_budget_above_configured_ceiling(self):
+        plan = sample_plan()
+        plan["subtasks"][0]["budget"]["max_attempts"] = 4
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            max_execution_attempts=3,
+        )
+        with self.assertRaisesRegex(TaskPlanningError, "exceeds configured execution budget"):
+            planner.create_plan(plan["objective"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
