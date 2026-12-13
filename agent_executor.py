@@ -133,9 +133,12 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 return {"status": "blocked", "reason": "step_time_budget_exhausted",
                         "provider": self.provider, "model": self.model,
                         "evidence_refs": evidence}
-            response = self.gateway.generate(
-                messages, tools=None if finalization_only else (tools or None)
+            available_tools = (
+                None if finalization_only
+                else tools if step_allowed_tools is not None
+                else (tools or None)
             )
+            response = self.gateway.generate(messages, tools=available_tools)
             for recovered in pending_recovery:
                 event = self._append_ledger_event(
                     task=task, step_id=step_id, status="completed",
