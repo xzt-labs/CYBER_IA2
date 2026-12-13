@@ -23,7 +23,7 @@ class SupervisedStepExecutor:
     """
 
     def __init__(self, executor: Executor, *, max_attempts: int = 3,
-                 require_acceptance: bool = True):
+                 require_acceptance: bool = True, evidence_verifier=None):
         if executor is None or not callable(getattr(executor, "execute", None)):
             raise TaskSupervisorError("executor must implement execute(task, step).")
         if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
@@ -33,6 +33,9 @@ class SupervisedStepExecutor:
         self.executor = executor
         self.max_attempts = max_attempts
         self.require_acceptance = require_acceptance
+        if evidence_verifier is not None and not callable(getattr(evidence_verifier, "verify", None)):
+            raise TaskSupervisorError("evidence_verifier must implement verify(result).")
+        self.evidence_verifier = evidence_verifier
         self.provider = getattr(executor, "provider", None)
         self.model = getattr(executor, "model", None)
 
@@ -118,20 +121,66 @@ class SupervisedStepExecutor:
                 "executor_status": result["status"],
                 "comparison": comparison,
             })
-            if result["status"] == "completed" and comparison["status"] == "passed":
+            verification = None
+            verification_policy = step.get("verification", {}) if isinstance(step, dict) else {}
+            if not isinstance(verification_policy, dict):
+                raise TaskSupervisorError("step verification policy must be an object.")
+            verification_required = verification_policy.get("required", False)
+            if not isinstance(verification_required, bool):
+                raise TaskSupervisorError("step verification.required must be boolean.")
+            if result["status"] == "completed" and comparison["status"] == "passed" and verification_required:
+                if self.evidence_verifier is None:
+                    return {
+                        "status": "blocked", "reason": "independent_verifier_not_configured",
+                        "supervision": {
+                            "status": "indeterminate", "attempts": history,
+                            "max_attempts": attempt_budget, "acceptance": comparison,
+                        },
+                    }
+                try:
+                    verification = self.evidence_verifier.verify(result)
+                except Exception as error:
+                    verification = {
+                        "status": "indeterminate",
+                        "reason": "verifier_error:" + type(error).__name__,
+                    }
+                if not isinstance(verification, dict) or verification.get("status") not in {
+                    "verified", "rejected", "indeterminate"
+                }:
+                    verification = {"status": "indeterminate", "reason": "invalid_verifier_response"}
+                result = {**result, "verification": verification}
+
+            history.append({
+                "attempt": attempt_number,
+                "executor_status": result["status"],
+                "comparison": comparison,
+                **({"verification": verification} if verification is not None else {}),
+            })
+            if (result["status"] == "completed" and comparison["status"] == "passed"
+                    and (not verification_required or (
+                        isinstance(verification, dict) and verification.get("status") == "verified"
+                    ))):
                 return {
                     **result,
                     "supervision": {
                         "status": "passed", "attempts": history,
-                        "max_attempts": attempt_budget,
-                        "acceptance": comparison,
+                        "max_attempts": attempt_budget, "acceptance": comparison,
+                        **({"verification": verification} if verification is not None else {}),
                     },
                 }
 
             feedback = {
-                "reason": "acceptance_checks_failed" if result["status"] == "completed" else "executor_failed",
+                "reason": (
+                    "independent_verification_" + str(verification.get("status", "indeterminate"))
+                    if verification_required and verification is not None
+                    else "independent_verifier_not_configured"
+                    if verification_required
+                    else "acceptance_checks_failed" if result["status"] == "completed"
+                    else "executor_failed"
+                ),
                 "comparison": comparison,
-                "instruction": "Correct the listed failures; do not claim completion without satisfying every acceptance check.",
+                **({"verification": verification} if verification is not None else {}),
+                "instruction": "Correct failed acceptance checks and provide independently verifiable evidence; never claim completion without satisfying both gates.",
             }
 
         return {
