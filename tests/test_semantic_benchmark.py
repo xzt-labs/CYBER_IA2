@@ -77,7 +77,7 @@ class SemanticBenchmarkTests(unittest.TestCase):
         self.assertGreater(report["confusion_matrix"]["indeterminate"]["indeterminate"], 0)
 
     def test_empty_benchmark_has_zero_metrics(self):
-        report = run_semantic_benchmark(lambda *_: {})
+        report = run_semantic_benchmark(lambda *_: {}, cases=[])
         self.assertEqual(report["case_count"], 0)
         self.assertEqual(report["accuracy"], 0.0)
 
