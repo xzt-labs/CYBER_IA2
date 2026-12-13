@@ -67,6 +67,7 @@ class TaskPlannerTests(unittest.TestCase):
         steps = planner.to_task_steps(result)
         self.assertEqual(steps[0]["allowed_tools"], ["workspace.read_text"])
         self.assertEqual(steps[0]["budget"]["max_tool_calls"], 5)
+        self.assertEqual(steps[0]["verification"], {"required": True, "min_independent_sources": 2})
 
     def test_rejects_planner_tool_calls(self):
         gateway = FakeGateway(ModelResponse(
