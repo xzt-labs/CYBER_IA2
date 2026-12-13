@@ -209,6 +209,7 @@ class TaskPlanner:
                 "required_capabilities": list(step["required_capabilities"]),
                 "allowed_tools": list(step["allowed_tools"]),
                 "expected_evidence": list(step["expected_evidence"]),
+                "verification": {"required": True, "min_independent_sources": 2},
                 "acceptance": step["acceptance"],
                 "budget": dict(step["budget"]),
                 "stop_conditions": list(step["stop_conditions"]),
