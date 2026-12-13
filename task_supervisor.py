@@ -116,11 +116,6 @@ class SupervisedStepExecutor:
                 if result["status"] == "completed"
                 else {"status": "failed", "checks": [], "reason": result.get("error", "executor_failed")}
             )
-            history.append({
-                "attempt": attempt_number,
-                "executor_status": result["status"],
-                "comparison": comparison,
-            })
             verification = None
             verification_policy = step.get("verification", {}) if isinstance(step, dict) else {}
             if not isinstance(verification_policy, dict):
@@ -134,6 +129,11 @@ class SupervisedStepExecutor:
                 raise TaskSupervisorError("verification.min_independent_sources must be between 1 and 16.")
             if result["status"] == "completed" and comparison["status"] == "passed" and verification_required:
                 if self.evidence_verifier is None:
+                    history.append({
+                        "attempt": attempt_number, "executor_status": result["status"],
+                        "comparison": comparison,
+                        "verification": {"status": "indeterminate", "reason": "verifier_not_configured"},
+                    })
                     return {
                         "status": "blocked", "reason": "independent_verifier_not_configured",
                         "supervision": {
@@ -147,6 +147,11 @@ class SupervisedStepExecutor:
                 if (isinstance(configured_minimum, bool)
                         or not isinstance(configured_minimum, int)
                         or configured_minimum < minimum_sources):
+                    history.append({
+                        "attempt": attempt_number, "executor_status": result["status"],
+                        "comparison": comparison,
+                        "verification": {"status": "indeterminate", "reason": "verifier_policy_too_weak"},
+                    })
                     return {
                         "status": "blocked", "reason": "independent_verifier_policy_too_weak",
                         "supervision": {
