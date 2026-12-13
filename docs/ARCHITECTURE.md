@@ -65,3 +65,46 @@ Cada `ToolSpec` declara nombre, descripción, esquema de entrada/salida, handler
 La CI usa gateways y ejecutores deterministas, además de un workspace temporal real para probar el adaptador de archivos y Git. Las pruebas no acreditan que Ollama esté instalado o accesible en el equipo del usuario, ni que un modelo real produzca llamadas correctas. No se ha probado inferencia real.
 
 Límites pendientes: adaptadores para proveedores distintos de Ollama; aprobación humana persistente y UI; conectores web/GitHub/DB; sandbox por herramienta; aislamiento de red y filesystem; cuotas globales; concurrencia/leases; recuperación exactly-once. El orquestador sigue siendo secuencial y de un solo controlador.
+
+## Supervisor de subtareas y comparación determinista
+
+`result_comparator.py` implementa una comparación declarativa, sin modelo ni
+ejecución de código, entre el resultado estructurado del ejecutor y los criterios
+`acceptance.checks` del paso. Admite rutas de campos anidadas y operadores
+`equals`, `not_equals`, `contains`, `exists`, `non_empty`, `min` y `max`.
+Una aceptación ausente nunca se interpreta como aprobada; los contratos inválidos
+se rechazan antes de ejecutar.
+
+`task_supervisor.py` envuelve cualquier `StepExecutor`. Para los pasos que
+declaran `acceptance`, compara cada resultado completado y repite la ejecución
+con retroalimentación concreta cuando no se cumplen los criterios. El límite de
+intentos es explícito y acumulativo al reanudar desde un checkpoint. Si se agota,
+o si el ejecutor necesita permisos/aprobación, devuelve `blocked`, no éxito.
+Los pasos heredados sin criterios conservan el comportamiento de una sola
+ejecución, para no romper contratos existentes.
+
+El supervisor no sustituye al verificador independiente: la comparación
+determinista solo demuestra que los campos declarados coinciden. No demuestra
+que la evidencia sea auténtica, que el criterio sea correcto ni que una
+afirmación semántica sea verdadera. Para esos casos se necesita un verificador
+independiente, pruebas externas o revisión de evidencia.
+
+Ejemplo de paso:
+
+```json
+{
+  "id": "build",
+  "objective": "Generar el artefacto de compilación",
+  "acceptance": {
+    "checks": [
+      {"path": "exit_code", "operator": "equals", "value": 0},
+      {"path": "artifact", "operator": "non_empty"}
+    ]
+  }
+}
+```
+
+Uso: envolver el ejecutor antes de pasarlo a `run_task`:
+`run_task(task, supervise_executor(executor, max_attempts=3))`.
+La ejecución sigue usando el runtime de herramientas y sus políticas; el
+supervisor no concede permisos ni amplía el alcance.
