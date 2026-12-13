@@ -39,6 +39,13 @@ class SupervisedStepExecutor:
         self.model = getattr(executor, "model", None)
 
     def execute(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
+        budget = step.get("budget", {}) if isinstance(step, dict) else {}
+        if not isinstance(budget, dict):
+            raise TaskSupervisorError("step budget must be an object.")
+        max_attempts = budget.get("max_attempts", max_attempts)
+        if (isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
+                or not 1 <= max_attempts <= self.max_attempts):
+            raise TaskSupervisorError("step max_attempts must be between 1 and the supervisor limit.")
         acceptance = step.get("acceptance")
         if acceptance is None:
             if self.require_acceptance:
