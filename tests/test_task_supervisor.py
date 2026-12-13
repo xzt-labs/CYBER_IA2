@@ -114,11 +114,20 @@ class TaskSupervisorTests(unittest.TestCase):
             )
         self.assertEqual(executor.calls, [])
 
-    def test_legacy_step_without_acceptance_is_one_shot(self):
-        executor = FakeExecutor([{"status": "completed", "output": "legacy"}])
+    def test_missing_acceptance_blocks_by_default(self):
+        executor = FakeExecutor([])
         result = SupervisedStepExecutor(executor).execute(
-            self.task(), {"id": "legacy"}
+            self.task(), {"id": "unverified"}
         )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["supervision"]["status"], "indeterminate")
+        self.assertEqual(executor.calls, [])
+
+    def test_legacy_step_requires_explicit_compatibility_mode(self):
+        executor = FakeExecutor([{"status": "completed", "output": "legacy"}])
+        result = SupervisedStepExecutor(
+            executor, require_acceptance=False
+        ).execute(self.task(), {"id": "legacy"})
         self.assertEqual(result["output"], "legacy")
         self.assertEqual(len(executor.calls), 1)
 
