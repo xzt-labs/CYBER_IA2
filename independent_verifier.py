@@ -1,9 +1,8 @@
-"""Fail-closed verification of claims against independently authenticated evidence.
+"""Fail-closed claim assessment over independently authenticated evidence.
 
-This module verifies evidence envelopes, not the truth of arbitrary statements by
-itself. A trusted source_authenticator adapter must independently establish that
-each evidence item really came from its declared source. Declared provenance alone
-is never sufficient for a verified verdict.
+Source authentication proves provenance/integrity, not semantic support. A separate,
+operator-configured claim_assessor must evaluate each claim against authenticated
+content. Without one, claims remain indeterminate.
 """
 from __future__ import annotations
 
@@ -41,29 +40,33 @@ def _aware_timestamp(value: Any) -> bool:
 
 
 class IndependentEvidenceVerifier:
-    """Verify claim evidence using a separately supplied source authenticator.
+    """Authenticate evidence, then separately assess its meaning for each claim.
 
-    Evidence item fields:
-      source_id, independence_group, method, observed_at, content, sha256,
-      relation ("supports" or "contradicts").
+    claim_assessor(claim, authenticated_evidence) must return:
+      {"status": "supports"|"contradicts"|"indeterminate",
+       "assessor_id": non-empty string, "rationale": non-empty string}
 
-    The authenticator receives the complete evidence item and must independently
-    fetch/validate its source. It must not simply trust fields supplied by the
-    executor or planner. Exceptions and non-True responses fail closed.
+    The assessor is a separately configured trust dependency, not a source of
+    permissions. Its verdict is recorded, not treated as proof of universal truth.
     """
 
-    verifier_id = "cyber-ia2-independent-evidence-v1"
+    verifier_id = "cyber-ia2-independent-evidence-v2"
+    ASSESSMENT_STATUSES = {"supports", "contradicts", "indeterminate"}
 
     def __init__(self, source_authenticator: Callable[[dict[str, Any]], bool],
-                 *, min_independent_sources: int = 2):
+                 *, min_independent_sources: int = 2,
+                 claim_assessor: Callable[[dict[str, Any], list[dict[str, Any]]], dict[str, Any]] | None = None):
         if not callable(source_authenticator):
             raise EvidenceVerificationError("A source_authenticator adapter is required.")
         if (isinstance(min_independent_sources, bool)
                 or not isinstance(min_independent_sources, int)
                 or not 1 <= min_independent_sources <= 16):
             raise EvidenceVerificationError("min_independent_sources must be between 1 and 16.")
+        if claim_assessor is not None and not callable(claim_assessor):
+            raise EvidenceVerificationError("claim_assessor must be callable when configured.")
         self.source_authenticator = source_authenticator
         self.min_independent_sources = min_independent_sources
+        self.claim_assessor = claim_assessor
 
     def _authenticate(self, item: Any) -> tuple[bool, str]:
         required = {"source_id", "independence_group", "method", "observed_at",
@@ -94,8 +97,24 @@ class IndependentEvidenceVerifier:
             return False, "source_not_authenticated"
         return True, "authenticated"
 
+    @staticmethod
+    def _validate_assessment(value: Any) -> dict[str, str]:
+        if not isinstance(value, dict):
+            raise EvidenceVerificationError("claim_assessor must return an object.")
+        status, assessor_id, rationale = (
+            value.get("status"), value.get("assessor_id"), value.get("rationale")
+        )
+        if status not in IndependentEvidenceVerifier.ASSESSMENT_STATUSES:
+            raise EvidenceVerificationError("claim_assessor returned an unsupported status.")
+        if not isinstance(assessor_id, str) or not assessor_id.strip():
+            raise EvidenceVerificationError("claim_assessor must identify itself.")
+        if not isinstance(rationale, str) or not rationale.strip():
+            raise EvidenceVerificationError("claim_assessor must provide a rationale.")
+        return {"status": status, "assessor_id": assessor_id.strip(),
+                "rationale": rationale.strip()[:2000]}
+
     def verify(self, result: Any) -> dict[str, Any]:
-        """Return verified, rejected, or indeterminate with claim-level evidence."""
+        """Return verified/rejected only after authentication AND semantic assessment."""
         if not isinstance(result, dict):
             raise EvidenceVerificationError("Executor result must be an object.")
         claims = result.get("claims")
@@ -117,28 +136,59 @@ class IndependentEvidenceVerifier:
             evidence = claim.get("evidence")
             if not isinstance(evidence, list):
                 raise EvidenceVerificationError(f"claims[{index}].evidence must be a list.")
-            authenticated_groups = {"supports": set(), "contradicts": set()}
+
+            authenticated = []
             rejected_evidence = []
+            groups = {"supports": set(), "contradicts": set()}
             for evidence_index, item in enumerate(evidence):
                 valid, reason = self._authenticate(item)
                 if not valid:
                     rejected_evidence.append({"index": evidence_index, "reason": reason})
                     continue
-                authenticated_groups[item["relation"]].add(item["independence_group"])
-            support_count = len(authenticated_groups["supports"])
-            contradiction_count = len(authenticated_groups["contradicts"])
-            if contradiction_count >= self.min_independent_sources:
-                status = "rejected"
-            elif support_count >= self.min_independent_sources and contradiction_count == 0:
-                status = "verified"
+                authenticated.append(dict(item))
+                groups[item["relation"]].add(item["independence_group"])
+
+            support_count = len(groups["supports"])
+            contradiction_count = len(groups["contradicts"])
+            assessment = None
+            reason = None
+            if self.claim_assessor is None:
+                status, reason = "indeterminate", "claim_assessor_not_configured"
+            elif not authenticated:
+                status, reason = "indeterminate", "no_authenticated_evidence"
             else:
-                status = "indeterminate"
+                try:
+                    assessment = self._validate_assessment(
+                        self.claim_assessor(dict(claim), authenticated)
+                    )
+                except Exception as error:
+                    status, reason = "indeterminate", "claim_assessment_error:" + type(error).__name__
+                else:
+                    enough_support = support_count >= self.min_independent_sources
+                    enough_contradiction = contradiction_count >= self.min_independent_sources
+                    mixed = support_count > 0 and contradiction_count > 0
+                    if mixed:
+                        status, reason = "indeterminate", "conflicting_evidence_directions"
+                    elif assessment["status"] == "supports" and enough_support:
+                        status = "verified"
+                    elif assessment["status"] == "contradicts" and enough_contradiction:
+                        status = "rejected"
+                    else:
+                        status, reason = "indeterminate", (
+                            "insufficient_independent_support"
+                            if assessment["status"] == "supports" else
+                            "insufficient_independent_contradiction"
+                            if assessment["status"] == "contradicts" else
+                            "semantic_assessment_indeterminate"
+                        )
+
             outcomes.append({
-                "claim_id": claim_id, "status": status,
-                "authenticated_support_groups": sorted(authenticated_groups["supports"]),
-                "authenticated_contradiction_groups": sorted(authenticated_groups["contradicts"]),
+                "claim_id": claim_id, "status": status, "reason": reason,
+                "authenticated_support_groups": sorted(groups["supports"]),
+                "authenticated_contradiction_groups": sorted(groups["contradicts"]),
                 "support_source_count": support_count,
                 "contradiction_source_count": contradiction_count,
+                "semantic_assessment": assessment,
                 "rejected_evidence": rejected_evidence,
             })
         statuses = {item["status"] for item in outcomes}
@@ -147,6 +197,7 @@ class IndependentEvidenceVerifier:
         report = {
             "status": overall, "verifier_id": self.verifier_id,
             "min_independent_sources": self.min_independent_sources,
+            "semantic_assessment_configured": self.claim_assessor is not None,
             "claims": outcomes,
         }
         report["report_sha256"] = evidence_sha256(report)

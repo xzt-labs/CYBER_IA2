@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable, Any
 
 from agent_executor import ToolEnabledAgentExecutor
 from evidence_sources import EvidenceSourceAdapter, EvidenceSourceRegistry
@@ -57,11 +57,12 @@ def build_independent_evidence_verifier(
     adapters: Iterable[EvidenceSourceAdapter],
     *,
     min_independent_sources: int = 2,
+    claim_assessor: Callable[[dict[str, Any], list[dict[str, Any]]], dict[str, Any]] | None = None,
 ) -> tuple[EvidenceSourceRegistry, IndependentEvidenceVerifier]:
-    """Build verification exclusively from administrator-supplied source adapters.
+    """Build verification from administrator-configured sources and assessor.
 
-    The model cannot register sources or choose the registry. Callers own the
-    returned registry lifecycle and should close it when the agent is retired.
+    The model cannot register sources or choose the registry. No semantic assessor
+    is installed by default, so a verification-required task stays indeterminate.
     """
     configured = tuple(adapters)
     if not configured:
@@ -70,6 +71,7 @@ def build_independent_evidence_verifier(
     verifier = IndependentEvidenceVerifier(
         sources.authenticate,
         min_independent_sources=min_independent_sources,
+        claim_assessor=claim_assessor,
     )
     return sources, verifier
 
@@ -80,35 +82,30 @@ def build_supervised_ollama_workspace_agent(
     workspace: str | Path,
     *,
     evidence_source_adapters: Iterable[EvidenceSourceAdapter],
+    claim_assessor: Callable[[dict[str, Any], list[dict[str, Any]]], dict[str, Any]] | None = None,
     min_independent_sources: int = 2,
     max_attempts: int = 3,
     **agent_options,
 ) -> SupervisedStepExecutor:
-    """Compose Ollama execution with mandatory, source-authenticated supervision.
+    """Compose Ollama execution with mandatory acceptance and evidence supervision.
 
-    Every step marked verification.required must pass both its acceptance
-    contract and the independent evidence verifier. Evidence sources are fixed
-    by the caller; they are not exposed as model-selectable tools.
+    Semantic verification remains fail-closed unless an operator supplies a
+    separate claim_assessor. Evidence sources are never model-selectable tools.
     """
     sources, verifier = build_independent_evidence_verifier(
         evidence_source_adapters,
         min_independent_sources=min_independent_sources,
+        claim_assessor=claim_assessor,
     )
     try:
-        agent = build_ollama_workspace_agent(
-            agent_id, model, workspace, **agent_options
-        )
+        agent = build_ollama_workspace_agent(agent_id, model, workspace, **agent_options)
         supervised = SupervisedStepExecutor(
             agent, max_attempts=max_attempts, require_acceptance=True,
             evidence_verifier=verifier,
         )
     except Exception:
-        close = getattr(sources, "close", None)
-        if callable(close):
-            close()
+        sources.close()
         raise
-    # Keep explicit ownership handles on the composition root for lifecycle
-    # management and diagnostics. They are not passed to the model.
     supervised.evidence_sources = sources
     supervised.evidence_verifier = verifier
     supervised.agent_executor = agent
