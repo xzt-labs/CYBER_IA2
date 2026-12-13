@@ -159,7 +159,10 @@ class IndependentEvidenceVerifier:
             else:
                 try:
                     assessment = self._validate_assessment(
-                        self.claim_assessor(dict(claim), authenticated)
+                        self.claim_assessor(
+                            {key: value for key, value in claim.items() if key != "evidence"},
+                            authenticated,
+                        )
                     )
                 except Exception as error:
                     status, reason = "indeterminate", "claim_assessment_error:" + type(error).__name__
