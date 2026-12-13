@@ -50,6 +50,8 @@ class TaskPlanner:
             minimum = 0 if name == "max_execution_tool_calls" else 1
             if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
                 raise TaskPlanningError(f"{name} is outside its allowed range.")
+        if isinstance(available_tools, (str, bytes)) or isinstance(research_tools, (str, bytes)):
+            raise TaskPlanningError("Tool allowlists must be iterables of names, not a single string.")
         try:
             tool_names = tuple(sorted(set(available_tools)))
             research_names = tuple(sorted(set(research_tools)))
