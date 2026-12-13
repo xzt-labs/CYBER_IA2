@@ -24,19 +24,33 @@ class SupervisedStepExecutor:
     allowing a planner or operator to change the strategy.
     """
 
-    def __init__(self, executor: Executor, *, max_attempts: int = 3):
+    def __init__(self, executor: Executor, *, max_attempts: int = 3,
+                 require_acceptance: bool = True):
         if executor is None or not callable(getattr(executor, "execute", None)):
             raise TaskSupervisorError("executor must implement execute(task, step).")
         if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
             raise TaskSupervisorError("max_attempts must be a positive integer.")
         self.executor = executor
+        if not isinstance(require_acceptance, bool):
+            raise TaskSupervisorError("require_acceptance must be a boolean.")
         self.max_attempts = max_attempts
+        self.require_acceptance = require_acceptance
         self.provider = getattr(executor, "provider", None)
         self.model = getattr(executor, "model", None)
 
     def execute(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
         acceptance = step.get("acceptance")
         if acceptance is None:
+            if self.require_acceptance:
+                return {
+                    "status": "blocked",
+                    "reason": "acceptance_contract_required",
+                    "supervision": {
+                        "status": "indeterminate", "attempts": [],
+                        "max_attempts": self.max_attempts,
+                        "last_feedback": "Define explicit acceptance.checks before execution.",
+                    },
+                }
             return self.executor.execute(task, step)
         try:
             validate_acceptance(acceptance)
@@ -127,7 +141,9 @@ class SupervisedStepExecutor:
 
 def supervise_executor(executor: Executor, *, max_attempts: int = 3) -> SupervisedStepExecutor:
     """Convenience factory for passing a supervised executor to run_task."""
-    return SupervisedStepExecutor(executor, max_attempts=max_attempts)
+    return SupervisedStepExecutor(
+        executor, max_attempts=max_attempts, require_acceptance=True
+    )
 
 
 __all__ = ["TaskSupervisorError", "SupervisedStepExecutor", "supervise_executor"]
