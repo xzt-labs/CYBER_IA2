@@ -172,10 +172,29 @@ class TaskPlanner:
                 )
         return checked
 
-    @staticmethod
-    def to_task_steps(plan: dict) -> list[dict]:
-        """Convert a validated planner proposal to the existing sequential task format."""
-        checked = validate_plan(plan)
+    def to_task_steps(self, plan: dict) -> list[dict]:
+        """Revalidate and convert a proposal using this planner's actual capability allowlists."""
+        try:
+            checked = validate_plan(
+                plan, available_tools=self.available_tools,
+                skill_catalog=self.skill_catalog,
+            )
+        except PlanValidationError as error:
+            raise TaskPlanningError(f"Plan rejected before task creation: {error}") from error
+        for step in checked["subtasks"]:
+            for budget_name, ceiling in self.execution_limits.items():
+                if step["budget"][budget_name] > ceiling:
+                    raise TaskPlanningError(
+                        f"{step['id']} exceeds configured execution budget {budget_name}."
+                    )
+        if checked["research"]["required"]:
+            referenced = {skill_id for step in checked["subtasks"] for skill_id in step["skill_ids"]}
+            allowed = {tool for step in checked["subtasks"] for tool in step["allowed_tools"]}
+            if ("WEB-RESEARCH" not in referenced or not self.research_tools
+                    or not (allowed & set(self.research_tools))):
+                raise TaskPlanningError(
+                    "Research-required plan lacks a configured and assigned research adapter."
+                )
         return [
             {
                 "id": step["id"],
