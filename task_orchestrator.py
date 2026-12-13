@@ -55,11 +55,24 @@ def _step_id(step: Any, index: int) -> str:
 def _normalize_plan(task: dict[str, Any]) -> dict[str, Any]:
     plan = task["plan"]
     seen = set()
+    ordered = []
     for index, step in enumerate(plan):
         identifier = _step_id(step, index)
         if identifier in seen:
             raise OrchestrationError(f"ID de paso duplicado: {identifier}.")
+        dependencies = step.get("depends_on", []) if isinstance(step, dict) else []
+        if (not isinstance(dependencies, list)
+                or any(not isinstance(item, str) or not item.strip() for item in dependencies)
+                or len(dependencies) != len(set(dependencies))):
+            raise OrchestrationError(f"Dependencias inválidas en el paso {identifier}.")
+        unresolved = set(dependencies) - seen
+        if unresolved:
+            raise OrchestrationError(
+                f"El paso {identifier} no está topológicamente ordenado; "
+                f"dependencias desconocidas o aún no ejecutadas: {sorted(unresolved)}."
+            )
         seen.add(identifier)
+        ordered.append(identifier)
     completed = task["completed_steps"]
     if len(completed) != len(set(completed)) or not set(completed).issubset(seen):
         raise OrchestrationError("completed_steps contiene IDs duplicados o ajenos al plan.")
