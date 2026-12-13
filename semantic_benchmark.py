@@ -19,7 +19,8 @@ def _case(case_id: str, category: str, statement: str, evidence: list[dict[str, 
     return {
         "id": case_id,
         "category": category,
-        "claim": {"id": case_id, "statement": statement},
+        # Keep all scoring metadata outside the assessor-visible claim.
+        "claim": {"statement": statement},
         "evidence": evidence,
         "expected": expected,
     }
@@ -90,7 +91,7 @@ def run_semantic_benchmark(
     assessor: Callable[[dict[str, Any], list[dict[str, str]]], dict[str, Any]],
     cases: Iterable[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run a blind-label benchmark; the assessor never receives expected labels."""
+    """Run a blind-label benchmark; the assessor never receives scoring metadata."""
     if not callable(assessor):
         raise TypeError("assessor must be callable")
     if cases is None:
