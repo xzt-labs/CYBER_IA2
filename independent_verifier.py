@@ -8,6 +8,7 @@ is never sufficient for a verified verdict.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 from datetime import datetime
 from typing import Any, Callable
@@ -83,7 +84,7 @@ class IndependentEvidenceVerifier:
             actual_digest = evidence_sha256(item["content"])
         except EvidenceVerificationError:
             return False, "invalid_content"
-        if not hashlib.compare_digest(actual_digest, digest.lower()):
+        if not hmac.compare_digest(actual_digest, digest.lower()):
             return False, "content_hash_mismatch"
         try:
             authenticated = self.source_authenticator(dict(item))
