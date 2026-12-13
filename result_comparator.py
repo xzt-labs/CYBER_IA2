@@ -37,7 +37,10 @@ def _check(actual: Any, exists: bool, check: dict[str, Any]) -> tuple[bool, str]
         return passed, f"expected value different from {expected!r}, found {actual!r}"
     if operator == "contains":
         if isinstance(actual, (str, list, tuple, dict)):
-            passed = expected in actual
+            try:
+                passed = expected in actual
+            except TypeError:
+                passed = False
         else:
             passed = False
         return passed, f"expected {actual!r} to contain {expected!r}"
