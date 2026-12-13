@@ -80,8 +80,9 @@ declaran `acceptance`, compara cada resultado completado y repite la ejecución
 con retroalimentación concreta cuando no se cumplen los criterios. El límite de
 intentos es explícito y acumulativo al reanudar desde un checkpoint. Si se agota,
 o si el ejecutor necesita permisos/aprobación, devuelve `blocked`, no éxito.
-Los pasos heredados sin criterios conservan el comportamiento de una sola
-ejecución, para no romper contratos existentes.
+Por defecto, un paso sin criterios queda bloqueado antes de ejecutar: la
+ausencia de aceptación nunca equivale a éxito. Solo se permite el modo heredado
+de una sola ejecución mediante la opción explícita `require_acceptance=False`.
 
 El supervisor no sustituye al verificador independiente: la comparación
 determinista solo demuestra que los campos declarados coinciden. No demuestra
