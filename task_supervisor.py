@@ -33,7 +33,7 @@ class SupervisedStepExecutor:
         self.executor = executor
         if not isinstance(require_acceptance, bool):
             raise TaskSupervisorError("require_acceptance must be a boolean.")
-        self.max_attempts = max_attempts
+        max_attempts = max_attempts
         self.require_acceptance = require_acceptance
         self.provider = getattr(executor, "provider", None)
         self.model = getattr(executor, "model", None)
@@ -54,7 +54,7 @@ class SupervisedStepExecutor:
                     "reason": "acceptance_contract_required",
                     "supervision": {
                         "status": "indeterminate", "attempts": [],
-                        "max_attempts": self.max_attempts,
+                        "max_attempts": max_attempts,
                         "last_feedback": "Define explicit acceptance.checks before execution.",
                     },
                 }
@@ -70,25 +70,25 @@ class SupervisedStepExecutor:
         history = copy.deepcopy(prior_supervision.get("attempts", []))
         if not isinstance(history, list):
             raise TaskSupervisorError("Persisted supervision attempts are malformed.")
-        if len(history) >= self.max_attempts:
+        if len(history) >= max_attempts:
             return {
                 "status": "blocked",
                 "reason": "supervisor_attempt_budget_exhausted",
                 "supervision": {
                     "status": "exhausted", "attempts": history,
-                    "max_attempts": self.max_attempts,
+                    "max_attempts": max_attempts,
                 },
             }
 
         feedback = None
         if history:
             feedback = prior_supervision.get("last_feedback")
-        while len(history) < self.max_attempts:
+        while len(history) < max_attempts:
             attempt_number = len(history) + 1
             task_for_attempt = copy.deepcopy(task)
             task_for_attempt.setdefault("context", {})
             task_for_attempt["context"]["supervision_retry"] = {
-                "attempt": attempt_number, "max_attempts": self.max_attempts,
+                "attempt": attempt_number, "max_attempts": max_attempts,
                 "previous_feedback": copy.deepcopy(feedback),
             }
             step_for_attempt = copy.deepcopy(step)
@@ -106,7 +106,7 @@ class SupervisedStepExecutor:
                     **result,
                     "supervision": {
                         "status": "blocked", "attempts": history,
-                        "max_attempts": self.max_attempts,
+                        "max_attempts": max_attempts,
                     },
                 }
 
@@ -124,7 +124,7 @@ class SupervisedStepExecutor:
                     **result,
                     "supervision": {
                         "status": "passed", "attempts": history,
-                        "max_attempts": self.max_attempts,
+                        "max_attempts": max_attempts,
                         "acceptance": comparison,
                     },
                 }
@@ -141,7 +141,7 @@ class SupervisedStepExecutor:
             "error": "Acceptance criteria were not satisfied within the configured attempt budget.",
             "supervision": {
                 "status": "exhausted", "attempts": history,
-                "max_attempts": self.max_attempts, "last_feedback": feedback,
+                "max_attempts": max_attempts, "last_feedback": feedback,
             },
         }
 
