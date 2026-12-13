@@ -66,3 +66,6 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_independent_verifier.py' -v
       - name: Autonomous task controller tests
         run: python -m unittest discover -s tests -p 'test_autonomous_controller.py' -v
+
+      - name: Trusted evidence source adapter tests
+        run: python -m unittest discover -s tests -p 'test_evidence_sources.py' -v
