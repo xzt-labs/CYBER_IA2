@@ -52,3 +52,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_environment_inventory.py' -v
       - name: Network diagnostics tests
         run: python -m unittest discover -s tests -p 'test_network_diagnostics.py' -v
+      - name: Deterministic task supervisor tests
+        run: python -m unittest discover -s tests -p 'test_task_supervisor.py' -v
