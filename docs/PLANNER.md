@@ -33,6 +33,7 @@ La versión actual requiere que el plan esté ordenado topológicamente porque e
 ## Ejemplo de composición
 
 \`\`\`python
+from agent_runtime import build_ollama_workspace_agent
 from task_planner import TaskPlanner
 from task_contract import create_task
 from task_supervisor import supervise_executor
