@@ -90,5 +90,5 @@ class IndependentEvidenceVerifierTests(unittest.TestCase):
         self.assertEqual(report["status"], "indeterminate")
 
 
-if __ ( __name__ == "__main__"):
+if __name__ == "__main__":
     unittest.main()
