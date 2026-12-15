@@ -78,10 +78,6 @@ class SemanticClaimAssessor:
             raise SemanticClaimAssessmentError("authenticated_evidence must be a non-empty list.")
 
         try:
-            evidence_json = json.dumps(
-                authenticated_evidence, ensure_ascii=False, sort_keys=True,
-                separators=(",", ":"), allow_nan=False,
-            )
             request_data = json.dumps(
                 {"claim": {"id": claim.get("id"), "statement": statement},
                  "authenticated_evidence": authenticated_evidence},
@@ -125,7 +121,7 @@ class SemanticClaimAssessor:
         decision = parsed["decision"]
         rationale = parsed["rationale"]
         limitations = parsed["limitations"]
-        if decision not in {"supports", "contradicts", "indeterminate"}:
+        if not isinstance(decision, str) or decision not in {"supports", "contradicts", "indeterminate"}:
             raise SemanticClaimAssessmentError("Model returned an unsupported decision.")
         if not isinstance(rationale, str) or not rationale.strip():
             raise SemanticClaimAssessmentError("Model rationale must be non-empty text.")
