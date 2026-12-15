@@ -45,13 +45,26 @@ def ollama_rss():
         except (OSError,ValueError,IndexError): pass
     return total
 
+def cpu_counters():
+    try:
+        fields=Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+        values=[int(v) for v in fields]
+        return sum(values), values[3]+(values[4] if len(values)>4 else 0)
+    except (OSError,ValueError,IndexError): return None
+
 class Sampler:
     def __init__(self):
         self.stop_event=threading.Event(); self.samples=[]
     def run(self):
+        previous=cpu_counters()
         while not self.stop_event.wait(1):
+            current=cpu_counters(); cpu_percent=None
+            if previous and current:
+                total_delta=current[0]-previous[0]; idle_delta=current[1]-previous[1]
+                if total_delta>0: cpu_percent=round(100*(total_delta-idle_delta)/total_delta,2)
+            previous=current
             m=meminfo()
-            self.samples.append({"time":time.time(),"ram_used":max(0,m.get("MemTotal",0)-m.get("MemAvailable",0)),"ram_available":m.get("MemAvailable",0),"ollama_rss":ollama_rss()})
+            self.samples.append({"time":time.time(),"host_cpu_percent":cpu_percent,"ram_used":max(0,m.get("MemTotal",0)-m.get("MemAvailable",0)),"ram_available":m.get("MemAvailable",0),"ollama_rss":ollama_rss()})
     def start(self):
         self.thread=threading.Thread(target=self.run,daemon=True); self.thread.start()
     def stop(self):
@@ -80,7 +93,8 @@ def request_one(url, model, case, timeout, num_predict):
           "done_reason":raw.get("done_reason"),"resource_samples":samples,
           "peak_ram_used_bytes":max((s["ram_used"] for s in samples),default=None),
           "peak_ram_available_bytes":min((s["ram_available"] for s in samples),default=None),
-          "peak_ollama_rss_bytes":max((s["ollama_rss"] for s in samples),default=None)}
+          "peak_ollama_rss_bytes":max((s["ollama_rss"] for s in samples),default=None),
+          "peak_host_cpu_percent":max((s["host_cpu_percent"] for s in samples if s["host_cpu_percent"] is not None),default=None)}
     except Exception as e:
         samples=sampler.stop()
         return {"model":model,"case_id":case["id"],"expected":case["expected"],"decision":None,
@@ -130,7 +144,15 @@ def main():
     lines += ["","| Caso | Modelo | Esperado | Decisión | JSON | Segundos | tok/s |","|---|---|---|---|---|---:|---:|"]
     for r in results: lines.append(f"| {r['case_id']} | {r['model']} | {r['expected']} | {r.get('decision') or 'ERROR'} | {'sí' if r['json_valid'] else 'no'} | {r['wall_seconds']} | {r.get('tokens_per_second')} |")
     for r in results:
-        lines += ["",f"## {r['model']} — {r['case_id']}","",f"Resultado: {'correcto' if r['correct'] else 'incorrecto/error'}.","",r.get("response",r.get("error",""))]
+        ram=r.get("peak_ram_used_bytes")
+        rss=r.get("peak_ollama_rss_bytes")
+        cpu=r.get("peak_host_cpu_percent")
+        lines += ["",f"## {r['model']} — {r['case_id']}","",
+          f"Resultado: {'correcto' if r['correct'] else 'incorrecto/error'}.",
+          f"RAM máxima usada por el host: {ram/1073741824:.2f} GiB" if ram is not None else "RAM máxima: n/d",
+          f"RSS máximo de procesos Ollama detectados: {rss/1073741824:.2f} GiB" if rss is not None else "RSS Ollama: n/d",
+          f"CPU máxima del host muestreada: {cpu}%" if cpu is not None else "CPU: n/d",
+          "",r.get("response",r.get("error",""))]
     mp.write_text("\n".join(lines)+"\n",encoding="utf-8")
     print(f"\nJSON: {jp}\nInforme: {mp}")
     passed=sum(bool(r["correct"]) for r in results)
