@@ -84,7 +84,7 @@ class SemanticClaimAssessor:
             )
             request_data = json.dumps(
                 {"claim": {"id": claim.get("id"), "statement": statement},
-                 "authenticated_evidence": evidence_json},
+                 "authenticated_evidence": authenticated_evidence},
                 ensure_ascii=False, sort_keys=True, separators=(",", ":"),
                 allow_nan=False,
             )
