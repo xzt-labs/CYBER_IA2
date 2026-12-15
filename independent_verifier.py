@@ -98,7 +98,7 @@ class IndependentEvidenceVerifier:
         return True, "authenticated"
 
     @staticmethod
-    def _validate_assessment(value: Any) -> dict[str, str]:
+    def _validate_assessment(value: Any) -> dict[str, Any]:
         if not isinstance(value, dict):
             raise EvidenceVerificationError("claim_assessor must return an object.")
         status, assessor_id, rationale = (
@@ -110,8 +110,13 @@ class IndependentEvidenceVerifier:
             raise EvidenceVerificationError("claim_assessor must identify itself.")
         if not isinstance(rationale, str) or not rationale.strip():
             raise EvidenceVerificationError("claim_assessor must provide a rationale.")
+        limitations = value.get("limitations", [])
+        if (not isinstance(limitations, list) or len(limitations) > 20
+                or any(not isinstance(item, str) or not item.strip() for item in limitations)):
+            raise EvidenceVerificationError("claim_assessor limitations must be a list of non-empty strings.")
         return {"status": status, "assessor_id": assessor_id.strip(),
-                "rationale": rationale.strip()[:2000]}
+                "rationale": rationale.strip()[:2000],
+                "limitations": [item.strip()[:500] for item in limitations]}
 
     def verify(self, result: Any) -> dict[str, Any]:
         """Return verified/rejected only after authentication AND semantic assessment."""
