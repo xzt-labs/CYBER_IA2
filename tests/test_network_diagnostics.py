@@ -8,6 +8,7 @@ from agent_executor import ToolEnabledAgentExecutor
 from model_gateway import ModelResponse, ToolCall
 
 from network_diagnostics import (
+    CONNECTION_IPV4_POLICY_FIELDS,
     MAX_OUTPUT_CHARS,
     _bounded_process,
     SNAPSHOT_COMMANDS,
@@ -53,13 +54,13 @@ class NetworkDiagnosticTests(unittest.TestCase):
             ["nmcli", "-f", "DHCP4.OPTION", "device", "show"],
         )
         self.assertEqual(
-            SNAPSHOT_COMMANDS["connection_ipv4_policy"],
-            [
-                "nmcli", "-f",
-                "connection.id,ipv4.method,ipv4.never-default,"
-                "ipv4.ignore-auto-routes,ipv4.ignore-auto-dns",
-                "connection", "show",
-            ],
+            SNAPSHOT_COMMANDS["active_connections"][3],
+            "UUID,NAME,TYPE,DEVICE,STATE",
+        )
+        self.assertEqual(
+            CONNECTION_IPV4_POLICY_FIELDS,
+            "connection.id,ipv4.method,ipv4.never-default,"
+            "ipv4.ignore-auto-routes,ipv4.ignore-auto-dns",
         )
 
     def test_snapshot_reads_policy_only_for_valid_active_profile_uuids(self):
@@ -73,12 +74,11 @@ class NetworkDiagnosticTests(unittest.TestCase):
                     argv,
                     stdout=f"{profile_uuid}:Adri:802-11-wireless:wlp4s0:activated\\n",
                 )
-            if argv[:6] == [
-                "nmcli", "-f",
-                "connection.id,ipv4.method,ipv4.never-default,"
-                "ipv4.ignore-auto-routes,ipv4.ignore-auto-dns",
-                "connection", "show",
-            ]:
+            expected_policy_argv = [
+                "nmcli", "-f", CONNECTION_IPV4_POLICY_FIELDS,
+                "connection", "show", "uuid", profile_uuid,
+            ]
+            if argv == expected_policy_argv:
                 return FakeCompleted(argv, stdout="ipv4.ignore-auto-routes: yes")
             return FakeCompleted(argv, stdout="fixture")
 
@@ -89,7 +89,13 @@ class NetworkDiagnosticTests(unittest.TestCase):
         policy = result["checks"]["connection_ipv4_policy"]
         self.assertEqual(policy["status"], "ok")
         self.assertEqual(policy["profiles"][0]["uuid"], profile_uuid)
-        self.assertIn(profile_uuid, calls[-1])
+        self.assertIn(
+            [
+                "nmcli", "-f", CONNECTION_IPV4_POLICY_FIELDS,
+                "connection", "show", "uuid", profile_uuid,
+            ],
+            calls,
+        )
         self.assertFalse(any("password" in str(argv).lower() for argv in calls))
 
     def test_snapshot_reports_missing_commands_and_timeouts_explicitly(self):
