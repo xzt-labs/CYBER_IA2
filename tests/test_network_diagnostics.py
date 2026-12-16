@@ -37,7 +37,10 @@ class NetworkDiagnosticTests(unittest.TestCase):
         result = ToolRuntime(registry).invoke("network-auditor", "network.snapshot", {})
 
         self.assertEqual(result["scope"], "local_read_only")
-        self.assertEqual(set(result["checks"]), set(SNAPSHOT_COMMANDS))
+        self.assertEqual(
+            set(result["checks"]),
+            set(SNAPSHOT_COMMANDS) | {"connection_ipv4_policy"},
+        )
         self.assertEqual([call[0] for call in calls], list(SNAPSHOT_COMMANDS.values()))
         for _argv, kwargs in calls:
             self.assertIs(kwargs["shell"], False)
@@ -58,6 +61,36 @@ class NetworkDiagnosticTests(unittest.TestCase):
                 "connection", "show",
             ],
         )
+
+    def test_snapshot_reads_policy_only_for_valid_active_profile_uuids(self):
+        profile_uuid = "0df9957f-24b6-41ef-88ba-1b1ad334e4cd"
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            if argv == SNAPSHOT_COMMANDS["active_connections"]:
+                return FakeCompleted(
+                    argv,
+                    stdout=f"{profile_uuid}:Adri:802-11-wireless:wlp4s0:activated\\n",
+                )
+            if argv[:6] == [
+                "nmcli", "-f",
+                "connection.id,ipv4.method,ipv4.never-default,"
+                "ipv4.ignore-auto-routes,ipv4.ignore-auto-dns",
+                "connection", "show",
+            ]:
+                return FakeCompleted(argv, stdout="ipv4.ignore-auto-routes: yes")
+            return FakeCompleted(argv, stdout="fixture")
+
+        registry = ToolRegistry()
+        register_network_diagnostic_tools(registry, {"network-auditor"}, runner=runner)
+        result = ToolRuntime(registry).invoke("network-auditor", "network.snapshot", {})
+
+        policy = result["checks"]["connection_ipv4_policy"]
+        self.assertEqual(policy["status"], "ok")
+        self.assertEqual(policy["profiles"][0]["uuid"], profile_uuid)
+        self.assertIn(profile_uuid, calls[-1])
+        self.assertFalse(any("password" in str(argv).lower() for argv in calls))
 
     def test_snapshot_reports_missing_commands_and_timeouts_explicitly(self):
         outcomes = iter([FileNotFoundError(), subprocess.TimeoutExpired("ip", 8)])
