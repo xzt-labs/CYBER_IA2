@@ -111,7 +111,9 @@ class NetworkDiagnosticTests(unittest.TestCase):
         registry = ToolRegistry()
         register_network_diagnostic_tools(registry, {"network-auditor"}, runner=runner)
         result = ToolRuntime(registry).invoke("network-auditor", "network.snapshot", {})
-        statuses = [item["status"] for item in result["checks"].values()]
+        statuses = [
+            result["checks"][name]["status"] for name in SNAPSHOT_COMMANDS
+        ]
         self.assertEqual(statuses[:2], ["unavailable", "timeout"])
         self.assertTrue(all(status == "ok" for status in statuses[2:]))
 
