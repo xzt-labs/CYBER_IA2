@@ -32,6 +32,12 @@ SNAPSHOT_COMMANDS = {
     "active_connections": [
         "nmcli", "-t", "-f", "NAME,TYPE,DEVICE,STATE", "connection", "show", "--active"
     ],
+    "dhcp4_options": ["nmcli", "-f", "DHCP4.OPTION", "device", "show"],
+    "connection_ipv4_policy": [
+        "nmcli", "-f",
+        "connection.id,ipv4.method,ipv4.never-default,ipv4.ignore-auto-routes,ipv4.ignore-auto-dns",
+        "connection", "show"
+    ],
 }
 
 
@@ -228,7 +234,8 @@ def register_network_diagnostic_tools(
         name="network.snapshot",
         description=(
             "Read local network interfaces, addresses, routes, wireless state, "
-            "DNS configuration, and active NetworkManager connections."
+            "DNS configuration, active NetworkManager connections, DHCPv4 options, "
+            "and saved IPv4 route/DNS policy flags."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         output_schema={"type": "object", "required": ["checks", "scope"]},
