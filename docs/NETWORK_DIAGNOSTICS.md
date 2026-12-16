@@ -35,7 +35,7 @@ Incluye:
 - Estado inalámbrico y conexiones activas.
 - Configuración DNS del resolvedor.
 - Opciones DHCPv4 observadas por NetworkManager.
-- Políticas IPv4 de perfiles guardados: método, `never-default`,
+- Políticas IPv4 de perfiles activos: método, `never-default`,
   `ignore-auto-routes` e `ignore-auto-dns`.
 
 Los dos últimos grupos permiten contrastar lo anunciado por DHCP con lo que
