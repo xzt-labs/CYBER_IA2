@@ -44,6 +44,21 @@ class NetworkDiagnosticTests(unittest.TestCase):
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             self.assertEqual(kwargs["timeout"], 8)
 
+    def test_snapshot_includes_dhcp_and_networkmanager_ipv4_policy(self):
+        self.assertEqual(
+            SNAPSHOT_COMMANDS["dhcp4_options"],
+            ["nmcli", "-f", "DHCP4.OPTION", "device", "show"],
+        )
+        self.assertEqual(
+            SNAPSHOT_COMMANDS["connection_ipv4_policy"],
+            [
+                "nmcli", "-f",
+                "connection.id,ipv4.method,ipv4.never-default,"
+                "ipv4.ignore-auto-routes,ipv4.ignore-auto-dns",
+                "connection", "show",
+            ],
+        )
+
     def test_snapshot_reports_missing_commands_and_timeouts_explicitly(self):
         outcomes = iter([FileNotFoundError(), subprocess.TimeoutExpired("ip", 8)])
 
