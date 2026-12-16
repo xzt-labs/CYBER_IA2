@@ -277,7 +277,7 @@ def register_network_diagnostic_tools(
         description=(
             "Read local network interfaces, addresses, routes, wireless state, "
             "DNS configuration, active NetworkManager connections, DHCPv4 options, "
-            "and saved IPv4 route/DNS policy flags."
+            "and active-profile IPv4 route/DNS policy flags."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         output_schema={"type": "object", "required": ["checks", "scope"]},
