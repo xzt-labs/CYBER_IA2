@@ -49,7 +49,7 @@ Usar los resultados:
 - `addresses`: dirección y prefijo efectivos.
 - `routes_ipv4`: rutas IPv4 instaladas.
 - `dns`: servidores DNS y scopes efectivos.
-- `connection_ipv4_policy`: políticas de los perfiles guardados.
+- `connection_ipv4_policy`: políticas de los perfiles activos.
 
 Comparar explícitamente:
 
