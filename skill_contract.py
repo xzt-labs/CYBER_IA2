@@ -73,7 +73,12 @@ def validate_skill_spec(spec: Any, *, available_tools: Iterable[str] | None = No
     for field, maximum in _LIST_LIMITS.items():
         checked[field] = _string_list(spec[field], field, maximum=maximum)
     if available_tools is not None:
-        tools = set(available_tools)
+        if isinstance(available_tools, (str, bytes)):
+            raise SkillContractError("available_tools must be an iterable of tool names, not a string.")
+        try:
+            tools = set(available_tools)
+        except TypeError as error:
+            raise SkillContractError("available_tools must be an iterable of tool names.") from error
         if any(not isinstance(item, str) or not item.strip() for item in tools):
             raise SkillContractError("available_tools contains an invalid name.")
         unknown_tools = set(checked["allowed_tools"]) - tools
