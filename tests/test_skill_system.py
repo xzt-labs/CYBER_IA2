@@ -57,6 +57,10 @@ class SkillContractTests(unittest.TestCase):
         with self.assertRaisesRegex(SkillContractError, "unavailable tools"):
             validate_skill_spec(valid_spec(), available_tools={"workspace.list_files"})
 
+    def test_rejects_string_as_tool_allowlist(self):
+        with self.assertRaisesRegex(SkillContractError, "not a string"):
+            validate_skill_spec(valid_spec(), available_tools="workspace.read_text")
+
     def test_rejects_duplicate_steps(self):
         spec = valid_spec()
         spec["steps"].append(spec["steps"][0])
