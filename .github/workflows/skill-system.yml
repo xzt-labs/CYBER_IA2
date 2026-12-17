@@ -1,0 +1,26 @@
+name: CYBER_IA2 skill system
+
+on:
+  push:
+    branches:
+      - codex/modular-skill-system-**
+  pull_request:
+    branches:
+      - main
+      - codex/autonomous-control-integration-2026-12-13
+
+permissions:
+  contents: read
+
+jobs:
+  skill-contract-and-builder:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Skill contract, registry and builder tests
+        run: python -m unittest discover -s tests -p 'test_skill_system.py' -v
+      - name: Planner integration regression tests
+        run: python -m unittest discover -s tests -p 'test_plan_validator.py' -v
