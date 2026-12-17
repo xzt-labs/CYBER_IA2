@@ -4,9 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
-from experience_history import load_playbooks
 from plan_contract import PlanContractError, validate_plan_shape
 from result_comparator import ResultComparisonError, validate_acceptance
+from skill_registry import SkillRegistry, SkillRegistryError
 
 
 class PlanValidationError(ValueError):
@@ -14,10 +14,11 @@ class PlanValidationError(ValueError):
 
 
 def load_skill_catalog(path: str | Path | None = None) -> dict[str, dict]:
-    """Load playbook templates as skill references; templates are not proof of ability."""
-    catalog_path = Path(path) if path is not None else None
-    data = load_playbooks(catalog_path) if catalog_path else load_playbooks()
-    return {item["id"]: item for item in data["playbooks"]}
+    """Read the existing playbook catalog through the unified skill registry."""
+    try:
+        return SkillRegistry(path).as_catalog()
+    except SkillRegistryError as error:
+        raise PlanValidationError("Unable to load the skill catalog.") from error
 
 
 def validate_plan(
