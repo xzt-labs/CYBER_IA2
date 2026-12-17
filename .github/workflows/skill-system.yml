@@ -3,7 +3,7 @@ name: CYBER_IA2 skill system
 on:
   push:
     branches:
-      - codex/modular-skill-system-**
+      - codex/**
   pull_request:
     branches:
       - main
