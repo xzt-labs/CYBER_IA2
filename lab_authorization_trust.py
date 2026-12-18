@@ -10,6 +10,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import re
 import secrets
 import time
@@ -131,8 +132,8 @@ class LabAuthorizationTrustVerifier:
             if attestation_expires <= final_now:
                 raise LabAuthorizationTrustError("Environment attestation expired during trust verification.")
             elapsed = self._monotonic() - started
-            if (not isinstance(elapsed, (int, float)) or elapsed < 0
-                    or elapsed > self._max_provider_elapsed_seconds):
+            if (not isinstance(elapsed, (int, float)) or not math.isfinite(elapsed)
+                    or elapsed < 0 or elapsed > self._max_provider_elapsed_seconds):
                 raise LabAuthorizationTrustError("External trust providers exceeded the verification time budget.")
             return True
         except LabAuthorizationTrustError:
