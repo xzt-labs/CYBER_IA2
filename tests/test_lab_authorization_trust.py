@@ -287,5 +287,45 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             verifier(self.auth)
 
 
+    def test_attestation_rejects_assets_outside_exact_authorized_scope(self):
+        statement = self.attestation(asset_ids=["synthetic-app-01", "extra-synthetic-asset"])
+        self.attestation_provider = lambda _environment, _digest, challenge: self.signed_envelope(
+            dict(statement, challenge=challenge)
+        )
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), self.attestation_provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+        )
+        with self.assertRaisesRegex(LabAuthorizationTrustError, "exactly match"):
+            verifier(self.auth)
+
+    def test_authorization_expiry_is_rechecked_after_slow_external_providers(self):
+        times = iter((NOW, NOW + timedelta(hours=2)))
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), self.attestation_provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
+        )
+        with self.assertRaises(LabAuthorizationTrustError):
+            verifier(self.auth)
+
+    def test_attestation_expiry_is_rechecked_after_external_providers(self):
+        times = iter((NOW, NOW + timedelta(minutes=6)))
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), self.attestation_provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
+        )
+        with self.assertRaisesRegex(LabAuthorizationTrustError, "expired during"):
+            verifier(self.auth)
+
+    def test_provider_elapsed_budget_fails_closed(self):
+        ticks = iter((10.0, 16.0))
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), self.attestation_provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+            monotonic=lambda: next(ticks), max_provider_elapsed_seconds=5.0,
+        )
+        with self.assertRaisesRegex(LabAuthorizationTrustError, "time budget"):
+            verifier(self.auth)
+
 if __name__ == "__main__":
     unittest.main()
