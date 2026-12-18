@@ -71,6 +71,7 @@ class TrustedTimeVerifierTests(unittest.TestCase):
         self.store = MemoryTimeSequenceStore()
         self.source_time = datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc)
         self.sequence = 1
+        self.uncertainty_ms = 20
         self.cached = None
 
         def provider(challenge):
@@ -80,7 +81,7 @@ class TrustedTimeVerifierTests(unittest.TestCase):
                 "sequence": self.sequence,
                 "challenge": challenge,
                 "utc_time": self.source_time.isoformat().replace("+00:00", "Z"),
-                "uncertainty_ms": 20,
+                "uncertainty_ms": self.uncertainty_ms,
                 "valid_for_ms": 2000,
             }
             envelope = {
@@ -101,8 +102,17 @@ class TrustedTimeVerifierTests(unittest.TestCase):
 
     def test_accepts_nonce_bound_signed_time_and_advances_sequence_checkpoint(self):
         result = self.verifier.now()
-        self.assertEqual(result, self.source_time + timedelta(milliseconds=20))
+        self.assertEqual(result, self.source_time)
         self.assertEqual(self.store.value["sequence"], 1)
+
+    def test_returned_upper_bound_does_not_regress_when_uncertainty_changes(self):
+        self.uncertainty_ms = 1000
+        first = self.verifier.now()
+        self.sequence = 2
+        self.source_time += timedelta(milliseconds=500)
+        self.uncertainty_ms = 20
+        second = self.verifier.now()
+        self.assertGreaterEqual(second, first)
 
     def test_replay_of_old_signed_response_fails_fresh_challenge_binding(self):
         self.cached = None
