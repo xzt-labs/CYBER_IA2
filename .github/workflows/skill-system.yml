@@ -30,3 +30,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_audit_finding_contract.py' -v
       - name: Team A synthetic end-to-end evidence tests
         run: python -m unittest discover -s tests -p 'test_audit_team_a_e2e.py' -v
+      - name: Lab authorization and synthetic adapter tests
+        run: python -m unittest discover -s tests -p 'test_lab_authorization_and_adapter.py' -v
