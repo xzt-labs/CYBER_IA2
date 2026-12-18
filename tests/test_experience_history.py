@@ -42,9 +42,6 @@ class ExperienceHistoryTests(unittest.TestCase):
                            duration_ms=100, metadata={"experience": {
                                "task_type": "testing", "acceptance_results": acceptance,
                                "acceptance_status": "passed",
-                               "verification_status": "verified",
-                               "verifier_id": "independent-test-verifier",
-                               "verification_report_sha256": "a" * 64,
                            }})
         self.ledger.append(
             **common, status="completed",
@@ -54,7 +51,11 @@ class ExperienceHistoryTests(unittest.TestCase):
                 "verification_report_sha256": "a" * 64,
             },
             duration_ms=120, metadata={"experience": {
-                "task_type": "testing", "acceptance_results": acceptance
+                "task_type": "testing", "acceptance_results": acceptance,
+                "acceptance_status": "passed",
+                "verification_status": "verified",
+                "verifier_id": "independent-test-verifier",
+                "verification_report_sha256": "a" * 64,
             }},
         )
         self.ledger.append(**common, status="failed", evidence={"stderr": "error"},
