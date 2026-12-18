@@ -35,6 +35,7 @@ def build_autonomous_controller(
             global_tools = ()
         else:
             global_tools = tuple(global_tools)
+            available_tools = global_tools
         role_allowlists = {}
         for role, specialist in executors_by_role.items():
             configured = getattr(specialist, "allowed_tools", None)
@@ -47,6 +48,8 @@ def build_autonomous_controller(
                     configured = [item["name"] for item in discover(agent_id)]
             role_allowlists[role] = global_tools if configured is None else configured
     else:
+        if not isinstance(allowed_tools_by_role, Mapping):
+            raise ValueError("allowed_tools_by_role must be a role-to-tool mapping.")
         role_allowlists = allowed_tools_by_role
         if set(role_allowlists) != set(executors_by_role):
             raise ValueError("allowed_tools_by_role must define exactly the configured specialist roles.")
