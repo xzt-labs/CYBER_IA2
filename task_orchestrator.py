@@ -14,6 +14,7 @@ from typing import Any, Protocol
 
 from execution_ledger import ExecutionLedger
 from recovery_checkpoint import RecoveryCheckpointError
+from result_comparator import compare_result
 from task_contract import (
     TaskContractError,
     load_task_checkpoint,
@@ -198,6 +199,25 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
             elapsed = int((time.monotonic() - started) * 1000)
             failure = {"step_id": step_id, "error_type": type(error).__name__,
                        "message": str(error), "recorded_at": current["updated_at"]}
+            partial = current.get("results", {}).get(step_id, {})
+            supervision = partial.get("supervision", {}) if isinstance(partial, dict) else {}
+            active_attempt = supervision.get("active_attempt") if isinstance(supervision, dict) else None
+            if isinstance(active_attempt, dict):
+                # The executor raised after its durable intent was recorded.
+                # The exception does not prove that no external effect occurred.
+                current = update_task(
+                    current, inflight_step=step_id,
+                    failures=current["failures"] + [failure],
+                )
+                current = transition_task(current, "blocked", reason="uncertain_executor_exception")
+                _persist(current, checkpoint_root, ledger)
+                _record(ledger, current, status="interrupted", tool="task_orchestrator.execute",
+                        evidence={"step_id": step_id, "error_type": type(error).__name__,
+                                  "outcome": "unknown"},
+                        provider=provider, model=model)
+                raise TaskExecutionError(
+                    f"El resultado del paso {step_id} es incierto; requiere reconciliación explícita."
+                ) from error
             current = update_task(
                 current, inflight_step=None, failures=current["failures"] + [failure]
             )
@@ -403,6 +423,99 @@ def reconcile_inflight_step(task_id: str, verifier, *, checkpoint_root=None,
     if outcome == "unknown":
         # Fail closed: preserve inflight_step so resume_task cannot replay it.
         return task
+
+    partial_result = task.get("results", {}).get(step_id, {})
+    partial_supervision = (
+        partial_result.get("supervision", {}) if isinstance(partial_result, dict) else {}
+    )
+    active_attempt = (
+        partial_supervision.get("active_attempt")
+        if isinstance(partial_supervision, dict) else None
+    )
+    if isinstance(active_attempt, dict):
+        attempts = partial_supervision.get("attempts", [])
+        if not isinstance(attempts, list):
+            raise OrchestrationError("El historial de intentos supervisados está malformado.")
+        attempt_number = active_attempt.get("attempt")
+        if (isinstance(attempt_number, bool) or not isinstance(attempt_number, int)
+                or attempt_number != len(attempts) + 1):
+            raise OrchestrationError("La identidad del intento en vuelo no coincide con el historial.")
+        if outcome == "confirmed_applied":
+            acceptance = step.get("acceptance")
+            if not isinstance(acceptance, dict):
+                raise OrchestrationError(
+                    "No se adopta un efecto aplicado sin contrato de aceptación supervisada."
+                )
+            try:
+                comparison = compare_result(recovered_result, acceptance)
+            except Exception as error:
+                raise OrchestrationError("No se pudo validar la aceptación del resultado recuperado.") from error
+            if comparison.get("status") != "passed":
+                raise OrchestrationError(
+                    "El resultado recuperado no satisface todos los criterios de aceptación."
+                )
+            verification_policy = step.get("verification", {})
+            verification_required = (
+                verification_policy.get("required", False)
+                if isinstance(verification_policy, dict) else False
+            )
+            verification = recovered_result.get("verification")
+            if verification_required:
+                minimum = verification_policy.get("min_independent_sources", 2)
+                if (not isinstance(verification, dict)
+                        or verification.get("status") != "verified"
+                        or not isinstance(verification.get("verifier_id"), str)
+                        or not verification.get("verifier_id").strip()
+                        or isinstance(verification.get("min_independent_sources"), bool)
+                        or not isinstance(verification.get("min_independent_sources"), int)
+                        or verification["min_independent_sources"] < minimum):
+                    raise OrchestrationError(
+                        "El resultado recuperado carece de verificación independiente suficiente."
+                    )
+            attempt_record = {
+                "attempt": attempt_number, "executor_status": "completed",
+                "comparison": comparison, "result": copy.deepcopy(recovered_result),
+                "terminal_success": True,
+                **({"verification": copy.deepcopy(verification)}
+                   if isinstance(verification, dict) else {}),
+                "reconciliation_id": reconciliation_id,
+            }
+            attempts = attempts + [attempt_record]
+            recovered_result = {
+                **copy.deepcopy(recovered_result),
+                "supervision": {
+                    "status": "passed", "attempts": attempts,
+                    "max_attempts": partial_supervision.get("max_attempts")
+                                    or step.get("budget", {}).get("max_attempts", len(attempts)),
+                    "acceptance": comparison,
+                    **({"verification": copy.deepcopy(verification)}
+                       if isinstance(verification, dict) else {}),
+                },
+            }
+        else:
+            attempt_record = {
+                "attempt": attempt_number, "executor_status": "failed",
+                "comparison": {"status": "failed", "checks": [],
+                               "reason": "reconciled_confirmed_not_applied"},
+                "result": {"status": "failed", "error": "confirmed_not_applied"},
+                "terminal_success": False,
+                "reconciliation_id": reconciliation_id,
+            }
+            attempts = attempts + [attempt_record]
+            results = copy.deepcopy(task["results"])
+            results[step_id] = {
+                "status": "in_progress",
+                "supervision": {
+                    **copy.deepcopy(partial_supervision),
+                    "status": "in_progress", "attempts": attempts,
+                    "active_attempt": None,
+                    "last_feedback": {
+                        "reason": "reconciled_confirmed_not_applied",
+                        "evidence": copy.deepcopy(evidence),
+                    },
+                },
+            }
+            task = update_task(task, results=results)
 
     decision = {
         "type": "inflight_reconciliation", "reconciliation_id": reconciliation_id,
