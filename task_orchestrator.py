@@ -18,6 +18,7 @@ from result_comparator import compare_result
 from task_contract import (
     TaskContractError,
     load_task_checkpoint,
+    reopen_reconciled_task,
     save_task_checkpoint,
     transition_task,
     update_task,
