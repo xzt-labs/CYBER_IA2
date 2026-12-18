@@ -9,6 +9,39 @@ from autonomous_controller import AutonomousTaskController
 from task_planner import TaskPlanner
 
 
+def _tool_names(value, *, label):
+    if isinstance(value, (str, bytes)):
+        raise ValueError(f"{label} must be an iterable of tool names, not a string.")
+    try:
+        names = tuple(sorted(set(value)))
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{label} must contain hashable tool names.") from error
+    if any(not isinstance(name, str) or not name.strip() for name in names):
+        raise ValueError(f"{label} must contain non-empty string tool names.")
+    return names
+
+
+def _discover_role_tools(role, specialist):
+    configured = getattr(specialist, "allowed_tools", None)
+    if configured is not None:
+        return _tool_names(configured, label=f"allowed_tools for role {role}")
+    runtime = getattr(specialist, "runtime", None)
+    agent_id = getattr(specialist, "agent_id", None)
+    registry = getattr(runtime, "registry", None)
+    discover = getattr(registry, "discover", None)
+    if callable(discover) and isinstance(agent_id, str) and agent_id.strip():
+        discovered = discover(agent_id)
+        if not isinstance(discovered, list):
+            raise ValueError(f"Tool discovery for role {role} returned an invalid result.")
+        names = []
+        for item in discovered:
+            if not isinstance(item, Mapping) or not isinstance(item.get("name"), str):
+                raise ValueError(f"Tool discovery for role {role} returned a malformed entry.")
+            names.append(item["name"])
+        return _tool_names(names, label=f"discovered tools for role {role}")
+    return None
+
+
 def build_autonomous_controller(
     *,
     planner_gateway,
@@ -23,40 +56,53 @@ def build_autonomous_controller(
 ) -> AutonomousTaskController:
     """Compose existing components without creating a second orchestration path.
 
-    The caller supplies already-configured model/tool executors for each role.
-    This factory does not enable audit Skills, create trust roots, or connect
-    external authorization providers.
+    An empty global allowlist means derive its ceiling from the explicitly
+    configured specialists. A non-empty caller allowlist is a hard upper bound.
+    Role-specific allowlists can only narrow that global set.
     """
     if not isinstance(executors_by_role, Mapping) or not executors_by_role:
         raise ValueError("At least one explicitly configured specialist role is required.")
-    if allowed_tools_by_role is None:
-        global_tools = available_tools
-        if isinstance(global_tools, (str, bytes)):
-            global_tools = ()
-        else:
-            global_tools = tuple(global_tools)
-            available_tools = global_tools
-        role_allowlists = {}
-        for role, specialist in executors_by_role.items():
-            configured = getattr(specialist, "allowed_tools", None)
-            if configured is None:
-                runtime = getattr(specialist, "runtime", None)
-                agent_id = getattr(specialist, "agent_id", None)
-                registry = getattr(runtime, "registry", None)
-                discover = getattr(registry, "discover", None)
-                if callable(discover) and isinstance(agent_id, str) and agent_id:
-                    configured = [item["name"] for item in discover(agent_id)]
-            role_allowlists[role] = global_tools if configured is None else configured
-    else:
+    for role, specialist in executors_by_role.items():
+        if not isinstance(role, str) or not role.strip():
+            raise ValueError("Specialist role names must be non-empty strings.")
+        if specialist is None or not callable(getattr(specialist, "execute", None)):
+            raise ValueError(f"Specialist for role {role!r} must implement execute(task, step).")
+
+    supplied_global = _tool_names(available_tools, label="available_tools")
+    discovered_by_role = {
+        role: _discover_role_tools(role, specialist)
+        for role, specialist in executors_by_role.items()
+    }
+    if allowed_tools_by_role is not None:
         if not isinstance(allowed_tools_by_role, Mapping):
             raise ValueError("allowed_tools_by_role must be a role-to-tool mapping.")
-        role_allowlists = allowed_tools_by_role
-        if set(role_allowlists) != set(executors_by_role):
+        if set(allowed_tools_by_role) != set(executors_by_role):
             raise ValueError("allowed_tools_by_role must define exactly the configured specialist roles.")
+        role_allowlists = {
+            role: _tool_names(names, label=f"allowed_tools_by_role[{role}]")
+            for role, names in allowed_tools_by_role.items()
+        }
+    else:
+        role_allowlists = {
+            role: discovered_by_role[role] if discovered_by_role[role] is not None
+            else supplied_global
+            for role in executors_by_role
+        }
+
+    role_union = set().union(*(set(names) for names in role_allowlists.values()))
+    if supplied_global:
+        if not role_union.issubset(set(supplied_global)):
+            raise ValueError("A specialist role allows tools outside the global available_tools ceiling.")
+        global_tools = supplied_global
+    else:
+        global_tools = tuple(sorted(role_union))
+    for role, names in role_allowlists.items():
+        if not set(names).issubset(set(global_tools)):
+            raise ValueError(f"Role {role} allows a tool outside the global tool allowlist.")
 
     planner = TaskPlanner(
         planner_gateway,
-        available_tools=available_tools,
+        available_tools=global_tools,
         research_tools=research_tools,
         allowed_tools_by_role=role_allowlists,
         **dict(planner_options or {}),
