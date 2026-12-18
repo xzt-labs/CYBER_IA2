@@ -5,6 +5,8 @@ state. This module contains no HTTP client, credentials, or provider SDK.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Protocol, runtime_checkable
 
@@ -88,8 +90,15 @@ class RemoteMonotonicLedgerAnchor:
         state = self._read()
         if state["ledger_sequence"] != sequence or state["ledger_hash"] != ledger_hash:
             raise LedgerAnchorError("Local SQLite ledger and remote monotonic anchor disagree.")
+        anchor_hash = (
+            _GENESIS if state["checkpoint_sequence"] == 0
+            else hashlib.sha256(json.dumps(
+                state, sort_keys=True, ensure_ascii=False,
+                separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")).hexdigest()
+        )
         return {
-            "valid": True, "sequence": sequence,
+            "valid": True, "sequence": sequence, "anchor_hash": anchor_hash,
             "anchor_version": state["version"],
             "checkpoint_sequence": state["checkpoint_sequence"],
             "anchor_id": self.anchor_id,
