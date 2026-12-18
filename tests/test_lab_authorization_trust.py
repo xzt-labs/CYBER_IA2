@@ -155,6 +155,30 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             self.verifier(self.auth)
         self.assertEqual(self.registry_calls, 2)
 
+    def test_attestation_challenge_prevents_replay_and_attestor_revocation_is_live(self):
+        cached = {}
+
+        def replay_provider(environment_id, digest, challenge):
+            if "envelope" not in cached:
+                statement = self.attestation(
+                    environment_id=environment_id, digest=digest, challenge=challenge,
+                )
+                cached["envelope"] = self.signed_envelope(statement)
+            return cached["envelope"]
+
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), replay_provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+        )
+        self.assertTrue(verifier(self.auth))
+        with self.assertRaisesRegex(LabAuthorizationTrustError, "challenge"):
+            verifier(self.auth)
+
+        self.assertTrue(self.verifier(self.auth))
+        self.attestor_state["revoked_attestor_ids"] = {"lab-attestor-01"}
+        with self.assertRaisesRegex(LabAuthorizationTrustError, "revoked"):
+            self.verifier(self.auth)
+
     def test_operator_must_be_authorized_for_issuer_environment_assets_and_techniques(self):
         cases = (
             registry(issuer_ids=["different-key"]),
