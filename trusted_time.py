@@ -246,12 +246,11 @@ class TrustedTimeClock:
     """Callable adapter that obtains and validates a fresh trusted-time sample."""
 
     def __init__(self, verifier: TrustedTimeVerifier):
-        now = getattr(verifier, "now", None)
-        if not callable(now):
+        if not isinstance(verifier, TrustedTimeVerifier):
             raise TrustedTimeError(
-                "A TrustedTimeVerifier with a callable now() method is required."
+                "An actual TrustedTimeVerifier instance is required."
             )
-        self._now = now
+        self._now = verifier.now
 
     def __call__(self) -> datetime:
         value = self._now()
