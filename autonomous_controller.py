@@ -18,6 +18,7 @@ from autonomous_controller_checkpoint import AutonomousControllerCheckpointError
 from experience_integration import record_iteration_experience
 from task_contract import TaskContractError, create_task, load_task_checkpoint
 from recovery_checkpoint import RecoveryCheckpointError
+from result_comparator import compare_result
 from task_orchestrator import run_task
 from task_supervisor import SupervisedStepExecutor
 
@@ -154,6 +155,31 @@ class AutonomousTaskController:
         }
         if state.get("config") != expected_config:
             raise AutonomousControllerError("Resume parameters do not match the saved budgets.")
+        # A valid checkpoint hash proves byte integrity, not semantic consistency.
+        # Validate the outer state before mutating it or trusting restored counters.
+        for field in ("task_ids", "iterations", "investigations", "seen_plan_fingerprints"):
+            if not isinstance(state.get(field), list):
+                raise AutonomousControllerError(f"Controller checkpoint field {field} is malformed.")
+        for field, upper in (
+            ("action_count", self.max_actions),
+            ("executor_attempt_count", self.max_actions),
+            ("planner_call_count", self.max_planner_calls),
+            ("investigation_call_count", self.max_investigation_calls),
+        ):
+            value = state.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= upper:
+                raise AutonomousControllerError(f"Controller checkpoint counter {field} is invalid.")
+        if (state.get("action_count") != state.get("executor_attempt_count")
+                or state.get("action_count_unit") != "executor_invocations"):
+            raise AutonomousControllerError("Controller executor budget accounting is inconsistent.")
+        if (state.get("iteration") != len(state["task_ids"])
+                or len(state["iterations"]) > state["iteration"]
+                or any(not isinstance(item, str) or not item for item in state["seen_plan_fingerprints"])):
+            raise AutonomousControllerError("Controller iteration history is inconsistent.")
+        elapsed = state.get("elapsed_wall_seconds")
+        if (isinstance(elapsed, bool) or not isinstance(elapsed, (int, float))
+                or elapsed < 0):
+            raise AutonomousControllerError("Controller elapsed-time accounting is invalid.")
         iteration = state.get("iteration")
         child_id = state.get("active_task_id")
         if (isinstance(iteration, bool) or not isinstance(iteration, int) or iteration < 1
@@ -220,7 +246,7 @@ class AutonomousTaskController:
                     or not isinstance(verification, dict) or verification.get("status") != "verified"
                     or not isinstance(policy, dict) or policy.get("required") is not True
                     or isinstance(minimum_sources, bool) or not isinstance(minimum_sources, int)
-                    or minimum_sources < 2
+                    or not 2 <= minimum_sources <= 16
                     or getattr(self.evidence_verifier, "min_independent_sources", 0) < minimum_sources
                     or isinstance(attempt_limit, bool) or not isinstance(attempt_limit, int)
                     or not 1 <= attempt_limit <= self.max_attempts
@@ -230,16 +256,36 @@ class AutonomousTaskController:
                     f"Step {step_id} lacks a valid acceptance and independent-verification record."
                 )
             for index, attempt in enumerate(attempts, start=1):
+                comparison = attempt.get("comparison") if isinstance(attempt, dict) else None
                 if (not isinstance(attempt, dict) or isinstance(attempt.get("attempt"), bool)
                         or attempt.get("attempt") != index
                         or attempt.get("executor_status") not in {"completed", "failed"}
-                        or not isinstance(attempt.get("comparison"), dict)):
+                        or not isinstance(comparison, dict)
+                        or comparison.get("status") not in {"passed", "failed"}
+                        or not isinstance(comparison.get("checks"), list)
+                        or any(not isinstance(check, dict) or not isinstance(check.get("passed"), bool)
+                               for check in comparison["checks"])
+                        or (comparison["status"] == "passed"
+                            and (not comparison["checks"]
+                                 or not all(check["passed"] for check in comparison["checks"])))
+                        or (attempt.get("executor_status") == "failed"
+                            and comparison["status"] != "failed")):
                     raise AutonomousControllerError(f"Step {step_id} has malformed attempt history.")
             final_attempt = attempts[-1]
             final_verification = final_attempt.get("verification")
+            try:
+                recomputed_acceptance = compare_result(step_result, step.get("acceptance"))
+            except Exception as error:
+                raise AutonomousControllerError(
+                    f"Step {step_id} acceptance contract cannot be revalidated."
+                ) from error
             if (final_attempt.get("executor_status") != "completed"
-                    or final_attempt.get("comparison", {}).get("status") != "passed"
+                    or final_attempt.get("comparison") != recomputed_acceptance
+                    or recomputed_acceptance.get("status") != "passed"
+                    or supervision.get("acceptance") != recomputed_acceptance
                     or not isinstance(final_verification, dict)
+                    or final_verification != verification
+                    or step_result.get("verification") != verification
                     or final_verification.get("status") != "verified"):
                 raise AutonomousControllerError(
                     f"Step {step_id} final attempt lacks passed acceptance and independent verification."
