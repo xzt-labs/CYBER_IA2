@@ -137,6 +137,8 @@ class Ed25519KeyringVerifier:
                 raise AuthorizationSignatureError("Unsupported authorization signature algorithm.")
             if not isinstance(key_id, str) or not _KEY_ID.fullmatch(key_id):
                 raise AuthorizationSignatureError("Signature key ID is malformed.")
+            if key_id != authorization.get("issuer_id"):
+                raise AuthorizationSignatureError("Signature key does not match authorization issuer.")
             if key_id in self._revoked:
                 raise AuthorizationSignatureError("Signing key has been revoked.")
             public_key = self._keys.get(key_id)

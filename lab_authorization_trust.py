@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import secrets
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
@@ -20,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey,
 )
 
-from lab_authorization_contract import authorization_digest
+from lab_authorization_contract import authorization_digest, validate_authorization
 
 AUTHORITY_REGISTRY_SCHEMA = "cyber-ia2-operator-registry-v1"
 ENVIRONMENT_ATTESTATION_SCHEMA = "cyber-ia2-environment-attestation-v1"
@@ -86,6 +87,8 @@ class LabAuthorizationTrustVerifier:
         attestor_trust_provider: Callable[[], Mapping[str, Any]],
         *,
         clock: Callable[[], datetime] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        max_provider_elapsed_seconds: float = 5.0,
     ):
         if not all(callable(item) for item in (
             authorization_signature_verifier, operator_registry_provider,
@@ -96,10 +99,18 @@ class LabAuthorizationTrustVerifier:
         self._registry_provider = operator_registry_provider
         self._attestation_provider = environment_attestation_provider
         self._attestor_trust_provider = attestor_trust_provider
+        if (isinstance(max_provider_elapsed_seconds, bool)
+                or not isinstance(max_provider_elapsed_seconds, (int, float))
+                or not 0 < max_provider_elapsed_seconds <= 60
+                or not callable(monotonic)):
+            raise LabAuthorizationTrustError("Provider time budget must be between 0 and 60 seconds.")
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._monotonic = monotonic
+        self._max_provider_elapsed_seconds = float(max_provider_elapsed_seconds)
 
     def __call__(self, authorization: dict[str, Any]) -> bool:
         try:
+            started = self._monotonic()
             if self._signature_verifier(authorization) is not True:
                 raise LabAuthorizationTrustError("Authorization issuer signature was not verified.")
             now = self._clock()
@@ -107,7 +118,20 @@ class LabAuthorizationTrustVerifier:
                 raise LabAuthorizationTrustError("Trust verifier clock must return timezone-aware time.")
             now = now.astimezone(timezone.utc)
             self._verify_operator_authority(authorization)
-            self._verify_environment_attestation(authorization, now)
+            attestation_expires = self._verify_environment_attestation(authorization, now)
+            final_now = self._clock()
+            if (not isinstance(final_now, datetime) or final_now.tzinfo is None
+                    or final_now.utcoffset() is None):
+                raise LabAuthorizationTrustError("Final trust clock must return timezone-aware time.")
+            final_now = final_now.astimezone(timezone.utc)
+            # Revalidate both independent validity windows after every provider call.
+            validate_authorization(authorization, now=final_now)
+            if attestation_expires <= final_now:
+                raise LabAuthorizationTrustError("Environment attestation expired during trust verification.")
+            elapsed = self._monotonic() - started
+            if (not isinstance(elapsed, (int, float)) or elapsed < 0
+                    or elapsed > self._max_provider_elapsed_seconds):
+                raise LabAuthorizationTrustError("External trust providers exceeded the verification time budget.")
             return True
         except LabAuthorizationTrustError:
             raise
@@ -150,7 +174,7 @@ class LabAuthorizationTrustVerifier:
 
     def _verify_environment_attestation(
         self, authorization: dict[str, Any], now: datetime,
-    ) -> None:
+    ) -> datetime:
         digest = authorization_digest(authorization)
         challenge = secrets.token_hex(32)
         envelope = self._attestation_provider(
@@ -224,8 +248,8 @@ class LabAuthorizationTrustVerifier:
         if (not isinstance(asset_ids, list) or not asset_ids
                 or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in asset_ids)
                 or len(asset_ids) != len(set(asset_ids))
-                or not set(authorization["assets"]).issubset(set(asset_ids))):
-            raise LabAuthorizationTrustError("Attestation does not cover every authorized asset.")
+                or set(asset_ids) != set(authorization["assets"])):
+            raise LabAuthorizationTrustError("Attestation asset scope must exactly match authorized assets.")
 
         expected_isolation = {
             "isolated_environment", "synthetic_data_only", "outbound_network_disabled",
@@ -247,6 +271,7 @@ class LabAuthorizationTrustVerifier:
         if (expires <= issued or (expires - issued).total_seconds() > _MAX_ATTESTATION_SECONDS
                 or issued > now or expires <= now):
             raise LabAuthorizationTrustError("Environment attestation is expired or outside its validity window.")
+        return expires
 
 
 __all__ = [

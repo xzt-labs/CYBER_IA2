@@ -237,5 +237,22 @@ class Ed25519AuthorizationTests(unittest.TestCase):
             )
 
 
+    def test_trusted_signature_key_must_match_authorization_issuer(self):
+        other_private, other_public = generate_ed25519_keypair()
+        wrong_key_signature = Ed25519PrivateKey.from_private_bytes(other_private).sign(
+            canonical_authorization_bytes(self.auth)
+        )
+        envelope = {
+            "algorithm": "Ed25519",
+            "key_id": "other-key",
+            "signature": __import__("base64").b64encode(wrong_key_signature).decode("ascii"),
+        }
+        keyring = Ed25519KeyringVerifier({
+            "lab-owner-key-01": self.public_key,
+            "other-key": other_public,
+        })
+        with self.assertRaisesRegex(AuthorizationSignatureError, "does not match"):
+            keyring.verifier_for(envelope)(self.auth)
+
 if __name__ == "__main__":
     unittest.main()

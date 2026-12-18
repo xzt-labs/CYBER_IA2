@@ -29,7 +29,7 @@ Cada operador contiene exactamente:
 - `asset_ids`;
 - `techniques`.
 
-No se admiten comodines ni permisos implícitos. La revisión y el estado se vuelven a consultar en cada operación. Un proveedor debe ser autoritativo, autenticado, protegido contra rollback y administrado fuera del proceso CYBER_IA2. Si el proveedor entrega una instantánea antigua, el módulo no puede detectar por sí solo que es antigua; la frescura y protección anti-rollback pertenecen al contrato operativo del proveedor.
+No se admiten comodines ni permisos implícitos. La revisión y el estado se vuelven a consultar en cada operación. **La revisión por sí sola no demuestra frescura ni evita rollback entre reinicios**: el registro debe suministrar una instantánea autenticada, con vigencia limitada y un checkpoint monotónico persistente/externo. La implementación actual todavía no verifica criptográficamente el registro ni persiste su última revisión; por tanto F-05 sigue abierto y esta puerta no es apta para laboratorio real. El proveedor debe imponer su propio timeout de red; el verificador rechaza respuestas tardías al superar el presupuesto total configurado, pero no puede interrumpir por sí solo una llamada bloqueada.
 
 ## Atestación del entorno
 
@@ -52,7 +52,7 @@ El sobre identifica el attestor y contiene firma Ed25519. Las claves públicas y
 - La desactivación del operador en el proveedor se aplica en la siguiente llamada, sin reconstruir el verificador.
 - La atestación debe estar firmada por un attestor confiable y no revocado.
 - La atestación está ligada al hash de la autorización y al entorno.
-- La atestación debe cubrir todos los activos autorizados, declarar las tres propiedades de aislamiento y estar vigente.
+- La atestación debe contener exactamente el mismo conjunto de activos autorizados (sin omisiones ni activos adicionales), declarar las tres propiedades de aislamiento y seguir vigente al terminar todas las consultas externas.
 - Los errores de proveedor, las claves desconocidas/revocadas, las firmas inválidas y los documentos malformados bloquean.
 
 ### No demostrado
@@ -75,3 +75,8 @@ El sobre identifica el attestor y contiene firma Ed25519. Las claves públicas y
 ## Resultado
 
 La PR implementa una puerta de confianza verificable y testeable para el adaptador sintético. Cierra el vacío de política en el código, pero **no convierte el laboratorio en un entorno atestado**. Hasta conectar fuentes independientes reales, el uso permanece limitado a fixtures sintéticos y las ocho Skills de Equipo A permanecen en draft.
+
+
+## Alcance temporal de proveedores (F-08)
+
+`LabAuthorizationTrustVerifier` aplica un presupuesto total configurable de hasta 60 segundos (por defecto 5). Al finalizar las consultas vuelve a comprobar la expiración de la autorización y de la atestación. El límite se detecta al retornar; no cancela una función bloqueada. Por eso cada adaptador HTTP/RPC debe configurar un timeout de conexión/lectura propio, menor que el presupuesto restante, y fallar cerrado. La capa actual no puede garantizar por sí sola que una llamada síncrona arbitraria sea interrumpida.
