@@ -552,7 +552,7 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
         self.assertTrue(all(not worker.is_alive() for worker in workers))
         self.assertEqual(outcomes.count(2), 1)
         self.assertEqual(outcomes.count("rejected"), 1)
-        self.assertEqual(make_provider()["revision"], 2)
+        self.assertEqual(make_provider()()["revision"], 2)
 
     def test_snapshot_size_depth_and_non_string_keys_are_bounded(self):
         oversized = dict(self.state, operators={"operator-001": {"note": "x" * (300 * 1024)}})
