@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from execution_ledger import (
     GENESIS, ExecutionLedger, LedgerError, _canonical, _clean, _digest, _redact_text,
 )
+from lab_authorization_anchor import LedgerAnchorError, SignedFileLedgerAnchor
 
 _NAMESPACE = "cyber_ia2.lab_authorization"
 _OPERATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -25,7 +26,19 @@ class AuthorizationConsumptionError(LedgerError):
 
 
 class AuthorizationConsumptionLedger(ExecutionLedger):
-    """ExecutionLedger with atomic replay protection and persistent budgets."""
+    """ExecutionLedger with persistent budgets and a required external anchor."""
+
+    def __init__(self, path=None, *, anchor: SignedFileLedgerAnchor, initialize=True):
+        if not isinstance(anchor, SignedFileLedgerAnchor):
+            raise AuthorizationConsumptionError(
+                "A separately provisioned signed external ledger anchor is required."
+            )
+        self.anchor = anchor
+        super().__init__(path, initialize=initialize)
+        if anchor.path.parent == self.path.parent or anchor.path == self.path:
+            raise AuthorizationConsumptionError(
+                "External anchor must be stored outside the SQLite ledger directory."
+            )
 
     def verify_authorization_history(self) -> dict:
         """Verify SQLite, the global hash chain, and authorization event semantics."""
@@ -87,10 +100,16 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                 return {"valid": False, "checked": index - 1,
                         "failed_sequence": item.get("sequence"),
                         "reason": "authorization_event_invalid"}
+        anchor_sequence = rows[-1]["sequence"] if rows else 0
+        anchor_ledger_hash = rows[-1]["event_hash"] if rows else GENESIS
+        try:
+            anchor = self.anchor.verify_matches(anchor_sequence, anchor_ledger_hash)
+        except LedgerAnchorError:
+            return {"valid": False, "checked": len(rows), "reason": "external_anchor_mismatch"}
         return {
             "valid": True, "checked": len(rows),
             "authorizations": len(contracts), "operations": len(rows),
-            "head_hash": base.get("head_hash"),
+            "head_hash": base.get("head_hash"), "anchor_hash": anchor["anchor_hash"],
         }
 
     def consume_authorization_operation(
@@ -130,6 +149,8 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
             authorization_contracts = {}
             authorization_requests = set()
             authorization_counts = {}
+            authorization_sequence = 0
+            authorization_hash = GENESIS
             for expected_sequence, row in enumerate(rows, 1):
                 item = dict(row)
                 if item["sequence"] != expected_sequence or item["previous_hash"] != previous_hash:
@@ -158,6 +179,8 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                     raise AuthorizationConsumptionError("Ledger metadata is malformed; operation denied.")
                 if item["namespace"] != _NAMESPACE:
                     continue
+                authorization_sequence = item["sequence"]
+                authorization_hash = item["event_hash"]
                 try:
                     event_auth_id = metadata["auth_id"]
                     event_digest = metadata["auth_digest"]
@@ -209,6 +232,13 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                     if event_request == operation_id:
                         raise AuthorizationConsumptionError("Duplicate or replayed operation_id.")
                     used += 1
+
+            try:
+                self.anchor.verify_matches(authorization_sequence, authorization_hash)
+            except LedgerAnchorError as error:
+                raise AuthorizationConsumptionError(
+                    "External ledger anchor is missing or inconsistent; operation denied."
+                ) from error
 
             if used >= max_operations:
                 raise AuthorizationConsumptionError("Authorization operation budget exhausted.")
@@ -264,6 +294,15 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                 evidence_hash, "[]", _canonical(metadata), previous_hash, event_hash,
             ))
             sequence = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+            # Anchor first, then SQLite commit. A crash between these durable
+            # writes leaves an anchor-ahead mismatch and intentionally blocks
+            # future operations; it is never repaired automatically.
+            try:
+                self.anchor.append(sequence, event_hash)
+            except LedgerAnchorError as error:
+                raise AuthorizationConsumptionError(
+                    "External ledger anchor could not be committed; operation denied."
+                ) from error
             db.commit()
             return {
                 "sequence": sequence, "event_id": event_id,

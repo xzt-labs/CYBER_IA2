@@ -7,6 +7,9 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from lab_authorization_anchor import SignedFileLedgerAnchor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -142,7 +145,12 @@ class SyntheticLabAdapterTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ledger_path = Path(self.tmp.name) / "ledger.sqlite3"
-        self.ledger = AuthorizationConsumptionLedger(self.ledger_path)
+        self.anchor_path = Path(self.tmp.name) / "external" / "authorization.anchor"
+        self.anchor_key = Ed25519PrivateKey.generate()
+        self.anchor = SignedFileLedgerAnchor(
+            self.anchor_path, self.anchor_key, self.anchor_key.public_key(),
+        )
+        self.ledger = AuthorizationConsumptionLedger(self.ledger_path, anchor=self.anchor)
         self.auth = authorization()
         self.operation_index = 0
         self.adapter = self.make_adapter()
@@ -229,7 +237,7 @@ class SyntheticLabAdapterTests(unittest.TestCase):
         self.run_operation("fixture.inventory", {})
         self.run_operation("fixture.inventory", {})
         self.run_operation("fixture.inventory", {})
-        restarted_ledger = AuthorizationConsumptionLedger(self.ledger_path)
+        restarted_ledger = AuthorizationConsumptionLedger(self.ledger_path, anchor=self.anchor)
         restarted_adapter = self.make_adapter(ledger=restarted_ledger)
         with self.assertRaisesRegex(LabAdapterError, "budget exhausted"):
             restarted_adapter.execute(
@@ -296,15 +304,29 @@ class SyntheticLabAdapterTests(unittest.TestCase):
                 arguments={}, operation_id="blocked-by-corruption", now=NOW,
             )
 
+    def _write_anchor_private_key(self):
+        path = Path(self.tmp.name) / "anchor-private.pem"
+        path.write_bytes(self.anchor_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ))
+        path.chmod(0o600)
+        return path
+
     def test_committed_consumption_survives_abrupt_process_exit_and_restart(self):
         digest = authorization_digest(self.auth)
         code = """
 import os, sys
+from cryptography.hazmat.primitives import serialization
+from lab_authorization_anchor import SignedFileLedgerAnchor
 from lab_authorization_ledger import AuthorizationConsumptionLedger
-ledger = AuthorizationConsumptionLedger(sys.argv[1])
+key = serialization.load_pem_private_key(open(sys.argv[3], "rb").read(), password=None)
+anchor = SignedFileLedgerAnchor(sys.argv[2], key, key.public_key())
+ledger = AuthorizationConsumptionLedger(sys.argv[1], anchor=anchor)
 ledger.consume_authorization_operation(
     authorization_id="AUTH-SYNTH-001",
-    authorization_digest=sys.argv[2],
+    authorization_digest=sys.argv[4],
     max_operations=3,
     operation_id="committed-before-crash",
     asset_id="synthetic-app-01",
@@ -313,13 +335,14 @@ ledger.consume_authorization_operation(
 os._exit(23)
 """
         result = subprocess.run(
-            [sys.executable, "-c", code, str(self.ledger_path), digest],
+            [sys.executable, "-c", code, str(self.ledger_path), str(self.anchor_path),
+             str(self._write_anchor_private_key()), digest],
             cwd=str(Path(__file__).resolve().parents[1]),
             timeout=15,
         )
         self.assertEqual(result.returncode, 23)
 
-        recovered = AuthorizationConsumptionLedger(self.ledger_path)
+        recovered = AuthorizationConsumptionLedger(self.ledger_path, anchor=self.anchor)
         audit = recovered.verify_authorization_history()
         self.assertTrue(audit["valid"], audit)
         self.assertEqual(audit["operations"], 1)
@@ -367,7 +390,7 @@ os._exit(24)
             timeout=15,
         )
         self.assertEqual(result.returncode, 24)
-        recovered = AuthorizationConsumptionLedger(self.ledger_path)
+        recovered = AuthorizationConsumptionLedger(self.ledger_path, anchor=self.anchor)
         audit = recovered.verify_authorization_history()
         self.assertTrue(audit["valid"], audit)
         self.assertEqual(audit["operations"], 1)
@@ -421,6 +444,51 @@ os._exit(24)
         self.assertEqual(first, second)
         self.assertEqual(before, after)
         self.assertEqual(first["operations"], 2)
+
+    def test_anchor_tracks_authorization_events_across_unrelated_ledger_entries(self):
+        from execution_ledger import ExecutionLedger
+        general = ExecutionLedger(self.ledger_path)
+        general.append(
+            namespace="cyber_ia2.general", task="synthetic unrelated event",
+            status="completed", tool="fixture", evidence={"ok": True}, duration_ms=0,
+        )
+        self.run_operation("fixture.inventory", {}, operation_id="auth-after-general")
+        self.assertTrue(self.ledger.verify_authorization_history()["valid"])
+        general.append(
+            namespace="cyber_ia2.general", task="another unrelated event",
+            status="completed", tool="fixture", evidence={"ok": True}, duration_ms=0,
+        )
+        self.assertTrue(self.ledger.verify_authorization_history()["valid"])
+        self.run_operation("fixture.inventory", {}, operation_id="auth-after-second-general")
+        audit = self.ledger.verify_authorization_history()
+        self.assertTrue(audit["valid"], audit)
+        self.assertEqual(audit["operations"], 2)
+
+    def test_external_anchor_ahead_of_sqlite_blocks_recovery_and_new_operations(self):
+        self.anchor.append(1, "a" * 64)
+        audit = self.ledger.verify_authorization_history()
+        self.assertFalse(audit["valid"])
+        self.assertEqual(audit["reason"], "external_anchor_mismatch")
+        with self.assertRaisesRegex(LabAdapterError, "External ledger anchor"):
+            self.run_operation("fixture.inventory", {}, operation_id="anchor-ahead-denied")
+
+    def test_sqlite_rollback_against_newer_external_anchor_is_detected(self):
+        import shutil
+        import sqlite3
+        backup_path = Path(self.tmp.name) / "empty-ledger-backup.sqlite3"
+        with sqlite3.connect(self.ledger_path) as source, sqlite3.connect(backup_path) as backup:
+            source.backup(backup)
+        self.run_operation("fixture.inventory", {}, operation_id="anchor-rollback-test")
+        with self.ledger.connect() as db:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        Path(f"{self.ledger_path}-wal").unlink(missing_ok=True)
+        Path(f"{self.ledger_path}-shm").unlink(missing_ok=True)
+        shutil.copy2(backup_path, self.ledger_path)
+        audit = self.ledger.verify_authorization_history()
+        self.assertFalse(audit["valid"])
+        self.assertEqual(audit["reason"], "external_anchor_mismatch")
+        with self.assertRaisesRegex(LabAdapterError, "External ledger anchor"):
+            self.run_operation("fixture.inventory", {}, operation_id="after-sqlite-rollback")
 
     def test_fixture_store_is_copied_and_return_values_do_not_mutate_it(self):
         source = {"synthetic-app-01": {"metadata": {"fixture": True}}}

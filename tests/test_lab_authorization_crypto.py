@@ -3,6 +3,10 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey, Ed25519PublicKey,
+)
+from lab_authorization_anchor import SignedFileLedgerAnchor
 
 from lab_authorization_contract import (
     AUTHORIZATION_SCHEMA, LabAuthorizationError, authenticate_authorization,
@@ -48,7 +52,15 @@ def authorization(**overrides):
 class Ed25519AuthorizationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.ledger = AuthorizationConsumptionLedger(Path(self.tmp.name) / "ledger.sqlite3")
+        anchor_private, anchor_public = generate_ed25519_keypair()
+        self.anchor = SignedFileLedgerAnchor(
+            Path(self.tmp.name) / "external" / "authorization.anchor",
+            Ed25519PrivateKey.from_private_bytes(anchor_private),
+            Ed25519PublicKey.from_public_bytes(anchor_public),
+        )
+        self.ledger = AuthorizationConsumptionLedger(
+            Path(self.tmp.name) / "ledger.sqlite3", anchor=self.anchor,
+        )
         self.private_key, self.public_key = generate_ed25519_keypair()
         self.auth = authorization()
         self.signature = sign_authorization(
