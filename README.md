@@ -57,6 +57,6 @@ La primera fase añade un contrato versionado, un registro que reutiliza el cat�
 
 La composición de tareas autónomas está disponible en `system_composition.py` mediante `build_autonomous_controller()`. Recibe un mapa explícito de roles a ejecutores ya configurados; `agent_router.py` dirige cada subtarea al ejecutor de su `agent_role` y bloquea los roles desconocidos sin fallback implícito. El presupuesto global contabiliza cada invocación del ejecutor, incluidos los reintentos. La salida estructurada `claims` se entrega al verificador independiente, que sigue requiriendo un autenticador de fuentes externo.
 
-Los resultados de supervisión se registran en el historial append-only mediante `experience_integration.py`. Solo se registra como éxito validado una subtarea que supera aceptación determinista y verificación independiente. Esto no modifica Skills ni entrena modelos.
+Los resultados de supervisión se registran en el historial append-only mediante `experience_integration.py` cuando se suministra un `ExecutionLedger` en `controller_options`. Sin ledger no se persiste historial de experiencia. Solo se registra como éxito validado una subtarea que supera aceptación determinista y verificación independiente. Esto no modifica Skills ni entrena modelos.
 
 Consulta [el flujo de composición y sus límites](docs/SYSTEM_COMPOSITION_AND_RUNTIME_INTEGRATION.md). La composición no provisiona modelos, autenticadores de fuentes, servicios de confianza persistentes ni activa Equipo A.
