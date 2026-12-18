@@ -36,7 +36,7 @@ class MemoryCheckpoint:
         if self.fail or self.value["revision"] != old:
             return False
         self.value = {"revision": new, "fingerprint": fingerprint}
-        self.cas_completed = True
+        self.cas_completed = self.corrupt
         if self.after_commit_error:
             raise TimeoutError("ambiguous commit")
         return True
