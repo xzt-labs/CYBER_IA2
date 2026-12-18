@@ -87,14 +87,14 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                 metadata = payload["metadata"]
                 if not isinstance(metadata, dict):
                     raise AuthorizationConsumptionError("Ledger metadata is malformed; operation denied.")
-                if metadata.get("authorization_event_type") != _EVENT_TYPE:
+                if item["namespace"] != _NAMESPACE:
                     continue
-                if metadata.get("authorization_id") == authorization_id:
-                    if metadata.get("authorization_digest") != authorization_digest:
+                if metadata.get("auth_id") == authorization_id:
+                    if metadata.get("auth_digest") != authorization_digest:
                         raise AuthorizationConsumptionError(
                             "Authorization ID was previously used with a different contract."
                         )
-                    if metadata.get("operation_id") == operation_id:
+                    if metadata.get("request_id") == operation_id:
                         raise AuthorizationConsumptionError("Duplicate or replayed operation_id.")
                     used += 1
 
@@ -116,14 +116,14 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                 "operation": operation,
             }).encode("utf-8")).hexdigest()
             metadata = _clean({
-                "authorization_event_type": _EVENT_TYPE,
-                "authorization_id": authorization_id,
-                "authorization_digest": authorization_digest,
-                "operation_id": operation_id,
-                "asset_id": asset_id,
-                "operation": operation,
-                "max_operations": max_operations,
-                "consumed_ordinal": used + 1,
+                "kind": _EVENT_TYPE,
+                "auth_id": authorization_id,
+                "auth_digest": authorization_digest,
+                "request_id": operation_id,
+                "asset": asset_id,
+                "op": operation,
+                "budget": max_operations,
+                "ordinal": used + 1,
             })
             fingerprint = _hashlib.sha256(task.casefold().encode("utf-8")).hexdigest()
             previous = db.execute(
@@ -171,7 +171,8 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
             db.rollback()
             raise
         finally:
-            db.close()
+            if db is not None:
+                db.close()
 
 
 __all__ = ["AuthorizationConsumptionError", "AuthorizationConsumptionLedger"]
