@@ -83,7 +83,9 @@ class TaskContractTests(unittest.TestCase):
         running = transition_task(task, "running", reason="start")
         blocked = transition_task(running, "blocked", reason="awaiting input")
         resumed = transition_task(blocked, "running")
-        resumed = update_task(resumed, pending_steps=[])
+        resumed = update_task(
+            resumed, pending_steps=[], completed_steps=["inspect", "test"]
+        )
         completed = transition_task(resumed, "completed")
         self.assertEqual(completed["status"], "completed")
         with self.assertRaises(TaskContractError):
