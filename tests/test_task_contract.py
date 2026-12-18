@@ -95,7 +95,7 @@ class TaskContractTests(unittest.TestCase):
 
     def test_update_is_revisioned_and_protects_identity(self):
         task = self.task()
-        updated = update_task(task, pending_steps=["test"])
+        updated = update_task(task, pending_steps=["test"], completed_steps=["inspect"])
         self.assertEqual(updated["revision"], task["revision"] + 1)
         self.assertEqual(updated["pending_steps"], ["test"])
         with self.assertRaises(TaskContractError):
