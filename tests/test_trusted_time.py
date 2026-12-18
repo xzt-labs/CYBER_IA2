@@ -234,7 +234,7 @@ class TrustedTimeVerifierTests(unittest.TestCase):
         self.store.raise_after_commit = False
         self.sequence = 2
         self.source_time += timedelta(seconds=1)
-        self.assertGreater(self.verifier.now(), self.source_time)
+        self.assertEqual(self.verifier.now(), self.source_time)
 
     def test_non_boolean_truthy_cas_result_is_not_confirmation(self):
         self.store.truthy_cas = True
