@@ -85,9 +85,9 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             self.registry_calls += 1
             return copy.deepcopy(self.registry_state)
 
-        def attestation_provider(environment_id, digest):
+        def attestation_provider(environment_id, digest, challenge):
             self.attestation_calls += 1
-            statement = self.attestation(digest=digest, environment_id=environment_id)
+            statement = self.attestation(digest=digest, environment_id=environment_id, challenge=challenge)
             envelope = sign_environment_attestation(
                 statement,
                 private_key_bytes=self.attestor_private.private_bytes(
@@ -116,6 +116,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             "attestor_id": "lab-attestor-01",
             "environment_id": "isolated-fixture-01",
             "authorization_digest": authorization_digest(self.auth),
+            "challenge": "c" * 64,
             "asset_ids": ["synthetic-app-01"],
             "isolation": {
                 "isolated_environment": True,
@@ -196,7 +197,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
                 "outbound_network_disabled": False,
             }),
         ):
-            self.attestation_provider = lambda _environment, _digest, s=statement: self.signed_envelope(s)
+            self.attestation_provider = lambda _environment, _digest, _challenge, s=statement: self.signed_envelope(s)
             verifier = LabAuthorizationTrustVerifier(
                 lambda _: True, lambda: registry(), self.attestation_provider,
                 lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
@@ -236,7 +237,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         statement = self.attestation()
         envelope = self.signed_envelope(statement)
         envelope["attestation"] = dict(statement, measurement_digest="b" * 64)
-        provider = lambda _environment, _digest: envelope
+        provider = lambda _environment, _digest, _challenge: envelope
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), provider,
             lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
