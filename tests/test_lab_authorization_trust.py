@@ -6,7 +6,7 @@ from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from lab_authorization_contract import AUTHORIZATION_SCHEMA, authorization_digest
 from operator_registry_trust import (
