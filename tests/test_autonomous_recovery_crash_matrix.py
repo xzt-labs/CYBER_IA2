@@ -1,9 +1,8 @@
 """Cold crash-boundary tests for autonomous-controller recovery.
 
-These tests distinguish safe refusal from successful recovery. In particular,
-a crash after the task orchestrator has committed a completed task but before
-the outer controller checkpoint is updated is currently fail-closed, but is not
-yet automatically adoptable by the controller.
+These tests distinguish safe refusal from successful recovery. A completed,
+independently verified child checkpoint may be adopted by the outer controller
+without replay; incomplete or mismatched child state remains fail-closed.
 """
 import tempfile
 import unittest
