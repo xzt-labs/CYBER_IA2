@@ -22,6 +22,7 @@ _MANIFEST_FIELDS = {
     "schema", "schema_version", "id", "version", "name", "description", "objective",
     "inputs", "steps", "outputs", "acceptance", "allowed_tools", "safety_constraints",
 }
+_CATALOG_PREFIX = Path("skills") / "audit-team-a"
 
 
 class AuditSkillRegistryError(ValueError):
@@ -77,15 +78,15 @@ class AuditSkillRegistry:
                 raise AuditSkillRegistryError(f"Catalog and manifest disagree for {identifier}.")
             if identifier not in skill_doc:
                 raise AuditSkillRegistryError(f"SKILL.md identity mismatch for {identifier}.")
-            self._entries[identifier] = {
-                "entry": copy.deepcopy(entry),
-                "manifest": checked,
-            }
+            self._entries[identifier] = {"entry": copy.deepcopy(entry), "manifest": checked}
 
     def _read_package_file(self, relative: Any, label: str) -> Any:
         if not isinstance(relative, str) or not relative.strip():
             raise AuditSkillRegistryError(f"Audit skill {label} path is missing.")
-        candidate = (self.root / relative).resolve()
+        relative_path = Path(relative)
+        if relative_path.parts[:2] == _CATALOG_PREFIX.parts:
+            relative_path = Path(*relative_path.parts[2:])
+        candidate = (self.root / relative_path).resolve()
         if candidate == self.root or self.root not in candidate.parents:
             raise AuditSkillRegistryError(f"Audit skill {label} path escapes its root.")
         try:
@@ -103,8 +104,7 @@ class AuditSkillRegistry:
             manifest = package["manifest"]
             entry = package["entry"]
             result.append({
-                "id": identifier,
-                "name": manifest["name"],
+                "id": identifier, "name": manifest["name"],
                 "role": entry.get("role", "unassigned"),
                 "description": manifest["description"],
                 "lifecycle": entry["lifecycle"],
@@ -127,14 +127,11 @@ class AuditSkillRegistry:
                     or any(validation.get(check) is not True for check in _REQUIRED_ACTIVATION_CHECKS)):
                 continue
             active[identifier] = {
-                "id": identifier,
-                "name": manifest["name"],
-                "goal": manifest["objective"],
-                "steps": list(manifest["steps"]),
+                "id": identifier, "name": manifest["name"],
+                "goal": manifest["objective"], "steps": list(manifest["steps"]),
                 "acceptance": list(manifest["acceptance"]),
                 "allowed_tools": list(manifest["allowed_tools"]),
-                "lifecycle": "active",
-                "grants_permissions": False,
+                "lifecycle": "active", "grants_permissions": False,
             }
         return copy.deepcopy(active)
 
