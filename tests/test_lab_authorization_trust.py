@@ -2,6 +2,7 @@ import copy
 import hashlib
 import threading
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import serialization
@@ -258,6 +259,31 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             with self.subTest(issued=issued, expires=expires):
                 with self.assertRaises(LabAuthorizationTrustError):
                     verifier(self.auth)
+
+    def test_attestation_claims_are_checked_from_signed_snapshot_after_provider_mutation(self):
+        statement = self.attestation()
+        envelope = self.signed_envelope(statement)
+
+        def provider(_environment, _digest, _challenge):
+            return envelope
+
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+        )
+        original_verify = Ed25519PublicKey.verify
+
+        def verify_then_mutate(public_key, signature, data):
+            result = original_verify(public_key, signature, data)
+            # Simulate a provider-owned object changing immediately after the
+            # signature has been checked but before semantic claims are read.
+            statement["environment_id"] = "attacker-controlled-environment"
+            return result
+
+        with patch.object(Ed25519PublicKey, "verify", new=verify_then_mutate):
+            self.assertTrue(verifier(self.auth))
+
+        self.assertEqual(statement["environment_id"], "attacker-controlled-environment")
 
     def test_unknown_revoked_or_tampered_attestor_is_rejected(self):
         self.attestor_state["revoked_attestor_ids"] = {"lab-attestor-01"}
