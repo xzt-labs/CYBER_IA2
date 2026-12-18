@@ -11,6 +11,8 @@ import json
 import time
 from typing import Any, Callable
 
+from execution_attempt_budget import ExecutionAttemptBudget
+from experience_integration import record_iteration_experience
 from task_contract import create_task
 from task_orchestrator import run_task
 from task_supervisor import SupervisedStepExecutor
@@ -124,13 +126,18 @@ class AutonomousTaskController:
         state = {
             "task_id": task_id, "objective": objective.strip(),
             "status": "running", "iteration": 0, "action_count": 0,
+            "executor_attempt_count": 0,
+            "action_count_unit": "executor_invocations",
             "task_ids": [], "iterations": [], "investigations": [],
             "stop_reason": None,
         }
         seen_plans = set()
         previous_context = dict(context or {})
+        budgeted_executor = ExecutionAttemptBudget(
+            self.executor, max_attempts=self.max_actions,
+        )
         supervised = SupervisedStepExecutor(
-            self.executor, max_attempts=self.max_attempts,
+            budgeted_executor, max_attempts=self.max_attempts,
             require_acceptance=True, evidence_verifier=self.evidence_verifier,
         )
 
@@ -187,8 +194,10 @@ class AutonomousTaskController:
                 task, supervised, checkpoint_root=self.checkpoint_root,
                 ledger=self.ledger, max_steps=remaining_actions,
             )
-            completed_actions = len(result.get("completed_steps", []))
-            state["action_count"] += completed_actions
+            # Count every executor invocation, including failed attempts and
+            # supervisor retries, rather than only successfully completed steps.
+            state["action_count"] = budgeted_executor.attempts
+            state["executor_attempt_count"] = budgeted_executor.attempts
             iteration_record = {
                 "iteration": iteration_number, "task_id": iteration_task_id,
                 "status": result["status"],
@@ -199,6 +208,20 @@ class AutonomousTaskController:
                 "plan_sha256": fingerprint,
             }
             state["iterations"].append(iteration_record)
+
+            if self.ledger is not None:
+                try:
+                    record_iteration_experience(
+                        ledger=self.ledger, task=task, steps=steps,
+                        result=result, iteration=iteration_number,
+                    )
+                except Exception:
+                    state.update(status="blocked", stop_reason="experience_recording_failed")
+                    return state
+
+            if budgeted_executor.exhausted and result["status"] != "completed":
+                state.update(status="exhausted", stop_reason="action_limit")
+                return state
 
             if result["status"] == "completed":
                 # A task is successful only if every planned step passed both gates.

@@ -192,6 +192,47 @@ executor.execute(
             self.assertEqual(marker_path.read_text(encoding="utf-8").splitlines(), ["invoked"])
             self.assertTrue(recovered.verify()["valid"])
 
+
+    def test_structured_claims_are_exposed_for_independent_verification(self):
+        class ClaimsGateway:
+            provider = "fake"
+            model = "claims-test"
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(
+                    content='{"claims":[{"id":"c1","statement":"Python version observed","evidence":[]}]}',
+                    provider=self.provider, model=self.model,
+                )
+
+        result = ToolEnabledAgentExecutor(
+            "researcher", ClaimsGateway(), ToolRuntime(ToolRegistry()),
+        ).execute(
+            {"objective": "Verify a fact", "scope": {}, "constraints": []},
+            {
+                "id": "claims-step", "description": "Collect verifiable evidence",
+                "verification": {"required": True, "min_independent_sources": 2},
+                "expected_evidence": ["independent source records"],
+            },
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["claims"][0]["id"], "c1")
+        self.assertEqual(result["claims"][0]["evidence"], [])
+
+    def test_unstructured_output_does_not_fabricate_claims(self):
+        class PlainGateway:
+            provider = "fake"
+            model = "plain-test"
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(content="I completed the task.", provider=self.provider, model=self.model)
+
+        result = ToolEnabledAgentExecutor(
+            "researcher", PlainGateway(), ToolRuntime(ToolRegistry()),
+        ).execute(
+            {"objective": "Verify a fact", "scope": {}, "constraints": []},
+            {"id": "plain-step", "description": "Report", "verification": {"required": True}},
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertNotIn("claims", result)
+
     def test_task_prompt_uses_real_line_breaks(self):
         class CapturingGateway:
             provider = "fake"
