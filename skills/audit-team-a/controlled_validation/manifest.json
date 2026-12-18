@@ -1,0 +1,53 @@
+{
+  "schema": "cyber-ia2-skill-v1",
+  "schema_version": 1,
+  "id": "CONTROLLED_VALIDATION",
+  "version": "0.1.0",
+  "name": "Validación controlada",
+  "description": "Diseñar validaciones no destructivas solo en laboratorios aislados o staging con autorización específica.",
+  "objective": "Diseñar validaciones no destructivas solo en laboratorios aislados o staging con autorización específica.",
+  "inputs": [
+    "hallazgo preliminar",
+    "autorización específica",
+    "laboratorio o staging",
+    "datos sintéticos",
+    "límites y parada"
+  ],
+  "steps": [
+    "Comprobar permiso para activo, técnica y ventana; si falta, bloquear.",
+    "Verificar aislamiento o autorización formal de staging.",
+    "Diseñar prueba mínima que distinga hipótesis de alternativas.",
+    "Definir precondiciones, resultado, datos sintéticos y límite de solicitudes.",
+    "Rechazar persistencia, evasión, extracción o impacto irreversible.",
+    "Ejecutar solo mediante adaptador de laboratorio registrado; si no existe, entregar plan sin ejecutar.",
+    "Capturar resultado, logs y hashes.",
+    "Clasificar reproducido, no reproducido, bloqueado o inconcluso."
+  ],
+  "outputs": [
+    "plan revisable",
+    "autorización y entorno",
+    "resultado sintético",
+    "evidencia y hashes",
+    "impacto y límites"
+  ],
+  "acceptance": [
+    "Autorización específica vigente.",
+    "Objetivo es laboratorio o staging autorizado.",
+    "Prueba mínima y no destructiva.",
+    "Sin adaptador, ejecución bloqueada.",
+    "Conclusión limitada a evidencia."
+  ],
+  "allowed_tools": [
+    "lab.validation.run"
+  ],
+  "safety_constraints": [
+    "No probar Bancolombia ni terceros por ser referencias.",
+    "No acceder a cuentas o datos reales.",
+    "No persistencia, movimiento lateral, evasión, exfiltración o sabotaje.",
+    "Bloquear sin autorización o aislamiento.",
+    "Dependencia no concede acceso; runtime aplica allowlist."
+  ],
+  "lifecycle": "draft",
+  "executable": false,
+  "permissions_granted": false
+}
