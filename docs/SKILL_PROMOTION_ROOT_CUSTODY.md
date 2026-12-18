@@ -28,18 +28,19 @@ Este repositorio todavía no implementa una herramienta de firma ni un flujo de 
 
 ## Rotación y revocación
 
-La implementación actual acepta una única clave pública raw por verificación. No hay key ID, conjunto de claves, bundle de rotación, revocación dinámica ni hot reload.
+La implementación de desarrollo `activation_keyring.py` define un bundle de confianza versionado para las claves de promoción:
 
-Hasta implementar y auditar esos mecanismos, la rotación es una operación de despliegue controlada:
+- Tres claves públicas Ed25519 de autoridad, con IDs distintos y provisionadas fuera de banda. Cada bundle requiere firmas válidas de al menos **2 de las 3** autoridades.
+- Las firmas cubren JSON canónico con un separador de dominio independiente (`CYBER_IA2_ACTIVATION_KEYRING_V1\\x00`). Se rechazan firmas duplicadas, IDs desconocidos, claves repetidas y formatos no canónicos o fuera de límites.
+- El bundle contiene revisión monotónica, fechas de emisión/expiración, claves de promoción identificadas por key ID y lista de revocación. La vigencia máxima es de cinco minutos y se valida con `TrustedTimeClock`.
+- El checkpoint de bundle y el almacén de tombstones de revocación son interfaces separadas. El almacén de tombstones conserva acumulativamente cada key ID revocado: una revisión posterior no puede omitirlo ni volver a confiar en esa clave. Ambos requieren CAS literal `True`, lectura posterior exacta y estado persistente anti-rollback.
+- Una revocación y el alta de una clave sustituta pueden publicarse en el mismo bundle firmado. La clave revocada debe desaparecer de `keys` y permanecer en `revoked_key_ids`.
 
-1. Suspender nuevas promociones y mantener las Skills desactivadas.
-2. Aprovisionar la nueva clave pública mediante el plano de configuración de infraestructura, con revisión independiente y cambio auditable.
-3. Volver a firmar el catálogo aprobado con la clave privada correspondiente; la firma anterior no debe conservar autoridad.
-4. Desplegar de forma atómica la nueva clave y el catálogo firmado, con versión de configuración monotónica gestionada fuera del proceso.
-5. Reiniciar los procesos que cargan la confianza y verificar por separado que la clave anterior ya no valida y la nueva sí.
-6. Ante sospecha de compromiso, retirar la clave comprometida, bloquear promoción y revertir a estado sin Skills activas. No restaurar una versión de configuración antigua para recuperar disponibilidad.
+### Modelo de custodia y límites
 
-No se debe implementar una ventana de confianza simultánea entre claves sin una decisión explícita, política de expiración y pruebas de rollback/replay. La revocación no es instantánea en procesos ya iniciados hasta que se reinicien: este límite debe resolverse antes de producción.
+Las tres autoridades son raíces offline/deployment; su clave pública de quorum debe fijarse mediante configuración de infraestructura revisada independientemente. La rotación de las propias autoridades no se delega a un bundle firmado por ellas mismas: exige un procedimiento externo de re-bootstrap con doble control, verificación independiente de las nuevas tres claves y transición documentada. Si se sospecha compromiso del quorum raíz, detener promociones y mantener Skills desactivadas hasta reaprovisionar la raíz por un canal independiente.
+
+La implementación no contiene signer, no genera claves, no selecciona ni provisiona HSM/proveedor, y no implementa almacenes persistentes reales. Los stores usados en tests son dobles en memoria. No se integra todavía con `AuditSkillRegistry`, `TaskPlanner` ni el ejecutor; por tanto, no cambia qué Skills pueden cargarse ni activa Equipo A. No es una solución operativa ni una garantía de custodia de las claves raíz.
 
 ## Pruebas y límites
 
