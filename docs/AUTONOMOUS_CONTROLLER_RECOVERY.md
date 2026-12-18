@@ -37,8 +37,15 @@ Además, cada paso debe figurar como completado, tener aceptación supervisada
 `passed`, historial de intentos coherente y verificación independiente final
 `verified`. El controlador reconstruye el registro de iteración, suma al
 presupuesto cada invocación reflejada en el historial de intentos y persiste un
-checkpoint exterior terminal. No llama al planner, al investigador ni al
-ejecutor durante esta adopción.
+checkpoint exterior terminal. El fingerprint del plan debe coincidir con ambos
+checkpoints. No llama al planner, al investigador ni al ejecutor durante esta
+adopción.
+
+Si se suministró un ledger, los eventos de experiencia por paso se reconcilian
+usando IDs deterministas antes de confirmar el checkpoint exterior. Una
+reanudación posterior consulta el ledger y registra solo los eventos ausentes,
+evitando duplicarlos cuando el registro de experiencia se completó antes de
+otra caída.
 
 Un checkpoint hijo ausente, corrupto, incompleto, con bindings distintos,
 plan modificado, intentos malformados o verificación insuficiente se rechaza.
