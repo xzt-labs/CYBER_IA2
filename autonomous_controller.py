@@ -258,6 +258,18 @@ class AutonomousTaskController:
         """Continue the outer loop after a fully recorded supervisor retry exhaustion."""
         child_id = state.get("active_task_id")
         iteration = state.get("iteration")
+        expected_config = {
+            "max_iterations": self.max_iterations, "max_actions": self.max_actions,
+            "max_wall_seconds": self.max_wall_seconds, "max_attempts": self.max_attempts,
+            "max_planner_calls": self.max_planner_calls,
+            "max_investigation_calls": self.max_investigation_calls,
+        }
+        if (state.get("task_id") != task_id or state.get("config") != expected_config
+                or isinstance(iteration, bool) or not isinstance(iteration, int) or iteration < 1
+                or not isinstance(state.get("task_ids"), list)
+                or state["task_ids"].count(child_id) != 1
+                or not isinstance(state.get("seen_plan_fingerprints"), list)):
+            raise AutonomousControllerError("Outer controller checkpoint bindings are inconsistent.")
         context = task.get("context", {})
         if (task.get("inflight_step") is not None
                 or task.get("status") != "blocked"
