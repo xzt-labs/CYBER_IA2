@@ -146,5 +146,20 @@ class TaskSupervisorTests(unittest.TestCase):
         self.assertEqual(result["completed_steps"], ["build"])
 
 
+    def test_per_step_retry_budget_can_be_lower_than_supervisor_cap(self):
+        executor = FakeExecutor([
+            {"status": "completed", "exit_code": 1, "artifact": "bad"},
+            {"status": "completed", "exit_code": 0, "artifact": "good"},
+        ])
+        step = dict(self.task()["plan"][0])
+        step["budget"] = {"max_attempts": 1}
+        result = SupervisedStepExecutor(executor, max_attempts=3).execute(self.task(), step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "supervisor_attempt_budget_exhausted")
+        self.assertEqual(len(executor.calls), 1)
+        self.assertEqual(result["supervision"]["max_attempts"], 1)
+
+
+
 if __name__ == "__main__":
     unittest.main()

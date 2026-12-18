@@ -39,3 +39,7 @@ El punto de composición es `build_ollama_workspace_agent(agent_id, model, works
 ### Supervisor y aceptación determinista
 
 Los pasos deben declarar criterios `acceptance.checks`. `supervise_executor()` compara los resultados con un script determinista, sin otro modelo, y solicita una nueva ejecución con retroalimentación cuando no se cumplen. Sin criterios explícitos, bloquea antes de ejecutar; el modo heredado de una sola ejecución requiere opt-in. Los intentos son acotados y persistidos junto al resultado; al agotarse, la subtarea queda bloqueada para que el planificador cambie la estrategia. Esta comparación no reemplaza una verificación independiente de la autenticidad o validez de la evidencia.
+
+### Planificador y contrato de subtareas
+
+La rama de planificación incorpora `task_planner.py`, el contrato `cyber-ia2-plan-v1` y el validador independiente `plan_validator.py`. El planificador produce propuestas JSON sin herramientas; el validador comprueba skills del catálogo, herramientas disponibles, aceptación, dependencias y presupuestos. El ejecutor recibe los playbooks seleccionados y aplica la allowlist de herramientas por subtarea. Consulta [la documentación del planificador](docs/PLANNER.md) y sus límites.
