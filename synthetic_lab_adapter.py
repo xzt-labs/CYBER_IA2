@@ -1,7 +1,7 @@
 """Read-only, in-memory adapter for explicitly authorized synthetic lab fixtures.
 
 This adapter has no network, shell, filesystem, scanner or exploit capability.
-It accepts only preloaded fixture identifiers and a trusted authorization verifier.
+Every successful operation consumes a durable, atomic ledger budget entry.
 """
 from __future__ import annotations
 
@@ -12,6 +12,9 @@ from typing import Any, Callable
 
 from lab_authorization_contract import (
     LabAuthorizationError, authenticate_authorization, authorization_digest,
+)
+from lab_authorization_ledger import (
+    AuthorizationConsumptionError, AuthorizationConsumptionLedger,
 )
 
 
@@ -45,6 +48,7 @@ class SyntheticLabAdapter:
     def __init__(
         self, fixtures: dict[str, dict[str, Any]],
         authorization_verifier: Callable[[dict[str, Any]], bool],
+        consumption_ledger: AuthorizationConsumptionLedger,
     ):
         if not isinstance(fixtures, dict) or not fixtures:
             raise LabAdapterError("At least one in-memory fixture asset is required.")
@@ -64,15 +68,17 @@ class SyntheticLabAdapter:
             normalized[asset_id] = copy.deepcopy(records)
         if not callable(authorization_verifier):
             raise LabAdapterError("A trusted authorization verifier is required.")
+        if not isinstance(consumption_ledger, AuthorizationConsumptionLedger):
+            raise LabAdapterError("A durable authorization consumption ledger is required.")
         self._fixtures = normalized
         self._authorization_verifier = authorization_verifier
-        self._usage: dict[str, int] = {}
+        self._consumption_ledger = consumption_ledger
 
     def execute(
         self, authorization: dict[str, Any], *, asset_id: str, operation: str,
-        arguments: dict[str, Any], now: datetime | None = None,
+        arguments: dict[str, Any], operation_id: str, now: datetime | None = None,
     ) -> dict[str, Any]:
-        """Execute one bounded read-only fixture operation or raise a fail-closed error."""
+        """Execute one bounded read-only fixture operation or fail closed."""
         try:
             checked = authenticate_authorization(
                 authorization, self._authorization_verifier, now=now,
@@ -92,12 +98,7 @@ class SyntheticLabAdapter:
         if not isinstance(arguments, dict) or set(arguments) != required_arguments:
             raise LabAdapterError("Operation arguments do not match the exact operation contract.")
 
-        digest = authorization_digest(checked)
-        used = self._usage.get(digest, 0)
-        if used >= checked["limits"]["max_operations"]:
-            raise LabAdapterError("Authorization operation budget exhausted.")
         records = self._fixtures[asset_id]
-
         if operation == "fixture.inventory":
             result = {"asset_id": asset_id, "record_ids": sorted(records)}
         else:
@@ -118,7 +119,22 @@ class SyntheticLabAdapter:
         result_size = len(_canonical(result).encode("utf-8"))
         if result_size > checked["limits"]["max_result_bytes"]:
             raise LabAdapterError("Adapter result exceeds the authorized result-size limit.")
-        self._usage[digest] = used + 1
+
+        try:
+            self._consumption_ledger.consume_authorization_operation(
+                authorization_id=checked["authorization_id"],
+                authorization_digest=authorization_digest(checked),
+                max_operations=checked["limits"]["max_operations"],
+                operation_id=operation_id,
+                asset_id=asset_id,
+                operation=operation,
+            )
+        except AuthorizationConsumptionError as error:
+            raise LabAdapterError(str(error)) from error
+        except Exception as error:
+            raise LabAdapterError(
+                "Durable authorization ledger unavailable; operation denied."
+            ) from error
         return result
 
 
