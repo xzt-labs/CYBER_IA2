@@ -157,9 +157,7 @@ class SystemCompositionTests(unittest.TestCase):
                 executors_by_role={"coder": RuntimeExecutor()},
                 evidence_verifier=FakeVerifier(),
                 investigator=lambda data: {"findings": ["fixture"]},
-                available_tools=(),
-                allowed_tools_by_role={"coder": ["workspace.read_text"]},
-                planner_options={"available_tools": ["notes.search"]},
+                available_tools=("notes.search",),
             )
 
 

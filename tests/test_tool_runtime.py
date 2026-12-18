@@ -86,18 +86,18 @@ class ToolRuntimeTests(unittest.TestCase):
 
     def test_registry_detaches_policy_from_original_spec_and_get_results(self):
         schema = {"type": "object", "properties": {"query": {"type": "string"}}}
+        agents = {"researcher"}
         spec = ToolSpec(
             name="notes.mutable", description="Detached policy.",
             input_schema=schema, handler=lambda _: {"ok": True},
-            allowed_agents={"researcher"},
+            allowed_agents=agents,
         )
         registry = ToolRegistry()
         registry.register(spec)
         schema["properties"]["query"]["type"] = "integer"
-        spec.allowed_agents = frozenset({"attacker"})
+        agents.add("attacker")
         fetched = registry.get("notes.mutable")
         fetched.input_schema["properties"]["query"]["type"] = "integer"
-        fetched.allowed_agents = frozenset({"attacker"})
         self.assertEqual(registry.get("notes.mutable").input_schema["properties"]["query"]["type"], "string")
         self.assertEqual(registry.discover("attacker"), [])
         self.assertEqual(registry.discover("researcher")[0]["name"], "notes.mutable")
