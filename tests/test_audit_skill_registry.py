@@ -131,6 +131,48 @@ class AuditSkillRegistryTests(unittest.TestCase):
             self.assertFalse(active["AUDIT_SCOPE"]["grants_permissions"])
             self.assertEqual(active["AUDIT_SCOPE"]["allowed_tools"], ["workspace.read_text"])
 
+    def test_signed_approval_is_required_even_when_boolean_gates_are_true(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "audit-team-a"
+            shutil.copytree(AUDIT_ROOT, target)
+            catalog_path = target / "catalog.json"
+            catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+            catalog["activation"] = "approved"
+            entry = next(item for item in catalog["skills"] if item["id"] == "AUDIT_SCOPE")
+            entry["lifecycle"] = "active"
+            entry["approved"] = True
+            entry["validation"] = {key: True for key in PROMOTION_CHECKS}
+            manifest_path = _manifest_path(target, entry["manifest"])
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["lifecycle"] = "active"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+            self.assertEqual(AuditSkillRegistry(target).as_active_catalog(), {})
+
+    def test_signed_approval_is_bound_to_exact_skill_document_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "audit-team-a"
+            shutil.copytree(AUDIT_ROOT, target)
+            catalog_path = target / "catalog.json"
+            catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+            catalog["activation"] = "approved"
+            entry = next(item for item in catalog["skills"] if item["id"] == "AUDIT_SCOPE")
+            entry["lifecycle"] = "active"
+            entry["approved"] = True
+            entry["validation"] = {key: True for key in PROMOTION_CHECKS}
+            manifest_path = _manifest_path(target, entry["manifest"])
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["lifecycle"] = "active"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            activation_key = _sign_activation(catalog, target)
+            catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+            skill_path = _manifest_path(target, entry["path"])
+            skill_path.write_text(skill_path.read_text(encoding="utf-8") + "\\nTampered after approval.")
+            self.assertEqual(
+                AuditSkillRegistry(target, activation_public_key=activation_key).as_active_catalog(),
+                {},
+            )
+
     def test_missing_approval_gate_keeps_skill_unavailable(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "audit-team-a"
