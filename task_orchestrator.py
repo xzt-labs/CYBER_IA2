@@ -600,6 +600,27 @@ def reconcile_terminal_task(task_id: str, verifier, *, checkpoint_root=None,
     if not isinstance(evidence, dict) or not evidence:
         raise OrchestrationError("La reconciliación terminal requiere evidencia no vacía.")
     if outcome == "unknown":
+        unknown_identity = {
+            "task_id": task_id, "step_id": step_id,
+            "checkpoint_sha256": checkpoint_sha256, "verifier_id": verifier_id,
+            "outcome": "unknown", "evidence": evidence,
+        }
+        unknown_id = hashlib.sha256(json.dumps(
+            unknown_identity, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        if ledger is not None:
+            ledger.append(
+                namespace=NAMESPACE, task=task["objective"], status="interrupted",
+                tool="task_orchestrator.reconcile_terminal_task",
+                evidence={"reconciliation_id": unknown_id, "outcome": "unknown",
+                          "evidence": evidence},
+                duration_ms=0, model=str(task["execution"].get("model") or "none"),
+                metadata={"task_id": task_id, "step_id": step_id,
+                          "verifier_id": verifier_id, "checkpoint_sha256": checkpoint_sha256,
+                          "reconciliation_id": unknown_id},
+                event_id="terminal-reconcile-" + unknown_id,
+            )
         return task
 
     recovered_result = proof.get("result")
