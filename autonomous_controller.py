@@ -484,6 +484,9 @@ class AutonomousTaskController:
         if result.get("status") == "completed":
             state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + elapsed
             return self._adopt_committed_iteration(task_id, state)
+        if result.get("status") == "blocked" and _retry_exhaustion_is_investigable(result):
+            state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + elapsed
+            return self._recover_retryable_blocked_child(task_id, state, result)
         state["action_count"] = budgeted.attempts
         state["executor_attempt_count"] = budgeted.attempts
         state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + elapsed
