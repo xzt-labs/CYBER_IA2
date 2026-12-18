@@ -1,4 +1,9 @@
 import copy
+import json
+import os
+import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -290,6 +295,132 @@ class SyntheticLabAdapterTests(unittest.TestCase):
                 self.auth, asset_id="synthetic-app-01", operation="fixture.inventory",
                 arguments={}, operation_id="blocked-by-corruption", now=NOW,
             )
+
+    def test_committed_consumption_survives_abrupt_process_exit_and_restart(self):
+        digest = authorization_digest(self.auth)
+        code = """
+import os, sys
+from lab_authorization_ledger import AuthorizationConsumptionLedger
+ledger = AuthorizationConsumptionLedger(sys.argv[1])
+ledger.consume_authorization_operation(
+    authorization_id="AUTH-SYNTH-001",
+    authorization_digest=sys.argv[2],
+    max_operations=3,
+    operation_id="committed-before-crash",
+    asset_id="synthetic-app-01",
+    operation="fixture.inventory",
+)
+os._exit(23)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(self.ledger_path), digest],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 23)
+
+        recovered = AuthorizationConsumptionLedger(self.ledger_path)
+        audit = recovered.verify_authorization_history()
+        self.assertTrue(audit["valid"], audit)
+        self.assertEqual(audit["operations"], 1)
+        with self.assertRaisesRegex(Exception, "Duplicate or replayed"):
+            recovered.consume_authorization_operation(
+                authorization_id="AUTH-SYNTH-001",
+                authorization_digest=digest, max_operations=3,
+                operation_id="committed-before-crash",
+                asset_id="synthetic-app-01", operation="fixture.inventory",
+            )
+        next_event = recovered.consume_authorization_operation(
+            authorization_id="AUTH-SYNTH-001",
+            authorization_digest=digest, max_operations=3,
+            operation_id="after-restart-2",
+            asset_id="synthetic-app-01", operation="fixture.inventory",
+        )
+        self.assertEqual(next_event["consumed"], 2)
+        self.assertEqual(next_event["remaining"], 1)
+
+    def test_uncommitted_event_is_rolled_back_after_abrupt_process_exit(self):
+        self.run_operation("fixture.inventory", {}, operation_id="committed-before-interruption")
+        code = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("BEGIN IMMEDIATE")
+db.execute('''
+INSERT INTO execution_events (
+ event_id,created_at,namespace,task_fingerprint,task,status,tool,tool_version,
+ model,environment,duration_ms,cost_microunits,evidence_sha256,
+ validator_results,metadata,previous_hash,event_hash
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+''', (
+ "uncommitted-crash-event", "2026-12-18T15:00:00+00:00",
+ "cyber_ia2.lab_authorization", "f"*64, "uncommitted operation",
+ "completed", "synthetic_lab_adapter", "1", "none", "synthetic_fixture",
+ 0, None, "e"*64, "[]",
+ '{"kind":"lab_authorization_operation_v1","auth_id":"AUTH-SYNTH-001"}',
+ "0"*64, "0"*64,
+))
+os._exit(24)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(self.ledger_path)],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 24)
+        recovered = AuthorizationConsumptionLedger(self.ledger_path)
+        audit = recovered.verify_authorization_history()
+        self.assertTrue(audit["valid"], audit)
+        self.assertEqual(audit["operations"], 1)
+        self.assertEqual(len(recovered.history(namespace="cyber_ia2.lab_authorization")), 1)
+
+    def test_authorization_history_detects_semantic_tampering_even_if_chain_is_rehashed(self):
+        self.run_operation("fixture.inventory", {}, operation_id="semantic-tamper-test")
+        with self.ledger.connect() as db:
+            db.execute("DROP TRIGGER execution_events_no_update")
+            row = db.execute(
+                "SELECT * FROM execution_events WHERE namespace=?",
+                ("cyber_ia2.lab_authorization",),
+            ).fetchone()
+            item = dict(row)
+            metadata = json.loads(item["metadata"])
+            metadata["ordinal"] = 2
+            db.execute(
+                "UPDATE execution_events SET metadata=? WHERE sequence=?",
+                (json.dumps(metadata, sort_keys=True, separators=(",", ":")), item["sequence"]),
+            )
+            from execution_ledger import _canonical, _digest
+            payload = {
+                key: item[key] for key in (
+                    "event_id", "created_at", "namespace", "task_fingerprint", "task",
+                    "status", "tool", "tool_version", "model", "environment",
+                    "duration_ms", "cost_microunits", "evidence_sha256", "previous_hash",
+                )
+            }
+            payload["validator_results"] = json.loads(item["validator_results"])
+            payload["metadata"] = metadata
+            new_hash = _digest(item["previous_hash"], _canonical(payload))
+            db.execute(
+                "UPDATE execution_events SET event_hash=? WHERE sequence=?",
+                (new_hash, item["sequence"]),
+            )
+        self.assertTrue(self.ledger.verify()["valid"])
+        audit = self.ledger.verify_authorization_history()
+        self.assertFalse(audit["valid"])
+        self.assertEqual(audit["reason"], "authorization_event_invalid")
+        with self.assertRaisesRegex(LabAdapterError, "history is malformed"):
+            self.run_operation("fixture.inventory", {}, operation_id="after-tampering")
+
+    def test_authorization_history_audit_is_idempotent_and_does_not_mutate_ledger(self):
+        self.run_operation("fixture.inventory", {}, operation_id="audit-idempotent-1")
+        self.run_operation("fixture.inventory", {}, operation_id="audit-idempotent-2")
+        before = self.ledger.verify()
+        first = self.ledger.verify_authorization_history()
+        second = self.ledger.verify_authorization_history()
+        after = self.ledger.verify()
+        self.assertTrue(first["valid"], first)
+        self.assertEqual(first, second)
+        self.assertEqual(before, after)
+        self.assertEqual(first["operations"], 2)
 
     def test_fixture_store_is_copied_and_return_values_do_not_mutate_it(self):
         source = {"synthetic-app-01": {"metadata": {"fixture": True}}}

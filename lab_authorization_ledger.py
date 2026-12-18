@@ -27,6 +27,72 @@ class AuthorizationConsumptionError(LedgerError):
 class AuthorizationConsumptionLedger(ExecutionLedger):
     """ExecutionLedger with atomic replay protection and persistent budgets."""
 
+    def verify_authorization_history(self) -> dict:
+        """Verify SQLite, the global hash chain, and authorization event semantics."""
+        base = self.verify()
+        if not base.get("valid"):
+            return {"valid": False, "checked": base.get("checked", 0),
+                    "reason": base.get("reason", "ledger_invalid")}
+        try:
+            with self.connect() as db:
+                rows = db.execute(
+                    "SELECT * FROM execution_events WHERE namespace=? ORDER BY sequence",
+                    (_NAMESPACE,),
+                ).fetchall()
+        except (sqlite3.DatabaseError, LedgerError, OSError):
+            return {"valid": False, "checked": 0, "reason": "ledger_unavailable"}
+
+        contracts = {}
+        requests = set()
+        counts = {}
+        for index, row in enumerate(rows, 1):
+            item = dict(row)
+            try:
+                metadata = json.loads(item["metadata"])
+                auth_id = metadata["auth_id"]
+                digest = metadata["auth_digest"]
+                request_id = metadata["request_id"]
+                budget = metadata["budget"]
+                ordinal = metadata["ordinal"]
+                if metadata.get("kind") != _EVENT_TYPE:
+                    raise ValueError("event_type")
+                if not isinstance(auth_id, str) or not auth_id.strip():
+                    raise ValueError("authorization_id")
+                if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    raise ValueError("authorization_digest")
+                if not isinstance(request_id, str) or not _OPERATION_ID.fullmatch(request_id):
+                    raise ValueError("request_id")
+                if isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= 100:
+                    raise ValueError("budget")
+                if isinstance(ordinal, bool) or not isinstance(ordinal, int) or ordinal < 1:
+                    raise ValueError("ordinal")
+                if item["event_id"] != "authop-" + hashlib.sha256(
+                    (digest + ":" + request_id).encode("utf-8")
+                ).hexdigest():
+                    raise ValueError("event_id")
+                if item["status"] != "completed" or item["tool"] != "synthetic_lab_adapter":
+                    raise ValueError("event_status")
+                prior = contracts.setdefault(auth_id, (digest, budget))
+                if prior != (digest, budget):
+                    raise ValueError("contract_changed")
+                request_key = (auth_id, request_id)
+                if request_key in requests:
+                    raise ValueError("duplicate_request")
+                requests.add(request_key)
+                expected_ordinal = counts.get(auth_id, 0) + 1
+                if ordinal != expected_ordinal or ordinal > budget:
+                    raise ValueError("ordinal_or_budget")
+                counts[auth_id] = ordinal
+            except (KeyError, TypeError, ValueError):
+                return {"valid": False, "checked": index - 1,
+                        "failed_sequence": item.get("sequence"),
+                        "reason": "authorization_event_invalid"}
+        return {
+            "valid": True, "checked": len(rows),
+            "authorizations": len(contracts), "operations": len(rows),
+            "head_hash": base.get("head_hash"),
+        }
+
     def consume_authorization_operation(
         self, *, authorization_id: str, authorization_digest: str,
         max_operations: int, operation_id: str, asset_id: str, operation: str,
@@ -61,6 +127,9 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
             ).fetchall()
             previous_hash = GENESIS
             used = 0
+            authorization_contracts = {}
+            authorization_requests = set()
+            authorization_counts = {}
             for expected_sequence, row in enumerate(rows, 1):
                 item = dict(row)
                 if item["sequence"] != expected_sequence or item["previous_hash"] != previous_hash:
@@ -89,12 +158,55 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                     raise AuthorizationConsumptionError("Ledger metadata is malformed; operation denied.")
                 if item["namespace"] != _NAMESPACE:
                     continue
-                if metadata.get("auth_id") == authorization_id:
-                    if metadata.get("auth_digest") != authorization_digest:
+                try:
+                    event_auth_id = metadata["auth_id"]
+                    event_digest = metadata["auth_digest"]
+                    event_request = metadata["request_id"]
+                    event_budget = metadata["budget"]
+                    event_ordinal = metadata["ordinal"]
+                    if metadata.get("kind") != _EVENT_TYPE:
+                        raise ValueError("event type")
+                    if not isinstance(event_auth_id, str) or not event_auth_id.strip():
+                        raise ValueError("authorization ID")
+                    if not isinstance(event_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", event_digest):
+                        raise ValueError("authorization digest")
+                    if not isinstance(event_request, str) or not _OPERATION_ID.fullmatch(event_request):
+                        raise ValueError("request ID")
+                    if isinstance(event_budget, bool) or not isinstance(event_budget, int) or not 1 <= event_budget <= 100:
+                        raise ValueError("budget")
+                    if isinstance(event_ordinal, bool) or not isinstance(event_ordinal, int):
+                        raise ValueError("ordinal")
+                    if item["event_id"] != "authop-" + hashlib.sha256(
+                        (event_digest + ":" + event_request).encode("utf-8")
+                    ).hexdigest():
+                        raise ValueError("event ID")
+                    contract = authorization_contracts.setdefault(
+                        event_auth_id, (event_digest, event_budget)
+                    )
+                    if contract != (event_digest, event_budget):
+                        raise ValueError("authorization contract changed")
+                    request_key = (event_auth_id, event_request)
+                    if request_key in authorization_requests:
+                        raise ValueError("duplicate request")
+                    authorization_requests.add(request_key)
+                    expected_ordinal = authorization_counts.get(event_auth_id, 0) + 1
+                    if event_ordinal != expected_ordinal or event_ordinal > event_budget:
+                        raise ValueError("invalid ordinal")
+                    authorization_counts[event_auth_id] = event_ordinal
+                except (KeyError, TypeError, ValueError) as error:
+                    raise AuthorizationConsumptionError(
+                        "Authorization history is malformed; operation denied."
+                    ) from error
+                if event_auth_id == authorization_id:
+                    if event_digest != authorization_digest:
                         raise AuthorizationConsumptionError(
                             "Authorization ID was previously used with a different contract."
                         )
-                    if metadata.get("request_id") == operation_id:
+                    if event_budget != max_operations:
+                        raise AuthorizationConsumptionError(
+                            "Authorization budget differs from its recorded contract."
+                        )
+                    if event_request == operation_id:
                         raise AuthorizationConsumptionError("Duplicate or replayed operation_id.")
                     used += 1
 
