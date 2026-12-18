@@ -11,6 +11,7 @@ import binascii
 import hashlib
 import json
 import re
+import secrets
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
@@ -47,7 +48,7 @@ def environment_attestation_bytes(attestation: Any) -> bytes:
     """Canonical, domain-separated bytes covered by an attestor signature."""
     required = {
         "schema", "attestation_id", "attestor_id", "environment_id",
-        "authorization_digest", "asset_ids", "isolation", "issued_at",
+        "authorization_digest", "challenge", "asset_ids", "isolation", "issued_at",
         "expires_at", "measurement_digest", "measurement_profile",
     }
     if not isinstance(attestation, dict) or set(attestation) != required:
@@ -81,7 +82,7 @@ class LabAuthorizationTrustVerifier:
         self,
         authorization_signature_verifier: Callable[[dict[str, Any]], bool],
         operator_registry_provider: Callable[[], Mapping[str, Any]],
-        environment_attestation_provider: Callable[[str, str], Mapping[str, Any]],
+        environment_attestation_provider: Callable[[str, str, str], Mapping[str, Any]],
         attestor_trust_provider: Callable[[], Mapping[str, Any]],
         *,
         clock: Callable[[], datetime] | None = None,
@@ -151,7 +152,10 @@ class LabAuthorizationTrustVerifier:
         self, authorization: dict[str, Any], now: datetime,
     ) -> None:
         digest = authorization_digest(authorization)
-        envelope = self._attestation_provider(authorization["environment_id"], digest)
+        challenge = secrets.token_hex(32)
+        envelope = self._attestation_provider(
+            authorization["environment_id"], digest, challenge,
+        )
         if not isinstance(envelope, Mapping) or set(envelope) != {
             "attestation", "attestor_id", "algorithm", "signature",
         }:
@@ -195,7 +199,7 @@ class LabAuthorizationTrustVerifier:
 
         required = {
             "schema", "attestation_id", "attestor_id", "environment_id",
-            "authorization_digest", "asset_ids", "isolation", "issued_at",
+            "authorization_digest", "challenge", "asset_ids", "isolation", "issued_at",
             "expires_at", "measurement_digest", "measurement_profile",
         }
         if set(attestation) != required or attestation["schema"] != ENVIRONMENT_ATTESTATION_SCHEMA:
@@ -207,6 +211,10 @@ class LabAuthorizationTrustVerifier:
             raise LabAuthorizationTrustError("Attestation environment does not match authorization.")
         if attestation["authorization_digest"] != digest:
             raise LabAuthorizationTrustError("Attestation is not bound to this authorization digest.")
+        if (not isinstance(attestation["challenge"], str)
+                or not _SHA256.fullmatch(attestation["challenge"])
+                or attestation["challenge"] != challenge):
+            raise LabAuthorizationTrustError("Environment attestation challenge is invalid or replayed.")
         if not isinstance(attestation["measurement_digest"], str) or not _SHA256.fullmatch(
             attestation["measurement_digest"]
         ):
