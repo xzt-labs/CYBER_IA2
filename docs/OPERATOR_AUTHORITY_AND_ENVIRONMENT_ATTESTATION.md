@@ -92,3 +92,8 @@ Estas pruebas usan un checkpoint en memoria con bloqueo y barreras para simular 
 
 
 **Supuesto de tiempo pendiente:** la frescura depende del reloj UTC del host. La monotonic clock solo mide duración dentro del proceso y no protege frente a un retroceso del reloj civil durante un reinicio. Antes de producción se necesita una fuente de tiempo confiable/monitorizada o una atestación temporal independiente; una hora local manipulable no basta para demostrar expiración real.
+
+
+## Fuente temporal confiable (contrato en desarrollo)
+
+Se añadió `trusted_time.py` y el diseño provider-neutral en `docs/TRUST_BACKEND_AND_TIME_CONTRACTS.md`. El verificador acepta muestras Ed25519 ligadas a nonce, con secuencia monotónica persistente e incertidumbre declarada; devuelve un límite superior conservador. No está conectado automáticamente a los verificadores existentes ni hay una autoridad temporal real configurada. La integración requiere decisión y validación independiente.
