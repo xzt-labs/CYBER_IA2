@@ -232,9 +232,9 @@ class TrustedTimeVerifier:
             if (total_elapsed < 0 or total_elapsed > self._max_elapsed
                     or total_elapsed * 1000 > valid_for):
                 raise TrustedTimeError("Trusted time sample expired during checkpoint verification.")
-            conservative_now = utc_time + timedelta(
-                milliseconds=uncertainty + total_elapsed * 1000
-            )
+            # utc_time is defined as the authority's conservative upper bound;
+            # uncertainty_ms is a checked bound already incorporated by the authority.
+            conservative_now = utc_time + timedelta(milliseconds=total_elapsed * 1000)
             return conservative_now
         except TrustedTimeError:
             raise
