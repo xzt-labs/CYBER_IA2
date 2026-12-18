@@ -1,0 +1,144 @@
+# HTTPS contract for trusted time and sequence checkpoints
+
+## Status and scope
+
+This document defines a provider-neutral HTTPS wire contract and the client adapters in
+`trusted_time_https.py`. It is not a time authority, a hosted database, or proof that a
+deployed service has the required security properties. No external endpoint, key, account,
+or provider is selected or configured by this change.
+
+The client uses certificate- and hostname-verified HTTPS, rejects redirects, requires
+JSON, limits request/response bodies to 64 KiB, and bounds each request timeout to at
+most 10 seconds. An optional caller-supplied `ssl.SSLContext` may add mutual TLS client
+authentication, but it must retain certificate verification, hostname checking, and
+TLS 1.2 or newer.
+
+## Time sample service
+
+Base URL is configured out of band. The client sends:
+
+```json
+{
+  "schema": "cyber-ia2-time-request-v1",
+  "namespace": "cyber-ia2-production",
+  "challenge": "<64 lowercase hexadecimal characters>"
+}
+```
+
+Endpoint: `POST /v1/time/sample`.
+
+The service returns HTTP 200 with `Content-Type: application/json` and exactly:
+
+```json
+{
+  "sample": {
+    "schema": "cyber-ia2-trusted-time-sample-v1",
+    "source_id": "pinned-authority-id",
+    "sequence": 1,
+    "challenge": "<the exact request challenge>",
+    "utc_time": "2026-12-18T20:00:00Z",
+    "uncertainty_ms": 100,
+    "valid_for_ms": 2000
+  },
+  "source_id": "pinned-authority-id",
+  "algorithm": "Ed25519",
+  "signature": "<base64 Ed25519 signature over the canonical sample>"
+}
+```
+
+The signature domain separation, canonical JSON and sample field validation are defined
+by `trusted_time.py`. The signing key must be held by the authority, not by CYBER_IA2.
+The authority must only issue a sample after obtaining a trustworthy UTC estimate. Its
+`utc_time` is the conservative upper bound defined by the trusted-time contract; the
+uncertainty value must already be incorporated in that bound. It must never be a raw
+unqualified host wall clock.
+
+The authority must:
+- Bind every response to the exact 256-bit challenge and pinned source identity.
+- Allocate a strictly increasing sequence across all replicas and restarts.
+- Derive UTC from an independently secured and monitored time source; document source
+  diversity, synchronization, holdover, leap-second handling and uncertainty calculation.
+- Protect the Ed25519 signing key, audit signing operations, and support controlled
+  rotation/revocation with an out-of-band trust update.
+- Enforce short sample validity and refuse to sign when its time-quality policy fails.
+- Prevent a stale replica from issuing old sequence values or stale time after failover.
+
+The client verifies signature, source, challenge, sequence, UTC monotonicity, uncertainty,
+validity, elapsed-time budget and durable sequence CAS. It does not independently measure
+the authority's clock accuracy.
+
+## Sequence checkpoint service
+
+Use a dedicated namespace for each trust domain and environment. The service exposes:
+
+- `POST /v1/checkpoint/read` with
+  `{"schema":"cyber-ia2-sequence-read-v1","namespace":"..."}`.
+- `POST /v1/checkpoint/cas` with
+  `{"schema":"cyber-ia2-sequence-cas-v1","namespace":"...","expected_sequence":N,"new_sequence":M,"utc_time":"...","fingerprint":"<sha256>"}`.
+
+A successful read returns HTTP 200 and exactly:
+
+```json
+{
+  "schema": "cyber-ia2-sequence-read-result-v1",
+  "namespace": "cyber-ia2-production",
+  "checkpoint": {
+    "sequence": 0,
+    "utc_time": null,
+    "fingerprint": "<the fixed trusted-time genesis fingerprint>"
+  }
+}
+```
+
+The `checkpoint` may be null only at the transport layer; the verifier rejects it.
+Genesis must be provisioned out of band with dual control. An uninitialized service must
+not silently create a genesis record on first read.
+
+CAS returns HTTP 200 and exactly
+`{"schema":"cyber-ia2-sequence-cas-result-v1","namespace":"...","accepted":true|false}`.
+HTTP 409 means the compare-and-set lost a race and is treated as rejection. No other
+status or truthy value is success. A timeout or lost response is ambiguous and fails
+closed; the client never assumes the write failed or succeeded. It requires exact
+read-after-write equality before accepting time.
+
+The service must guarantee:
+- Authenticated reads and writes, authorization scoped to the one namespace, and audit logs.
+- Linearizable reads and atomic compare-and-set across concurrent clients.
+- Durability across process/host restarts, failover, backup restoration and disaster recovery.
+- No rollback after stale backup restore, replica promotion, administrative reset or
+  namespace recreation. Restore procedures must reconcile against a separately protected
+  monotonic anchor before serving reads/writes.
+- Durable commit before returning `accepted: true`; exact read-after-write visibility.
+- Genesis provisioning and recovery under independent dual control, with no client-side
+  bootstrap or rollback override.
+
+A conventional database transaction or a persistent local SQLite file is not, by itself,
+evidence of these properties. TLS authenticates the endpoint and protects transport; it
+does not prove the service's internal linearizability, durability or anti-rollback design.
+
+## Required conformance and operational evidence
+
+Before a real endpoint can be trusted, the operator must supply independently reviewable
+evidence and run tests against the actual service for:
+
+1. Concurrent CAS from multiple processes/hosts: exactly one winner for a shared expected
+   sequence.
+2. Process restart, host restart, replica failover and disaster-recovery restore: the
+   sequence and fingerprint never move backwards.
+3. Lost response after commit: the caller fails closed; a fresh read observes the committed
+   record; a later higher sequence can proceed without resetting the checkpoint.
+4. Lost response before commit, duplicate request, delayed request and out-of-order request.
+5. Stale replica reads, split brain, network partition, service unavailability and TLS
+   certificate rotation/expiry.
+6. Namespace isolation, unauthorized read/write, genesis replacement and privileged
+   operator audit.
+7. Authority source loss, excessive uncertainty, time step/backward correction, sequence
+   collision, stale signer replica, key compromise and key rotation.
+8. Measured p50/p95/p99 latency under load; transport and checkpoint timeouts must remain
+   within the authorization operation's total time budget.
+
+CI tests in this repository use synthetic fixtures and mocked HTTPS responses. They verify
+client behavior and wire-format rejection, not a deployed service's guarantees. Until
+provider identity, key custody, service controls, anti-rollback behavior and actual
+endpoint conformance are reviewed, the system remains **NO APTO for real lab operations**.
+Equipo A and its Skills remain disabled.
