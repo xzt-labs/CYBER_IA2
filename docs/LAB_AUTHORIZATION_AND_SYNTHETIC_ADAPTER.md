@@ -29,9 +29,19 @@ Implementación limitada a fixtures JSON en memoria. No es un adaptador de red n
 
 La verificación criptográfica prueba que la autorización fue firmada por quien controla una clave pública previamente confiada. No prueba por sí sola que el entorno esté aislado, que el firmante tenga autoridad legal, ni que el activo corresponda físicamente al ID declarado. Esas comprobaciones requieren registro de confianza, revocación y atestación externa.
 
-## Uso de la verificación
+## Consumo durable y protección anti-replay
 
-El operador configura `Ed25519KeyringVerifier` con el mapa de claves públicas confiables y la lista de IDs revocados. Para cada autorización, firma el contrato con `sign_authorization`, obtiene el verificador ligado a ese sobre mediante `verifier_for` y pasa ese callable al adaptador de laboratorio. El adaptador vuelve a autenticar el contrato en cada operación. La firma no debe exponerse en logs ni incluir material privado. El presupuesto de operaciones del adaptador sintético actual vive en memoria y se reinicia al recrear el proceso; no es un contador durable ni una defensa contra replay entre reinicios.
+`lab_authorization_ledger.py` extiende el ledger SQLite existente; no crea un segundo almacén. Cada llamada válida al adaptador requiere un `operation_id` único y registra un evento en la cadena hash existente.
+
+- El presupuesto se cuenta por `authorization_id` y digest del contrato completo. El mismo ID con otro digest se rechaza.
+- La verificación de la cadena, detección de replay, comprobación del presupuesto e inserción del evento se realizan bajo una única transacción `BEGIN IMMEDIATE`. Los procesos concurrentes quedan serializados por SQLite.
+- El `operation_id` se convierte en un identificador determinista del evento; una repetición no puede consumir presupuesto de nuevo.
+- El contador reside en SQLite y persiste al reconstruir el adaptador o reiniciar el proceso.
+- Si el ledger no existe, está corrupto, no puede leerse o no puede confirmar la transacción, la operación se bloquea. No existe contador alternativo en memoria.
+- El consumo se registra después de validar alcance, argumentos y tamaño del resultado, pero antes de devolverlo. Si el proceso cae después del commit y antes de entregar la respuesta, el presupuesto permanece consumido: es un fallo conservador, no un reintento automático.
+- El ledger es tamper-evident, no tamper-proof. Un administrador con acceso al archivo SQLite puede alterar o sustituir el almacén; producción requeriría almacenamiento protegido externamente y anclaje independiente de hashes.
+
+El ledger conserva metadatos de operación, IDs, digest y presupuesto; nunca recibe claves privadas ni el sobre de firma.
 
 ## Adaptador sintético
 
@@ -41,7 +51,7 @@ El operador configura `Ed25519KeyringVerifier` con el mapa de claves públicas c
 - `fixture.read`: devuelve un registro sintético.
 - `fixture.compare`: compara un registro con un valor esperado.
 
-No interpreta IDs como direcciones, no abre sockets, no usa DNS, no ejecuta comandos, no carga plugins y no tiene funciones de escaneo o explotación. Revalida la autorización en cada llamada, aplica allowlist exacta de activo/técnica/argumentos, presupuesto y límite de bytes.
+No interpreta IDs como direcciones, no abre sockets, no usa DNS, no ejecuta comandos, no carga plugins y no tiene funciones de escaneo o explotación. Revalida la autorización en cada llamada, aplica allowlist exacta de activo/técnica/argumentos, presupuesto durable y límite de bytes. La construcción del adaptador requiere una instancia de `AuthorizationConsumptionLedger`; la ejecución requiere `operation_id`.
 
 ## Límites pendientes
 
@@ -50,7 +60,7 @@ Antes de cualquier adaptador conectado a un laboratorio real harán falta:
 1. Gestión operativa de claves (custodia, rotación, revocación distribuida, auditoría y recuperación).
 2. Identidad/autorización del firmante verificada contra un registro externo de operadores.
 3. Atestación independiente del aislamiento y de que el entorno/activos corresponden a los IDs autorizados.
-4. Integración con el ledger, límites temporales, consumo atómico/durable del presupuesto, protección contra replay y parada externa verificable.
+4. Anclaje externo del ledger, recuperación probada y parada externa verificable.
 5. Laboratorio deliberadamente vulnerable, aislado y autorizado; pruebas negativas y revisión independiente.
 
 Este cambio no habilita actividad de red, no valida hallazgos en aplicaciones desplegadas y no promueve ninguna Skill. Las pruebas usan claves efímeras generadas dentro del test, nunca claves de producción.

@@ -1,6 +1,8 @@
 import copy
+import tempfile
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 
 from lab_authorization_contract import (
     AUTHORIZATION_SCHEMA, LabAuthorizationError, authenticate_authorization,
@@ -9,6 +11,7 @@ from lab_authorization_crypto import (
     AuthorizationSignatureError, Ed25519KeyringVerifier,
     canonical_authorization_bytes, generate_ed25519_keypair, sign_authorization,
 )
+from lab_authorization_ledger import AuthorizationConsumptionLedger
 from synthetic_lab_adapter import LabAdapterError, SyntheticLabAdapter
 
 
@@ -44,6 +47,8 @@ def authorization(**overrides):
 
 class Ed25519AuthorizationTests(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ledger = AuthorizationConsumptionLedger(Path(self.tmp.name) / "ledger.sqlite3")
         self.private_key, self.public_key = generate_ed25519_keypair()
         self.auth = authorization()
         self.signature = sign_authorization(
@@ -53,6 +58,9 @@ class Ed25519AuthorizationTests(unittest.TestCase):
         self.keyring = Ed25519KeyringVerifier({
             "lab-owner-key-01": self.public_key,
         })
+
+    def tearDown(self):
+        self.tmp.cleanup()
 
     def verify(self, auth=None, signature=None, keyring=None):
         selected_auth = self.auth if auth is None else auth
@@ -150,10 +158,11 @@ class Ed25519AuthorizationTests(unittest.TestCase):
         adapter = SyntheticLabAdapter(
             {"synthetic-app-01": {"record": {"safe": True}}},
             self.keyring.verifier_for(self.signature),
+            self.ledger,
         )
         result = adapter.execute(
             self.auth, asset_id="synthetic-app-01", operation="fixture.read",
-            arguments={"record_id": "record"}, now=NOW,
+            arguments={"record_id": "record"}, operation_id="signed-op-001", now=NOW,
         )
         self.assertEqual(result["record"], {"safe": True})
         altered = copy.deepcopy(self.auth)
@@ -161,7 +170,7 @@ class Ed25519AuthorizationTests(unittest.TestCase):
         with self.assertRaises(LabAdapterError):
             adapter.execute(
                 altered, asset_id="synthetic-app-01", operation="fixture.read",
-                arguments={"record_id": "record"}, now=NOW,
+                arguments={"record_id": "record"}, operation_id="signed-op-002", now=NOW,
             )
 
 

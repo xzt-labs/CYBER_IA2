@@ -1,11 +1,15 @@
 import copy
+import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from lab_authorization_contract import (
     AUTHORIZATION_SCHEMA, LabAuthorizationError, authenticate_authorization,
     authorization_digest, validate_authorization,
 )
+from lab_authorization_ledger import AuthorizationConsumptionLedger
 from synthetic_lab_adapter import LabAdapterError, SyntheticLabAdapter
 
 
@@ -131,19 +135,33 @@ class LabAuthorizationContractTests(unittest.TestCase):
 
 class SyntheticLabAdapterTests(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ledger_path = Path(self.tmp.name) / "ledger.sqlite3"
+        self.ledger = AuthorizationConsumptionLedger(self.ledger_path)
         self.auth = authorization()
-        self.adapter = SyntheticLabAdapter(
+        self.operation_index = 0
+        self.adapter = self.make_adapter()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_adapter(self, verifier=trusted_issuer, ledger=None):
+        return SyntheticLabAdapter(
             {"synthetic-app-01": {
                 "access-control-observation": {"principal": "synthetic-user", "result": "denied"},
                 "metadata": {"fixture": True},
             }},
-            trusted_issuer,
+            verifier,
+            self.ledger if ledger is None else ledger,
         )
 
-    def run_operation(self, operation, arguments, *, auth=None, asset="synthetic-app-01"):
+    def run_operation(self, operation, arguments, *, auth=None, asset="synthetic-app-01", operation_id=None):
+        self.operation_index += 1
         return self.adapter.execute(
             auth or self.auth, asset_id=asset, operation=operation,
-            arguments=arguments, now=NOW,
+            arguments=arguments,
+            operation_id=operation_id or f"test-op-{self.operation_index}",
+            now=NOW,
         )
 
     def test_read_and_compare_only_preloaded_fixture_data(self):
@@ -184,16 +202,15 @@ class SyntheticLabAdapterTests(unittest.TestCase):
         with self.assertRaises(LabAdapterError):
             self.adapter.execute(
                 authorization(), asset_id="synthetic-app-01",
-                operation="fixture.inventory", arguments={}, now=NOW + timedelta(hours=2),
+                operation="fixture.inventory", arguments={}, operation_id="expired-op",
+                now=NOW + timedelta(hours=2),
             )
-        untrusted = SyntheticLabAdapter(
-            {"synthetic-app-01": {"metadata": {"fixture": True}}},
-            lambda _: False,
-        )
+        untrusted = self.make_adapter(verifier=lambda _: False)
         with self.assertRaises(LabAdapterError):
             untrusted.execute(
                 self.auth, asset_id="synthetic-app-01",
-                operation="fixture.inventory", arguments={}, now=NOW,
+                operation="fixture.inventory", arguments={}, operation_id="untrusted-op",
+                now=NOW,
             )
 
     def test_operation_budget_is_enforced(self):
@@ -203,31 +220,89 @@ class SyntheticLabAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(LabAdapterError, "budget exhausted"):
             self.run_operation("fixture.inventory", {})
 
+    def test_budget_survives_adapter_and_process_object_recreation(self):
+        self.run_operation("fixture.inventory", {})
+        self.run_operation("fixture.inventory", {})
+        self.run_operation("fixture.inventory", {})
+        restarted_ledger = AuthorizationConsumptionLedger(self.ledger_path)
+        restarted_adapter = self.make_adapter(ledger=restarted_ledger)
+        with self.assertRaisesRegex(LabAdapterError, "budget exhausted"):
+            restarted_adapter.execute(
+                self.auth, asset_id="synthetic-app-01", operation="fixture.inventory",
+                arguments={}, operation_id="after-restart", now=NOW,
+            )
+
+    def test_duplicate_operation_id_is_rejected_without_extra_consumption(self):
+        self.run_operation("fixture.inventory", {}, operation_id="stable-request")
+        with self.assertRaisesRegex(LabAdapterError, "Duplicate or replayed"):
+            self.run_operation("fixture.inventory", {}, operation_id="stable-request")
+        self.run_operation("fixture.inventory", {}, operation_id="next-request")
+        self.run_operation("fixture.inventory", {}, operation_id="third-request")
+        with self.assertRaisesRegex(LabAdapterError, "budget exhausted"):
+            self.run_operation("fixture.inventory", {}, operation_id="fourth-request")
+
+    def test_concurrent_operations_never_exceed_budget(self):
+        def attempt(index):
+            try:
+                self.adapter.execute(
+                    self.auth, asset_id="synthetic-app-01", operation="fixture.inventory",
+                    arguments={}, operation_id=f"parallel-{index}", now=NOW,
+                )
+                return True
+            except LabAdapterError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(attempt, range(8)))
+        self.assertEqual(sum(outcomes), self.auth["limits"]["max_operations"])
+        self.assertTrue(self.ledger.verify()["valid"])
+
+    def test_same_authorization_id_with_changed_contract_is_rejected(self):
+        self.run_operation("fixture.inventory", {})
+        altered = authorization(assets=["synthetic-app-01"], limits={
+            "max_operations": 4, "max_result_bytes": 2048,
+        })
+        with self.assertRaisesRegex(LabAdapterError, "different contract"):
+            self.run_operation("fixture.inventory", {}, auth=altered)
+
     def test_result_size_limit_is_enforced_without_consuming_budget(self):
         tiny = authorization(limits={"max_operations": 2, "max_result_bytes": 16})
         adapter = SyntheticLabAdapter(
             {"synthetic-app-01": {"large": {"payload": "x" * 100}}},
-            trusted_issuer,
+            trusted_issuer, self.ledger,
         )
-        for _ in range(2):
+        for index in range(2):
             with self.assertRaisesRegex(LabAdapterError, "result exceeds"):
                 adapter.execute(
                     tiny, asset_id="synthetic-app-01", operation="fixture.read",
-                    arguments={"record_id": "large"}, now=NOW,
+                    arguments={"record_id": "large"}, operation_id=f"too-large-{index}", now=NOW,
                 )
+        self.assertEqual(len(self.ledger.history(namespace="cyber_ia2.lab_authorization")), 0)
+
+    def test_corrupted_ledger_blocks_operation(self):
+        with self.ledger.connect() as db:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        Path(f"{self.ledger.path}-wal").unlink(missing_ok=True)
+        Path(f"{self.ledger.path}-shm").unlink(missing_ok=True)
+        self.ledger.path.write_bytes(b"not a SQLite database")
+        with self.assertRaisesRegex(LabAdapterError, "ledger unavailable"):
+            self.adapter.execute(
+                self.auth, asset_id="synthetic-app-01", operation="fixture.inventory",
+                arguments={}, operation_id="blocked-by-corruption", now=NOW,
+            )
 
     def test_fixture_store_is_copied_and_return_values_do_not_mutate_it(self):
         source = {"synthetic-app-01": {"metadata": {"fixture": True}}}
-        adapter = SyntheticLabAdapter(source, trusted_issuer)
+        adapter = SyntheticLabAdapter(source, trusted_issuer, self.ledger)
         source["synthetic-app-01"]["metadata"]["fixture"] = False
         result = adapter.execute(
             self.auth, asset_id="synthetic-app-01", operation="fixture.read",
-            arguments={"record_id": "metadata"}, now=NOW,
+            arguments={"record_id": "metadata"}, operation_id="copy-test-1", now=NOW,
         )
         result["record"]["fixture"] = False
         second = adapter.execute(
             self.auth, asset_id="synthetic-app-01", operation="fixture.read",
-            arguments={"record_id": "metadata"}, now=NOW,
+            arguments={"record_id": "metadata"}, operation_id="copy-test-2", now=NOW,
         )
         self.assertTrue(second["record"]["fixture"])
 
