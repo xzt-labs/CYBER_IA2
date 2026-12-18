@@ -16,6 +16,7 @@ from lab_authorization_trust import LabAuthorizationTrustVerifier
 from operator_registry_trust import AuthenticatedOperatorRegistryProvider
 from trusted_time import TrustedTimeClock
 from quorum_checkpoint import QuorumMonotonicCheckpointStore
+from synthetic_lab_adapter import _TRUSTED_COMPOSITION_SEAL
 
 
 class TrustedTimeIntegrationError(RuntimeError):
@@ -109,7 +110,7 @@ def build_trusted_time_lab_authorization_verifier(
 
     try:
         signature_verifier = verifier_for(signature_envelope)
-        return LabAuthorizationTrustVerifier(
+        verifier = LabAuthorizationTrustVerifier(
             signature_verifier,
             operator_registry_provider,
             environment_attestation_provider,
@@ -118,6 +119,10 @@ def build_trusted_time_lab_authorization_verifier(
             monotonic=monotonic,
             max_provider_elapsed_seconds=max_provider_elapsed_seconds,
         )
+        # Only this composition root may mark a verifier suitable for the
+        # protected synthetic adapter. Direct construction remains untrusted.
+        verifier._trusted_composition_seal = _TRUSTED_COMPOSITION_SEAL
+        return verifier
     except TrustedTimeIntegrationError:
         raise
     except Exception as error:
