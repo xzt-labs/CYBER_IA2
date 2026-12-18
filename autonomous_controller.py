@@ -165,7 +165,7 @@ class AutonomousTaskController:
             restored = load_task_checkpoint(child_id, root=self.checkpoint_root)
         except (RecoveryCheckpointError, TaskContractError, OSError) as error:
             raise AutonomousControllerError(
-                "Committed child task checkpoint is missing or invalid; refusing adoption."
+                "Committed child task checkpoint is missing or invalid; reconcile the child state before resuming."
             ) from error
         task = restored["task"]
         context = task.get("context", {})
