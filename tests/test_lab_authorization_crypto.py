@@ -55,9 +55,12 @@ class Ed25519AuthorizationTests(unittest.TestCase):
         })
 
     def verify(self, auth=None, signature=None, keyring=None):
+        selected_auth = self.auth if auth is None else auth
+        selected_signature = self.signature if signature is None else signature
+        selected_keyring = self.keyring if keyring is None else keyring
         return authenticate_authorization(
-            auth or self.auth,
-            (keyring or self.keyring).verifier_for(signature or self.signature),
+            selected_auth,
+            selected_keyring.verifier_for(selected_signature),
             now=NOW,
         )
 
