@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 OPERATOR_REGISTRY_SNAPSHOT_SCHEMA = "cyber-ia2-operator-registry-snapshot-v1"
-_REGISTRY_DOMAIN = b"CYBER_IA2_OPERATOR_REGISTRY_SNAPSHOT_V1\\x00"
+_REGISTRY_DOMAIN = b"CYBER_IA2_OPERATOR_REGISTRY_SNAPSHOT_V1\x00"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_SNAPSHOT_AGE_SECONDS = 60
 
