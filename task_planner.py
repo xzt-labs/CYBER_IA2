@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Iterable
+from collections.abc import Mapping
 
 from audit_skill_registry import load_audit_skill_candidates
 from model_gateway import ModelGateway
@@ -27,6 +28,7 @@ class TaskPlanner:
         *,
         available_tools: Iterable[str] = (),
         research_tools: Iterable[str] = (),
+        allowed_tools_by_role: Mapping[str, Iterable[str]] | None = None,
         max_subtasks: int = 24,
         max_model_turns: int = 1,
         max_execution_attempts: int = 3,
@@ -64,6 +66,25 @@ class TaskPlanner:
         self.gateway = gateway
         self.available_tools = tool_names
         self.research_tools = research_names
+        if allowed_tools_by_role is None:
+            self.allowed_tools_by_role = None
+        else:
+            if not isinstance(allowed_tools_by_role, Mapping):
+                raise TaskPlanningError("allowed_tools_by_role must be a role-to-tool mapping.")
+            role_allowlists = {}
+            for role, names in allowed_tools_by_role.items():
+                if not isinstance(role, str) or not role.strip() or isinstance(names, (str, bytes)):
+                    raise TaskPlanningError("Role tool allowlists must use non-empty role names and iterable tool names.")
+                try:
+                    normalized = tuple(sorted(set(names)))
+                except TypeError as error:
+                    raise TaskPlanningError("Role tool allowlists must contain hashable tool names.") from error
+                if any(not isinstance(name, str) or not name.strip() for name in normalized):
+                    raise TaskPlanningError("Role tool allowlists must contain non-empty string names.")
+                if not set(normalized).issubset(set(tool_names)):
+                    raise TaskPlanningError(f"Role {role} allows a tool outside the global tool allowlist.")
+                role_allowlists[role] = normalized
+            self.allowed_tools_by_role = role_allowlists
         self.max_subtasks = max_subtasks
         self.execution_limits = {
             "max_attempts": max_execution_attempts,
@@ -162,6 +183,13 @@ class TaskPlanner:
             )
         except PlanValidationError as error:
             raise TaskPlanningError(f"Plan rejected: {error}") from error
+        if self.allowed_tools_by_role is not None:
+            for step in checked["subtasks"]:
+                role = step["agent_role"]
+                if role not in self.allowed_tools_by_role:
+                    raise TaskPlanningError(f"{step['id']} uses unconfigured agent role {role}.")
+                if not set(step["allowed_tools"]).issubset(set(self.allowed_tools_by_role[role])):
+                    raise TaskPlanningError(f"{step['id']} requests tools unavailable to role {role}.")
         if len(checked["subtasks"]) > self.max_subtasks:
             raise TaskPlanningError("Plan exceeds configured max_subtasks.")
         for step in checked["subtasks"]:
