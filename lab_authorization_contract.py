@@ -70,7 +70,9 @@ def validate_authorization(
             f"Authorization fields invalid; missing={sorted(required - set(authorization))}, "
             f"unknown={sorted(set(authorization) - required)}."
         )
-    if authorization["schema"] != AUTHORIZATION_SCHEMA or authorization["schema_version"] != 1:
+    if (authorization["schema"] != AUTHORIZATION_SCHEMA
+            or isinstance(authorization["schema_version"], bool)
+            or authorization["schema_version"] != 1):
         raise LabAuthorizationError("Unsupported authorization schema.")
     for field in ("authorization_id", "issuer_id", "authorized_by", "environment_id"):
         value = _text(authorization[field], field)
