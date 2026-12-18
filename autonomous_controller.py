@@ -2,7 +2,8 @@
 
 This module deliberately owns only the outer investigate/replan policy. Task
 contracts, retries, evidence gates and durable step execution remain delegated
-to the existing components; it does not implement a second executor/checkpoint.
+to the existing components. Its own checkpoint stores only outer-loop state and
+never replays an uncertain in-flight executor invocation.
 """
 from __future__ import annotations
 
