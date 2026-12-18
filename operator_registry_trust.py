@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from cryptography.exceptions import InvalidSignature
+from trusted_time import TrustedTimeClock
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey,
 )
@@ -164,9 +166,9 @@ class AuthenticatedOperatorRegistryProvider:
         self._key_id = trusted_key_id
         self._public_key = Ed25519PublicKey.from_public_bytes(trusted_public_key)
         self._checkpoint = checkpoint_store
-        if not callable(clock):
+        if not isinstance(clock, TrustedTimeClock):
             raise OperatorRegistryTrustError(
-                "A trusted-time clock is required; host-local time is forbidden."
+                "A TrustedTimeClock is required; arbitrary or host-local clocks are forbidden."
             )
         self._clock = clock
         self._max_age = max_snapshot_age_seconds
