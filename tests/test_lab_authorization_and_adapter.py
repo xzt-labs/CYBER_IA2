@@ -345,13 +345,13 @@ os._exit(23)
 import os, sqlite3, sys
 db = sqlite3.connect(sys.argv[1], isolation_level=None)
 db.execute("BEGIN IMMEDIATE")
-db.execute("""
+db.execute('''
 INSERT INTO execution_events (
  event_id,created_at,namespace,task_fingerprint,task,status,tool,tool_version,
  model,environment,duration_ms,cost_microunits,evidence_sha256,
  validator_results,metadata,previous_hash,event_hash
 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-""", (
+''', (
  "uncommitted-crash-event", "2026-12-18T15:00:00+00:00",
  "cyber_ia2.lab_authorization", "f"*64, "uncommitted operation",
  "completed", "synthetic_lab_adapter", "1", "none", "synthetic_fixture",
