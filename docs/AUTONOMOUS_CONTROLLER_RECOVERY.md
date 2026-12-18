@@ -171,3 +171,23 @@ reconciliación `confirmed_applied` solo adopta el resultado si vuelve a pasar
 el contrato de aceptación y, cuando la política lo exige, incluye una
 verificación independiente con identidad y umbral suficientes. En ambos casos
 se conserva la decisión y la evidencia vinculadas al hash del checkpoint.
+
+## Reconciliación explícita de investigaciones
+
+El intent record conserva ahora el input de investigación (sujeto a redacción),
+su hash y un ID determinista. `reconcile_investigation(task_id, resolver)`
+permite continuar solo cuando un resolver confiable aporta evidencia vinculada
+al ID y al hash exactos. Puede confirmar que el resultado ya existe, confirmar
+que la llamada nunca comenzó o declarar el resultado desconocido.
+
+- `confirmed_completed`: adopta los findings devueltos por el resolver sin
+  volver a invocar al investigador.
+- `confirmed_not_started`: persiste nuevamente la intención y permite invocar
+  al investigador una vez, porque el resolver acreditó que la operación previa
+  no comenzó.
+- `unknown`: bloquea definitivamente ese controlador; no se repite la llamada.
+
+El resolver debe consultar una fuente de estado fiable del proveedor o un
+registro correlacionado por intent ID. Un simple booleano local no es prueba
+suficiente. Si el proveedor no ofrece consulta por ID ni idempotency keys, la
+reconciliación puede quedar bloqueada y requerir decisión del operador.
