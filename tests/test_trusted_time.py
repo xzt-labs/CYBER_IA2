@@ -233,7 +233,7 @@ class TrustedTimeVerifierTests(unittest.TestCase):
 
     def test_read_after_write_mismatch_fails_closed(self):
         self.store.corrupt_after_write = True
-        with self.assertRaisesRegex(TrustedTimeError, "failed closed"):
+        with self.assertRaisesRegex(TrustedTimeError, "read-after-write mismatch"):
             self.verifier.now()
 
     def test_concurrent_time_sequence_updates_have_single_winner(self):
