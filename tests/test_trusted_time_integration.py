@@ -26,6 +26,14 @@ class FakeTimeVerifier:
         return NOW
 
 
+class ClockBoundProvider:
+    def __init__(self, clock, attribute):
+        setattr(self, attribute, clock)
+
+    def __call__(self):
+        return {}
+
+
 class FakeLiveIssuerVerifier:
     def __init__(self, provider):
         self.trust_provider = provider
@@ -40,9 +48,9 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.time_verifier = FakeTimeVerifier()
         self.clock = TrustedTimeClock(self.time_verifier)
-        self.issuer = SimpleNamespace(clock=self.clock)
-        self.registry = SimpleNamespace(_clock=self.clock)
-        self.attestors = SimpleNamespace(_clock=self.clock)
+        self.issuer = ClockBoundProvider(self.clock, "clock")
+        self.registry = ClockBoundProvider(self.clock, "_clock")
+        self.attestors = ClockBoundProvider(self.clock, "_clock")
         self.live = FakeLiveIssuerVerifier(self.issuer)
         self.attestation_provider = lambda environment_id, digest, challenge: {}
 
@@ -80,9 +88,9 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
 
     def test_builder_rejects_each_provider_using_a_different_clock(self):
         replacements = (
-            {"issuer_keyring_provider": SimpleNamespace(clock=lambda: NOW)},
-            {"operator_registry_provider": SimpleNamespace(_clock=lambda: NOW)},
-            {"attestor_trust_provider": SimpleNamespace(_clock=lambda: NOW)},
+            {"issuer_keyring_provider": ClockBoundProvider(lambda: NOW, "clock")},
+            {"operator_registry_provider": ClockBoundProvider(lambda: NOW, "_clock")},
+            {"attestor_trust_provider": ClockBoundProvider(lambda: NOW, "_clock")},
         )
         for replacement in replacements:
             with self.subTest(replacement=tuple(replacement)):
@@ -90,7 +98,7 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
                     self.build(**replacement)
 
     def test_builder_rejects_live_keyring_not_backed_by_the_same_issuer_provider(self):
-        other = SimpleNamespace(clock=self.clock)
+        other = ClockBoundProvider(self.clock, "clock")
         with self.assertRaisesRegex(TrustedTimeIntegrationError, "not backed"):
             self.build(live_issuer_keyring_verifier=FakeLiveIssuerVerifier(other))
 
