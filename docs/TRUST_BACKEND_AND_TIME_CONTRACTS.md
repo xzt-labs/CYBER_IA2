@@ -96,7 +96,7 @@ La composición debe construir los tres proveedores temporales con **la misma in
 - `build_trusted_time_lab_authorization_verifier(..., clock=trusted_clock)`: vigencia de la autorización y comprobación final después de todas las consultas.
 
 
-**Endurecimiento aplicado en esta PR apilada:** los cuatro constructores de autorización ya no tienen un reloj predeterminado y rechazan cualquier callable que no sea una instancia de `TrustedTimeClock`. No existe fallback a `datetime.now(timezone.utc)` ni se acepta una lambda local como fuente temporal. Las pruebas unitarias se adaptaron para usar el adaptador tipado con fuentes sintéticas controladas.
+**Endurecimiento aplicado en esta PR apilada:** los cuatro constructores de autorización ya no tienen un reloj predeterminado y rechazan cualquier callable que no sea una instancia de `TrustedTimeClock`; además, `TrustedTimeClock` solo acepta una instancia de `TrustedTimeVerifier`, no objetos duck-typed. No existe fallback a `datetime.now(timezone.utc)` ni se acepta una lambda local como fuente temporal. Las pruebas unitarias se adaptaron para usar el adaptador tipado con fuentes sintéticas controladas.
 
 El constructor de composición comprueba identidad de objeto, no solo igualdad de valores: rechaza proveedores creados con otro reloj y rechaza un `LiveEd25519KeyringVerifier` que no esté respaldado por el proveedor de claves emisoras validado. Así evita que una ruta temporal de la cadena vuelva silenciosamente al reloj civil del host.
 
