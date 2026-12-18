@@ -64,6 +64,7 @@ class ActivationTrustRootTests(unittest.TestCase):
             load_activation_public_key(self.path, expected_owner_uid=self.owner + 1)
 
     def test_rejects_wrong_file_size(self):
+        self.path.chmod(0o600)
         self.path.write_bytes(self.key + b"x")
         self.path.chmod(0o400)
         with self.assertRaises(ActivationTrustRootError):
