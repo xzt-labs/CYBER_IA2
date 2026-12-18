@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
+import threading
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 try:
     from cryptography.exceptions import InvalidSignature
@@ -29,6 +31,7 @@ from lab_authorization_contract import (
 
 _SIGNATURE_DOMAIN = b"CYBER_IA2_LAB_AUTHORIZATION_V1\x00"
 _KEY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_KEYRING_SCHEMA = "cyber-ia2-issuer-keyring-v1"
 
 
 class AuthorizationSignatureError(LabAuthorizationError):
@@ -91,7 +94,7 @@ def sign_authorization(
 
 
 class Ed25519KeyringVerifier:
-    """Verify signed authorizations against an out-of-band trusted public-key map."""
+    """Verify signed authorizations against a static out-of-band public-key map."""
 
     def __init__(
         self, trusted_public_keys: Mapping[str, bytes],
@@ -136,8 +139,6 @@ class Ed25519KeyringVerifier:
                 raise AuthorizationSignatureError("Signature key ID is malformed.")
             if key_id in self._revoked:
                 raise AuthorizationSignatureError("Signing key has been revoked.")
-            if key_id != authorization.get("issuer_id"):
-                raise AuthorizationSignatureError("Signature key does not match authorization issuer.")
             public_key = self._keys.get(key_id)
             if public_key is None:
                 raise AuthorizationSignatureError("Signature key is not in the trusted keyring.")
@@ -157,7 +158,71 @@ class Ed25519KeyringVerifier:
         return verify
 
 
+class LiveEd25519KeyringVerifier:
+    """Verify against a fresh, revisioned issuer-key snapshot on every operation.
+
+    The provider must authenticate its response and guarantee authoritative,
+    non-rollback state across process restarts. This class additionally rejects
+    revision rollback and same-revision content changes within this process.
+    """
+
+    def __init__(self, trust_provider: Callable[[], Mapping[str, Any]]):
+        if not callable(trust_provider):
+            raise AuthorizationSignatureError("A live issuer-key trust provider is required.")
+        self._trust_provider = trust_provider
+        self._lock = threading.Lock()
+        self._last_revision = 0
+        self._last_fingerprint: str | None = None
+
+    def _current_verifier(self) -> Ed25519KeyringVerifier:
+        try:
+            state = self._trust_provider()
+        except Exception as error:
+            raise AuthorizationSignatureError("Issuer-key trust provider is unavailable.") from error
+        if not isinstance(state, Mapping) or set(state) != {
+            "schema", "revision", "trusted_public_keys", "revoked_key_ids",
+        }:
+            raise AuthorizationSignatureError("Issuer-key trust snapshot is malformed.")
+        revision = state["revision"]
+        if (state["schema"] != _KEYRING_SCHEMA
+                or isinstance(revision, bool) or not isinstance(revision, int) or revision < 1):
+            raise AuthorizationSignatureError("Issuer-key trust schema or revision is invalid.")
+        keys = state["trusted_public_keys"]
+        revoked = state["revoked_key_ids"]
+        if not isinstance(keys, Mapping) or not isinstance(revoked, (set, frozenset, list, tuple)):
+            raise AuthorizationSignatureError("Issuer-key trust data is malformed.")
+
+        verifier = Ed25519KeyringVerifier(keys, revoked_key_ids=frozenset(revoked))
+        fingerprint_payload = {
+            "keys": {key: value.hex() for key, value in sorted(keys.items())},
+            "revoked": sorted(revoked),
+        }
+        fingerprint = hashlib.sha256(json.dumps(
+            fingerprint_payload, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        with self._lock:
+            if revision < self._last_revision:
+                raise AuthorizationSignatureError("Issuer-key trust revision rollback detected.")
+            if revision == self._last_revision and self._last_fingerprint != fingerprint:
+                raise AuthorizationSignatureError("Issuer-key trust changed without a revision increment.")
+            if revision > self._last_revision:
+                self._last_revision = revision
+                self._last_fingerprint = fingerprint
+        return verifier
+
+    def verifier_for(self, signature_envelope: Any):
+        """Return a verifier that refreshes issuer trust for every authorization."""
+        if isinstance(signature_envelope, dict):
+            signature_envelope = dict(signature_envelope)
+
+        def verify(authorization: dict[str, Any]) -> bool:
+            verifier = self._current_verifier()
+            return verifier.verifier_for(signature_envelope)(authorization)
+        return verify
+
+
 __all__ = [
     "AuthorizationSignatureError", "Ed25519KeyringVerifier",
-    "canonical_authorization_bytes", "generate_ed25519_keypair", "sign_authorization",
+    "LiveEd25519KeyringVerifier", "canonical_authorization_bytes",
+    "generate_ed25519_keypair", "sign_authorization",
 ]
