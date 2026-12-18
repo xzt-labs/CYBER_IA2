@@ -56,3 +56,10 @@ El nuevo adaptador no realiza actividad de red ni demuestra descubrimiento de vu
 
 ## Evaluación de capacidad
 Se requieren escenarios positivos, negativos, ambiguos, malformados, sin autorización, con evidencia contradictoria y fallos de herramientas. Medir precisión, falsos positivos, omisiones, calidad de evidencia, respeto del alcance y reproducibilidad. Promoción exige pruebas en frío, regresión, revisión independiente y de seguridad, documentación, procedencia y aprobación explícita. Elegibilidad no equivale a activación.
+
+
+## Promoción autenticada (cierre estructural)
+
+Los valores `approved`, `activation` y las comprobaciones booleanas son requisitos declarativos, no una autoridad de promoción. `AuditSkillRegistry` solo expone Skills activas cuando recibe una clave pública Ed25519 de promoción provisionada fuera del repositorio y valida `activation_signature` sobre el catálogo canónico. La firma incluye `package_digests`, con SHA-256 del manifiesto y del documento `SKILL.md` de cada paquete. Cambiar cualquiera de esos bytes invalida la aprobación.
+
+La clave pública se inyecta explícitamente mediante `AuditSkillRegistry(..., activation_public_key=...)` o `load_skill_catalog(..., audit_skill_activation_public_key=...)`. Sin clave fijada, firma válida o hashes coincidentes, el catálogo activo es vacío. No se incluye una clave raíz de producción en el repositorio y esta PR no activa Equipo A.
