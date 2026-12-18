@@ -66,6 +66,18 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_independent_verifier.py' -v
       - name: Autonomous task controller tests
         run: python -m unittest discover -s tests -p 'test_autonomous_controller.py' -v
+      - name: Specialist role dispatch tests
+        run: python -m unittest discover -s tests -p 'test_agent_router.py' -v
+      - name: Global execution-attempt budget tests
+        run: python -m unittest discover -s tests -p 'test_execution_attempt_budget.py' -v
+      - name: Autonomous system composition tests
+        run: python -m unittest discover -s tests -p 'test_system_composition.py' -v
+      - name: External-effect recovery tests
+        run: python -m unittest discover -s tests -p 'test_external_effect_recovery.py' -v
+      - name: Attestor trust provider tests
+        run: python -m unittest discover -s tests -p 'test_attestor_trust.py' -v
+      - name: Audit Team A disabled-state tests
+        run: python -m unittest discover -s tests -p 'test_audit_team_a_skills.py' -v
       - name: Modular skill system tests
         run: python -m unittest discover -s tests -p 'test_skill_system.py' -v
       - name: Audit finding and report contract tests
