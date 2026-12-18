@@ -1,0 +1,77 @@
+# Autoridad de operador y atestación de entorno
+
+Fecha: 2026-12-18  
+Estado: implementación de contrato y verificación en memoria; no conectada a un directorio de identidad ni a un attestor de producción.
+
+## Flujo de autorización
+
+Para cada operación del adaptador sintético, el verificador compuesto realiza los siguientes pasos y falla cerrado:
+
+1. Comprueba la firma del documento de autorización mediante el verificador Ed25519 del emisor.
+2. Consulta el registro de operadores actual y valida que `authorized_by` esté activo.
+3. Comprueba que ese operador tenga permiso para el emisor/clave, entorno, todos los activos y todas las técnicas del contrato.
+4. Obtiene una atestación externa ligada al digest SHA-256 de la autorización y al entorno exacto.
+5. Verifica la firma Ed25519 de un attestor independiente, el estado actual de confianza/revocación, la vigencia, la lista de activos y las propiedades de aislamiento declaradas.
+
+El verificador se puede pasar como argumento `authorization_verifier` al constructor de `SyntheticLabAdapter`. No se cambia el contrato de autorización existente ni se añaden capacidades de red.
+
+## Registro de operadores
+
+El proveedor devuelve:
+- `schema = cyber-ia2-operator-registry-v1`;
+- `revision` entero positivo;
+- `operators` como mapa indexado por el identificador exacto del operador.
+
+Cada operador contiene exactamente:
+- `active`;
+- `issuer_ids`;
+- `environment_ids`;
+- `asset_ids`;
+- `techniques`.
+
+No se admiten comodines ni permisos implícitos. La revisión y el estado se vuelven a consultar en cada operación. Un proveedor debe ser autoritativo, autenticado, protegido contra rollback y administrado fuera del proceso CYBER_IA2. Si el proveedor entrega una instantánea antigua, el módulo no puede detectar por sí solo que es antigua; la frescura y protección anti-rollback pertenecen al contrato operativo del proveedor.
+
+## Atestación del entorno
+
+La atestación firmada contiene:
+- esquema y un ID único de atestación;
+- identidad del attestor y del entorno;
+- digest de autorización;
+- lista exacta de activos medidos;
+- aislamiento, datos sintéticos y red saliente deshabilitada;
+- emisión y expiración (máximo una hora);
+- digest SHA-256 de medición y perfil de medición.
+
+El sobre identifica el attestor y contiene firma Ed25519. Las claves públicas y la lista de revocación se consultan a través de un proveedor independiente en cada verificación. El dominio criptográfico de la atestación es distinto al dominio de firma de autorizaciones.
+
+## Qué queda probado y qué no
+
+### Demostrado por el código y tests
+- Una autorización firmada no basta si el operador está ausente, inactivo o carece de permisos.
+- El permiso se verifica por emisor, entorno, activos y técnicas.
+- La desactivación del operador en el proveedor se aplica en la siguiente llamada, sin reconstruir el verificador.
+- La atestación debe estar firmada por un attestor confiable y no revocado.
+- La atestación está ligada al hash de la autorización y al entorno.
+- La atestación debe cubrir todos los activos autorizados, declarar las tres propiedades de aislamiento y estar vigente.
+- Los errores de proveedor, las claves desconocidas/revocadas, las firmas inválidas y los documentos malformados bloquean.
+
+### No demostrado
+- No existe integración con LDAP, OIDC, IAM, directorio corporativo ni sistema de aprobación legal.
+- No existe servicio de atestación, TPM, TEE, Secure Boot, medición de hipervisor, inspección de firewall ni inventario firmado.
+- El campo `measurement_digest` es un compromiso criptográfico declarado por el attestor; el verificador no descarga ni valida la evidencia medida.
+- No se demuestra que los IDs de activos correspondan a máquinas o servicios físicos reales.
+- No se demuestra que un proveedor de identidad o attestation mantenga alta disponibilidad, consistencia, frescura o protección anti-rollback.
+- No se habilita ningún escaneo, explotación ni conexión de red.
+
+## Requisitos para una integración real
+
+1. Seleccionar una fuente de identidad autoritativa y definir quién puede aprobar qué entornos y activos.
+2. Exigir autenticación fuerte, autorización mínima, auditoría inmutable, revisión de cambios y protección contra rollback del registro.
+3. Seleccionar un mecanismo de atestación que pueda medir el estado real requerido; documentar raíz de confianza, cadena de medición, frescura, nonce, anti-replay y revocación.
+4. Vincular los IDs de activos con identificadores de inventario verificables y con la identidad criptográfica de la máquina/entorno.
+5. Probar fallos de red, indisponibilidad, revocación, restauración antigua, rotación de claves y discrepancias.
+6. Revisión independiente antes de cualquier laboratorio real.
+
+## Resultado
+
+La PR implementa una puerta de confianza verificable y testeable para el adaptador sintético. Cierra el vacío de política en el código, pero **no convierte el laboratorio en un entorno atestado**. Hasta conectar fuentes independientes reales, el uso permanece limitado a fixtures sintéticos y las ocho Skills de Equipo A permanecen en draft.
