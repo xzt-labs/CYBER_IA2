@@ -53,7 +53,7 @@ La atestación `cyber-ia2-environment-attestation-v1` contiene exactamente:
 - `issued_at`, `expires_at` (vigencia máxima de una hora);
 - `measurement_digest` SHA-256 y `measurement_profile`.
 
-La firma Ed25519 usa separación de dominio distinta a la firma de autorización. Las claves públicas y revocaciones de attestors se obtienen por separado en cada verificación. La atestación debe incluir todos los activos autorizados y coincidir con el hash exacto de la autorización.
+La firma Ed25519 usa separación de dominio distinta a la firma de autorización. Las claves públicas y revocaciones de attestors se obtienen por separado en cada verificación. Cada operación genera un desafío aleatorio de 256 bits; el attestor debe incluirlo en la declaración firmada. Así se rechaza la repetición de una atestación anterior. La atestación debe incluir todos los activos autorizados y coincidir con el hash exacto de la autorización.
 
 ### Límite esencial
 
