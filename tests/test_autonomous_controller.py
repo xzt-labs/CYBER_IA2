@@ -276,8 +276,10 @@ class AutonomousTaskControllerTests(unittest.TestCase):
                 on_attempt_finished(record, [record], {"reason": "acceptance_checks_failed"}, "in_progress")
                 raise SimulatedCrash()
 
+        retry_plan = plan()
+        retry_plan["steps"][0]["budget"]["max_attempts"] = 2
         first = FakeExecutor([])
-        controller = self.controller(FakePlanner([plan()]), first, max_attempts=2)
+        controller = self.controller(FakePlanner([retry_plan]), first, max_attempts=2)
         with patch.object(controller_module, "SupervisedStepExecutor", CrashSupervisor):
             with self.assertRaises(SimulatedCrash):
                 controller.run("controller-attempt-resume", "Resume from a durable attempt boundary")
