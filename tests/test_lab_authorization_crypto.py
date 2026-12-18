@@ -252,7 +252,7 @@ class Ed25519AuthorizationTests(unittest.TestCase):
             "other-key": other_public,
         })
         with self.assertRaisesRegex(AuthorizationSignatureError, "does not match"):
-            self.verify(signature=envelope, keyring=keyring)
+            keyring.verifier_for(envelope)(self.auth)
 
 if __name__ == "__main__":
     unittest.main()
