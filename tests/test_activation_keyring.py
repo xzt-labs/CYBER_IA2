@@ -160,6 +160,23 @@ class ActivationKeyringTests(unittest.TestCase):
         self.assertEqual(set(result["trusted_public_keys"]), {"promotion-2026-02"})
         self.assertEqual(result["revoked_key_ids"], frozenset({"promotion-2026-01"}))
 
+    def test_validation_uses_immutable_signed_snapshot_copy(self):
+        original_read = self.checkpoint.read
+        mutated = {"done": False}
+
+        def mutate_after_signature_capture():
+            value = original_read()
+            if not mutated["done"]:
+                mutated["done"] = True
+                self.snapshot["revoked_key_ids"] = ["unsigned-injection"]
+                self.snapshot["keys"] = {}
+            return value
+
+        self.checkpoint.read = mutate_after_signature_capture
+        result = self._provider()()
+        self.assertEqual(set(result["trusted_public_keys"]), {"promotion-2026-01"})
+        self.assertEqual(result["revoked_key_ids"], frozenset())
+
     def test_rejects_revocation_omission_after_it_was_committed(self):
         revoked_snapshot = dict(self.snapshot)
         revoked_snapshot["revision"] = 3
