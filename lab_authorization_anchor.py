@@ -66,6 +66,8 @@ class SignedFileLedgerAnchor:
             info = self.path.lstat()
         except FileNotFoundError:
             return [], _GENESIS
+        except OSError as error:
+            raise LedgerAnchorError("Anchor metadata is unavailable.") from error
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             raise LedgerAnchorError("Anchor must be a regular, non-symlink file.")
         if os.name != "nt":
@@ -117,7 +119,11 @@ class SignedFileLedgerAnchor:
                     records.append(record)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise LedgerAnchorError("Anchor is unavailable or corrupt.") from error
-        if not records and self.path.stat().st_size:
+        try:
+            empty_file = self.path.stat().st_size == 0
+        except OSError as error:
+            raise LedgerAnchorError("Anchor metadata is unavailable.") from error
+        if not records and not empty_file:
             raise LedgerAnchorError("Anchor contains no valid checkpoints.")
         return records, previous
 
