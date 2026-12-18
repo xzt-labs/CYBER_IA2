@@ -181,7 +181,18 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 else tools if step_allowed_tools is not None
                 else (tools or None)
             )
-            response = self.gateway.generate(messages, tools=available_tools)
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            if remaining is not None and remaining <= 0:
+                return {"status": "blocked", "reason": "step_time_budget_exhausted",
+                        "provider": self.provider, "model": self.model,
+                        "evidence_refs": evidence}
+            timed_generate = getattr(self.gateway, "generate_with_timeout", None)
+            if remaining is not None and callable(timed_generate):
+                response = timed_generate(
+                    messages, tools=available_tools, timeout_seconds=remaining,
+                )
+            else:
+                response = self.gateway.generate(messages, tools=available_tools)
             for recovered in pending_recovery:
                 event = self._append_ledger_event(
                     task=task, step_id=step_id, status="completed",

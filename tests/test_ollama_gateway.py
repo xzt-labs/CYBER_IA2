@@ -41,6 +41,22 @@ class OllamaGatewayTests(unittest.TestCase):
         with self.assertRaises(ModelGatewayError):
             gateway.generate([{"role": "user", "content": "x"}])
 
+
+    def test_generate_with_timeout_uses_the_smaller_call_deadline(self):
+        calls = []
+        payload = {"message": {"content": "ok", "tool_calls": []}, "done": True}
+        def opener(request, timeout):
+            calls.append(timeout)
+            return FakeResponse(json.dumps(payload).encode())
+        gateway = OllamaGateway("fixture-model", timeout=30, opener=opener)
+        response = gateway.generate_with_timeout(
+            [{"role": "user", "content": "test"}], timeout_seconds=2.5
+        )
+        self.assertEqual(response.content, "ok")
+        self.assertEqual(calls, [2.5])
+        gateway.generate([{"role": "user", "content": "test"}])
+        self.assertEqual(calls[-1], 30)
+
     def test_requires_messages(self):
         with self.assertRaises(ValueError):
             OllamaGateway("model").generate([])

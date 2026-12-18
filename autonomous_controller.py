@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import json
 import math
 import time
@@ -787,20 +788,29 @@ class AutonomousTaskController:
             iteration_number = state["iteration"] + 1
             state["planner_call_count"] += 1
             persist("planning")
-            plan = self.planner.create_plan(
-                objective.strip(),
-                context={
-                    **previous_context,
-                    "autonomous_iteration": iteration_number,
-                    "prior_iterations": state["iterations"],
-                    "investigations": state["investigations"],
-                    "instruction": (
-                        "Treat prior failures as evidence. Reassess knowledge and "
-                        "skills, research missing information only through configured "
-                        "authorized adapters, and propose a materially improved plan."
-                    ),
-                },
-            )
+            planning_context = {
+                **previous_context,
+                "autonomous_iteration": iteration_number,
+                "prior_iterations": state["iterations"],
+                "investigations": state["investigations"],
+                "instruction": (
+                    "Treat prior failures as evidence. Reassess knowledge and "
+                    "skills, research missing information only through configured "
+                    "authorized adapters, and propose a materially improved plan."
+                ),
+            }
+            create_plan = self.planner.create_plan
+            if "timeout_seconds" in inspect.signature(create_plan).parameters:
+                remaining_wall = self.max_wall_seconds - elapsed
+                if remaining_wall <= 0:
+                    state.update(status="exhausted", stop_reason="wall_clock_limit")
+                    return finish()
+                plan = create_plan(
+                    objective.strip(), context=planning_context,
+                    timeout_seconds=remaining_wall,
+                )
+            else:
+                plan = create_plan(objective.strip(), context=planning_context)
             steps = self.planner.to_task_steps(plan)
             if not isinstance(steps, list) or not steps:
                 state.update(status="blocked", stop_reason="planner_returned_no_steps")

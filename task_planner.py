@@ -146,7 +146,8 @@ class TaskPlanner:
             f"{json.dumps(candidates, ensure_ascii=False)}"
         )
 
-    def create_plan(self, objective: str, *, context: dict[str, Any] | None = None) -> dict:
+    def create_plan(self, objective: str, *, context: dict[str, Any] | None = None,
+                    timeout_seconds: float | None = None) -> dict:
         if not isinstance(objective, str) or not objective.strip():
             raise TaskPlanningError("objective must be non-empty text.")
         if context is not None and not isinstance(context, dict):
@@ -162,8 +163,19 @@ class TaskPlanner:
             },
             {"role": "user", "content": self._planning_prompt(objective.strip(), context)},
         ]
+        if (timeout_seconds is not None
+                and (isinstance(timeout_seconds, bool)
+                     or not isinstance(timeout_seconds, (int, float))
+                     or timeout_seconds <= 0)):
+            raise TaskPlanningError("timeout_seconds must be positive when supplied.")
         try:
-            response = self.gateway.generate(messages, tools=None)
+            timed_generate = getattr(self.gateway, "generate_with_timeout", None)
+            if timeout_seconds is not None and callable(timed_generate):
+                response = timed_generate(
+                    messages, tools=None, timeout_seconds=float(timeout_seconds),
+                )
+            else:
+                response = self.gateway.generate(messages, tools=None)
         except Exception as error:
             raise TaskPlanningError(f"Planner gateway failed: {type(error).__name__}.") from error
         if response.tool_calls:
