@@ -24,7 +24,7 @@ PROMOTION_CHECKS = (
 )
 
 
-def _sign_activation(catalog, root, *, domain=b"CYBER_IA2_AUDIT_SKILL_ACTIVATION_V1\\x00"):
+def _sign_activation(catalog, root, *, domain=b"CYBER_IA2_AUDIT_SKILL_ACTIVATION_V1" + bytes([0])):
     digests = {}
     for entry in catalog["skills"]:
         manifest_path = _manifest_path(root, entry["manifest"])
