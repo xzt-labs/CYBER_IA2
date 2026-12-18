@@ -278,6 +278,17 @@ class SyntheticLabAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(LabAdapterError, "different contract"):
             self.run_operation("fixture.inventory", {}, auth=altered)
 
+    def test_oversized_operation_arguments_are_rejected_without_consuming_budget(self):
+        oversized = {
+            "record_id": "metadata",
+            "expected": {"payload": "x" * 70000},
+        }
+        with self.assertRaisesRegex(LabAdapterError, "arguments exceed"):
+            self.run_operation("fixture.compare", oversized)
+        self.assertEqual(
+            len(self.ledger.history(namespace="cyber_ia2.lab_authorization")), 0,
+        )
+
     def test_result_size_limit_is_enforced_without_consuming_budget(self):
         tiny = authorization(limits={"max_operations": 2, "max_result_bytes": 16})
         adapter = SyntheticLabAdapter(
