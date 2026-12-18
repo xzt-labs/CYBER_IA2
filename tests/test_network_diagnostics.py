@@ -133,8 +133,9 @@ class NetworkDiagnosticTests(unittest.TestCase):
         register_network_diagnostic_tools(
             registry, {"network-auditor"}, include_external_probes=True, runner=runner
         )
-        result = ToolRuntime(registry).invoke(
-            "network-auditor", "network.connectivity", {}, approval_granted=True
+        runtime = ToolRuntime(registry, approval_verifier=lambda grant: grant.signature == "fixture-signed-approval")
+        result = runtime.invoke(
+            "network-auditor", "network.connectivity", {}, approval_grant=_connectivity_grant()
         )
         self.assertEqual(result["checks"]["gateway_ping"]["status"], "skipped")
         self.assertNotIn(["ping", "-c", "3", "-W", "2", "--bad-option"], calls)
