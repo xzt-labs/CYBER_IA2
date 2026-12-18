@@ -262,10 +262,10 @@ class LabAuthorizationTrustTests(unittest.TestCase):
 
     def test_attestation_claims_are_checked_from_signed_snapshot_after_provider_mutation(self):
         statement = self.attestation()
-        envelope = self.signed_envelope(statement)
 
-        def provider(_environment, _digest, _challenge):
-            return envelope
+        def provider(_environment, _digest, challenge):
+            statement["challenge"] = challenge
+            return self.signed_envelope(statement)
 
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), provider,
