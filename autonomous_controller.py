@@ -199,8 +199,15 @@ class AutonomousTaskController:
                 raise AutonomousControllerError("Child result history is malformed.")
             supervision = partial.get("supervision", {})
             attempts = supervision.get("attempts", []) if isinstance(supervision, dict) else []
-            if not isinstance(attempts, list):
+            if (not isinstance(attempts, list)
+                    or any(not isinstance(item, dict) for item in attempts)):
                 raise AutonomousControllerError("Persisted supervisor attempt history is malformed.")
+            for index, attempt in enumerate(attempts, start=1):
+                if (isinstance(attempt.get("attempt"), bool)
+                        or attempt.get("attempt") != index
+                        or attempt.get("executor_status") not in {"completed", "failed", "blocked"}
+                        or not isinstance(attempt.get("comparison"), dict)):
+                    raise AutonomousControllerError("Persisted supervisor attempt history is inconsistent.")
             attempt_count += len(attempts)
         baseline = state.get("action_count")
         if (isinstance(baseline, bool) or not isinstance(baseline, int)
