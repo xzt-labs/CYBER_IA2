@@ -1,4 +1,6 @@
 import unittest
+import hashlib
+from datetime import datetime, timedelta, timezone
 
 from tool_runtime import (
     ToolApprovalRequired, ToolInputError, ToolPermissionError, ToolRegistry,
@@ -49,7 +51,22 @@ class ToolRuntimeTests(unittest.TestCase):
         ))
         with self.assertRaises(ToolApprovalRequired):
             self.runtime.invoke("researcher", "system.deploy", {})
-        self.assertEqual(self.runtime.invoke("researcher", "system.deploy", {}, approval_granted=True), {"ok": True})
+        arguments = {}
+        grant = ToolApprovalGrant(
+            grant_id="grant-001", issuer_id="operator-service",
+            agent_id="researcher", tool_name="system.deploy",
+            arguments_sha256=hashlib.sha256(b"{}").hexdigest(),
+            expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+            signature="fixture-signature",
+        )
+        approved_runtime = ToolRuntime(
+            self.registry, approval_verifier=lambda item: item.signature == "fixture-signature"
+        )
+        self.assertEqual(
+            approved_runtime.invoke("researcher", "system.deploy", arguments,
+                                    approval_grant=grant),
+            {"ok": True},
+        )
 
     def test_disabled_tool_is_not_discovered_or_invokable(self):
         self.registry.register(ToolSpec(
@@ -70,19 +87,63 @@ class ToolRuntimeTests(unittest.TestCase):
             self.runtime.invoke("researcher", "broken.call", {})
 
 
-    def test_approval_requires_literal_boolean(self):
+    def test_approval_requires_bound_non_replayed_grant(self):
         self.registry.register(ToolSpec(
             name="system.deploy", description="Deploy.",
             input_schema={"type": "object"}, handler=lambda _: {"ok": True},
             approval_required=True,
         ))
-        for invalid in ("yes", 1, [], object()):
+        for invalid in ("yes", 1, [], object(), True):
             with self.subTest(invalid_type=type(invalid).__name__):
-                with self.assertRaises(ToolPermissionError):
-                    self.runtime.invoke("researcher", "system.deploy", {}, approval_granted=invalid)
-        self.assertEqual(self.runtime.invoke(
-            "researcher", "system.deploy", {}, approval_granted=True
+                with self.assertRaises(ToolApprovalRequired):
+                    self.runtime.invoke("researcher", "system.deploy", {}, approval_grant=invalid)
+        arguments = {}
+        grant = ToolApprovalGrant(
+            grant_id="grant-once", issuer_id="operator-service",
+            agent_id="researcher", tool_name="system.deploy",
+            arguments_sha256=hashlib.sha256(b"{}").hexdigest(),
+            expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+            signature="signed",
+        )
+        used = set()
+        def verify_once(item):
+            if item.grant_id in used:
+                return False
+            used.add(item.grant_id)
+            return item.signature == "signed"
+        approved_runtime = ToolRuntime(self.registry, approval_verifier=verify_once)
+        self.assertEqual(approved_runtime.invoke(
+            "researcher", "system.deploy", arguments, approval_grant=grant
         ), {"ok": True})
+        with self.assertRaises(ToolPermissionError):
+            approved_runtime.invoke(
+                "researcher", "system.deploy", arguments, approval_grant=grant
+            )
+
+    def test_approval_grant_is_bound_to_exact_arguments_and_identity(self):
+        self.registry.register(ToolSpec(
+            name="system.deploy", description="Deploy.",
+            input_schema={"type": "object"}, handler=lambda _: {"ok": True},
+            approval_required=True,
+        ))
+        grant = ToolApprovalGrant(
+            grant_id="grant-bound", issuer_id="operator-service",
+            agent_id="researcher", tool_name="system.deploy",
+            arguments_sha256=hashlib.sha256(b'{"target":"prod"}').hexdigest(),
+            expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+            signature="signed",
+        )
+        verifier_calls = []
+        runtime = ToolRuntime(
+            self.registry, approval_verifier=lambda item: verifier_calls.append(item) or True
+        )
+        with self.assertRaises(ToolPermissionError):
+            runtime.invoke("researcher", "system.deploy", {"target": "staging"},
+                           approval_grant=grant)
+        with self.assertRaises(ToolPermissionError):
+            runtime.invoke("other-agent", "system.deploy", {"target": "prod"},
+                           approval_grant=grant)
+        self.assertEqual(verifier_calls, [])
 
     def test_registry_detaches_policy_from_original_spec_and_get_results(self):
         schema = {"type": "object", "properties": {"query": {"type": "string"}}}
