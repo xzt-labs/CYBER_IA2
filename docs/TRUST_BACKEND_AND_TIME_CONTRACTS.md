@@ -139,3 +139,35 @@ La composición hace varias consultas de tiempo por autorización (incluidas las
 ### Alcance de la corrección
 
 La integración de software y su composición comprobable quedan implementadas en esta PR. **No queda demostrada una fuente temporal operativa**: siguen pendientes una autoridad temporal real, su clave pública fijada mediante procedimiento seguro, un almacén de secuencia durable/linealizable/anti-rollback y pruebas de conformidad sobre esos servicios. Los dobles en memoria solo validan el comportamiento del consumidor. Por tanto A-12 queda mitigado en la ruta de composición, pero la cadena continúa **NO APTO para operaciones en laboratorio real** y Equipo A permanece desactivado.
+
+
+## Shared quorum for authorization trust checkpoints
+
+The issuer-keyring, operator-registry and attestor-trust providers all consume
+the revision/fingerprint checkpoint contract. They must not be wired directly
+to a single unreplicated checkpoint in the trusted authorization composition.
+
+`quorum_checkpoint.py` provides `QuorumMonotonicCheckpointStore`, a 2-of-3
+adapter implementing `ExternalMonotonicCheckpointStore`. The secure composition
+builder requires this adapter for all three trust domains. Each domain must use
+its own independently provisioned namespace and checkpoint history; do not
+reuse one namespace across issuer, operator and attestor trust state.
+
+The adapter fails closed on malformed successful responses, a minority higher
+revision, conflicting fingerprints, insufficient read quorum, non-boolean CAS
+results, or ambiguous partial writes. It accepts a write only after exact
+read-after-write confirmation by two replicas. A lagging replica can be advanced
+from a quorum-confirmed older revision. A partial write without a majority blocks
+the trust chain and requires audited out-of-band reconciliation.
+
+This is a client-side quorum contract. It assumes three independent,
+authenticated, durable and linearizable checkpoint services. Three endpoints
+or namespaces backed by one administrative or restore plane are not independent.
+The quorum does not protect against rollback/compromise of two replicas or a
+shared control plane. The time-sequence quorum remains a separate typed
+interface because it stores sequence plus UTC value, whereas authorization
+trust snapshots store revision plus fingerprint.
+
+All providers continue to use synthetic checkpoint stores in unit tests.
+No production provider, credential, endpoint, account or service has been
+selected or connected. Production remains **NO APTO**.

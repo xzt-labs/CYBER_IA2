@@ -92,3 +92,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_trusted_time_https.py' -v
       - name: Trusted-time quorum anti-rollback tests
         run: python -m unittest discover -s tests -p 'test_trusted_time_quorum.py' -v
+      - name: Shared authorization checkpoint quorum tests
+        run: python -m unittest discover -s tests -p 'test_quorum_checkpoint.py' -v

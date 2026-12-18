@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from trusted_time import TrustedTimeVerifier
+from quorum_checkpoint import QuorumMonotonicCheckpointStore
 from trusted_time_integration import (
     TrustedTimeClock,
     TrustedTimeIntegrationError,
@@ -27,9 +28,29 @@ class FakeTimeVerifier(TrustedTimeVerifier):
         return NOW
 
 
+class MemoryCheckpointStore:
+    def __init__(self):
+        self.value = {"revision": 1, "fingerprint": "a" * 64}
+
+    def read(self):
+        return dict(self.value)
+
+    def compare_and_set(self, expected, new, fingerprint):
+        if self.value["revision"] != expected:
+            return False
+        self.value = {"revision": new, "fingerprint": fingerprint}
+        return True
+
+
 class ClockBoundProvider:
-    def __init__(self, clock, attribute):
+    def __init__(self, clock, attribute, checkpoint_attribute):
         setattr(self, attribute, clock)
+        setattr(
+            self, checkpoint_attribute,
+            QuorumMonotonicCheckpointStore([
+                MemoryCheckpointStore(), MemoryCheckpointStore(), MemoryCheckpointStore(),
+            ]),
+        )
 
     def __call__(self):
         return {}
@@ -49,9 +70,9 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.time_verifier = FakeTimeVerifier()
         self.clock = TrustedTimeClock(self.time_verifier)
-        self.issuer = ClockBoundProvider(self.clock, "clock")
-        self.registry = ClockBoundProvider(self.clock, "_clock")
-        self.attestors = ClockBoundProvider(self.clock, "_clock")
+        self.issuer = ClockBoundProvider(self.clock, "clock", "cp")
+        self.registry = ClockBoundProvider(self.clock, "_clock", "_checkpoint")
+        self.attestors = ClockBoundProvider(self.clock, "_clock", "_checkpoint")
         self.live = FakeLiveIssuerVerifier(self.issuer)
         self.attestation_provider = lambda environment_id, digest, challenge: {}
 
@@ -89,8 +110,8 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
 
     def test_builder_rejects_each_provider_using_a_different_clock(self):
         replacements = (
-            {"issuer_keyring_provider": ClockBoundProvider(lambda: NOW, "clock")},
-            {"operator_registry_provider": ClockBoundProvider(lambda: NOW, "_clock")},
+            {"issuer_keyring_provider": ClockBoundProvider(lambda: NOW, "clock", "cp")},
+            {"operator_registry_provider": ClockBoundProvider(lambda: NOW, "_clock", "_checkpoint")},
             {"attestor_trust_provider": ClockBoundProvider(lambda: NOW, "_clock")},
         )
         for replacement in replacements:
@@ -102,6 +123,21 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
         other = ClockBoundProvider(self.clock, "clock")
         with self.assertRaisesRegex(TrustedTimeIntegrationError, "not backed"):
             self.build(live_issuer_keyring_verifier=FakeLiveIssuerVerifier(other))
+
+    def test_builder_rejects_a_non_quorum_checkpoint_for_each_trust_domain(self):
+        for provider_name in ("issuer_keyring_provider", "operator_registry_provider", "attestor_trust_provider"):
+            with self.subTest(provider=provider_name):
+                provider = getattr(self, {
+                    "issuer_keyring_provider": "issuer",
+                    "operator_registry_provider": "registry",
+                    "attestor_trust_provider": "attestors",
+                }[provider_name])
+                attribute = "cp" if provider_name == "issuer_keyring_provider" else "_checkpoint"
+                original = getattr(provider, attribute)
+                setattr(provider, attribute, object())
+                with self.assertRaisesRegex(TrustedTimeIntegrationError, "QuorumMonotonicCheckpointStore"):
+                    self.build()
+                setattr(provider, attribute, original)
 
     def test_builder_rejects_a_plain_clock_callable(self):
         with self.assertRaisesRegex(TrustedTimeIntegrationError, "shared TrustedTimeClock"):

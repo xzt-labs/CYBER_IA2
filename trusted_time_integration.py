@@ -11,6 +11,7 @@ from typing import Any, Callable, Mapping
 
 from lab_authorization_trust import LabAuthorizationTrustVerifier
 from trusted_time import TrustedTimeClock
+from quorum_checkpoint import QuorumMonotonicCheckpointStore
 
 
 class TrustedTimeIntegrationError(RuntimeError):
@@ -54,6 +55,19 @@ def build_trusted_time_lab_authorization_verifier(
         raise TrustedTimeIntegrationError(
             "Live issuer verifier is not backed by the trusted-time issuer keyring provider."
         )
+
+    # All three authorization trust domains must use the same quorum safety
+    # contract, but each must have a separately provisioned namespace/checkpoint.
+    checkpoint_specs = (
+        ("issuer keyring", issuer_keyring_provider, "cp"),
+        ("operator registry", operator_registry_provider, "_checkpoint"),
+        ("attestor trust", attestor_trust_provider, "_checkpoint"),
+    )
+    for label, provider, attribute in checkpoint_specs:
+        if not isinstance(getattr(provider, attribute, None), QuorumMonotonicCheckpointStore):
+            raise TrustedTimeIntegrationError(
+                f"{label} checkpoint must use QuorumMonotonicCheckpointStore."
+            )
     verifier_for = getattr(live_issuer_keyring_verifier, "verifier_for", None)
     if not callable(verifier_for):
         raise TrustedTimeIntegrationError("A live issuer-keyring verifier is required.")
