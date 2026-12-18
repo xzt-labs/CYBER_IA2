@@ -1,0 +1,47 @@
+{
+  "schema": "cyber-ia2-skill-v1",
+  "schema_version": 1,
+  "id": "AUDIT_SCOPE",
+  "version": "0.1.0",
+  "name": "Alcance de auditoría",
+  "description": "Establecer alcance verificable y autorización antes de toda actividad técnica.",
+  "objective": "Establecer alcance verificable y autorización antes de toda actividad técnica.",
+  "inputs": [
+    "objetivo",
+    "autorización verificable",
+    "activos y técnicas permitidas",
+    "exclusiones, ventanas y límites"
+  ],
+  "steps": [
+    "Identificar solicitante, propietario y autorizante.",
+    "Comprobar activos, técnicas y vigencia del permiso.",
+    "Separar activos incluidos, excluidos y terceros.",
+    "Definir límites, ventanas, datos sintéticos y reglas de parada.",
+    "Resolver ambigüedades; nunca inferir permiso por DNS, marca o accesibilidad.",
+    "Bloquear actividad activa si falta autorización vigente y específica.",
+    "Revalidar alcance antes de cada fase."
+  ],
+  "outputs": [
+    "contrato versionado",
+    "lista positiva y negativa de activos",
+    "técnicas permitidas y reglas de parada"
+  ],
+  "acceptance": [
+    "Cada activo tiene inclusión demostrable.",
+    "El permiso vigente cubre la técnica prevista.",
+    "Terceros y activos ambiguos quedan excluidos.",
+    "Sin permiso completo no hay actividad activa."
+  ],
+  "allowed_tools": [
+    "workspace.read_text"
+  ],
+  "safety_constraints": [
+    "Accesibilidad pública no equivale a autorización.",
+    "No ampliar alcance por descubrimiento.",
+    "Detener ante impacto inesperado.",
+    "Minimizar datos sensibles."
+  ],
+  "lifecycle": "draft",
+  "executable": false,
+  "permissions_granted": false
+}

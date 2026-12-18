@@ -1,0 +1,51 @@
+{
+  "schema": "cyber-ia2-skill-v1",
+  "schema_version": 1,
+  "id": "API_SECURITY_REVIEW",
+  "version": "0.1.0",
+  "name": "Revisión de APIs",
+  "description": "Evaluar contratos y código de APIs, especialmente identidad, autorización por objeto y exposición de datos.",
+  "objective": "Evaluar contratos y código de APIs, especialmente identidad, autorización por objeto y exposición de datos.",
+  "inputs": [
+    "alcance API",
+    "OpenAPI/GraphQL",
+    "handlers y middleware",
+    "roles sintéticos",
+    "registros autorizados"
+  ],
+  "steps": [
+    "Verificar endpoints en alcance.",
+    "Catalogar operaciones, parámetros, roles y datos.",
+    "Revisar autenticación, autorización por función/objeto y separación de tenants.",
+    "Analizar validación, paginación, errores, límites y exposición.",
+    "Revisar ciclo de vida de tokens.",
+    "Relacionar con OWASP API Security y CWE cuando proceda.",
+    "Diseñar pruebas sintéticas para laboratorio autorizado.",
+    "Documentar cobertura y omisiones."
+  ],
+  "outputs": [
+    "inventario de endpoints",
+    "matriz endpoint-rol-permiso",
+    "hallazgos y evidencias",
+    "casos sintéticos"
+  ],
+  "acceptance": [
+    "Matriz cubre operaciones y roles.",
+    "Hallazgos de autorización tienen evidencia.",
+    "No consultar datos reales de otros usuarios.",
+    "Endpoints no probados se marcan no evaluados."
+  ],
+  "allowed_tools": [
+    "workspace.read_text",
+    "workspace.search_text"
+  ],
+  "safety_constraints": [
+    "No invocar APIs fuera de alcance.",
+    "No usar tokens o cuentas productivas.",
+    "No extracción masiva ni pruebas de carga.",
+    "Pruebas activas requieren permiso y entorno."
+  ],
+  "lifecycle": "draft",
+  "executable": false,
+  "permissions_granted": false
+}
