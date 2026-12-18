@@ -433,6 +433,48 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         self.assertEqual(result["investigations"][0]["findings"],
                          ["research executed after verified not-started proof"])
 
+
+    def test_recovers_retry_exhausted_child_after_outer_checkpoint_crash(self):
+        class FailingExecutor(Executor):
+            def execute(self, task, step):
+                self.calls.append((task["task_id"], step["id"]))
+                return {"status": "failed", "error": "bounded failure"}
+        first_executor = FailingExecutor()
+        controller = self.make_controller(first_executor)
+        real_run_task = controller_module.run_task
+        def crash_after_child_commit(*args, **kwargs):
+            result = real_run_task(*args, **kwargs)
+            self.assertEqual(result["status"], "blocked")
+            raise SimulatedProcessCrash("outer controller crashed before processing retry exhaustion")
+        with patch.object(controller_module, "run_task", side_effect=crash_after_child_commit):
+            with self.assertRaises(SimulatedProcessCrash):
+                controller.run("retry-exhaustion-recovery", "Recover a committed retry-exhaustion result")
+
+        child = load_task_checkpoint("retry-exhaustion-recovery.i1", root=self.root)["task"]
+        self.assertEqual(child["status"], "blocked")
+        self.assertEqual(child["results"]["one"]["reason"], "supervisor_attempt_budget_exhausted")
+
+        class SecondPlanner(Planner):
+            def create_plan(self, objective, *, context=None):
+                plan = super().create_plan(objective, context=context)
+                plan["steps"][0]["id"] = "two"
+                return plan
+        investigation_calls = []
+        second_executor = Executor()
+        replacement = AutonomousTaskController(
+            planner=SecondPlanner(), executor=second_executor, evidence_verifier=Verifier(),
+            investigator=lambda data: investigation_calls.append(data) or {
+                "findings": ["retry exhaustion root cause"]
+            },
+            checkpoint_root=self.root, max_iterations=2, max_attempts=1,
+        )
+        result = replacement.resume("retry-exhaustion-recovery")
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["action_count"], 2)
+        self.assertEqual(len(investigation_calls), 1)
+        self.assertEqual(first_executor.calls, [("retry-exhaustion-recovery.i1", "one")])
+        self.assertEqual(second_executor.calls, [("retry-exhaustion-recovery.i2", "two")])
+
     def test_failed_or_blocked_child_checkpoint_is_never_retried_automatically(self):
         for child_status in ("failed", "blocked"):
             with self.subTest(child_status=child_status):
