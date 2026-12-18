@@ -10,6 +10,7 @@ El sistema combina plantillas del catálogo histórico con paquetes declarativos
 - `plan_validator.py` valida referencias contra el catálogo seleccionable, verifica allowlists reales y exige que las herramientas declaradas por una Skill seleccionada aparezcan en la allowlist de la subtarea.
 - `skill_registry.py` ofrece lectura sobre `task_playbooks/catalog.json`.
 - `audit_skill_registry.py` valida manifiestos del Equipo A, contiene rutas dentro de la raíz del catálogo y separa candidatos de Skills activas.
+- `agent_executor.py` vuelve a resolver las Skills activas antes de ejecutar cada paso, incorpora sus restricciones de seguridad al contexto y bloquea la ejecución si faltan herramientas declaradas en la allowlist del paso.
 - `skill_contract.py` valida definiciones declarativas versionadas.
 - `skill_builder.py` genera paquetes candidatos para revisión.
 - `task_orchestrator.py`, `task_supervisor.py` y el verificador independiente conservan ejecución, aceptación y verificación.
@@ -33,7 +34,7 @@ La lectura de catálogos no activa Skills. La promoción sigue siendo una operac
 - La entrada declara `approved: true`.
 - Cada control `cold_tests_passed`, `regression_tests_passed`, `independent_review_passed`, `security_review_passed`, `documentation_complete`, `provenance_recorded` y `operator_approved` es explícitamente `true`.
 
-Los valores ausentes, falsos o malformados no activan la Skill. Las dependencias de herramientas siguen siendo requisitos, no permisos. El validador exige que las herramientas declaradas por las Skills seleccionadas estén en la allowlist de la subtarea y que esa allowlist esté dentro de las herramientas reales del agente.
+Los valores ausentes, falsos o malformados no activan la Skill. Las dependencias de herramientas siguen siendo requisitos, no permisos. El ejecutor repite la comprobación para impedir que una tarea construida directamente omita el validador del plan. El validador exige que las herramientas declaradas por las Skills seleccionadas estén en la allowlist de la subtarea y que esa allowlist esté dentro de las herramientas reales del agente.
 
 Actualmente las ocho Skills de Equipo A permanecen en `draft`, por lo que NEXO puede conocer su existencia, pero no asignarlas como capacidades activas.
 

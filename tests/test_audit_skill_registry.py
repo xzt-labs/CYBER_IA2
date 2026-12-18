@@ -7,6 +7,7 @@ from pathlib import Path
 from audit_skill_registry import AuditSkillRegistry, AuditSkillRegistryError
 from plan_validator import PlanValidationError, load_skill_catalog, validate_plan
 from task_planner import TaskPlanner
+from agent_executor import ToolEnabledAgentExecutor
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,6 +151,30 @@ class AuditSkillPlanValidationTests(unittest.TestCase):
         plan["subtasks"][0]["allowed_tools"] = ["workspace.read_text"]
         checked = validate_plan(plan, available_tools={"workspace.read_text"}, skill_catalog=active)
         self.assertEqual(checked["subtasks"][0]["skill_ids"], ["AUDIT_SCOPE"])
+
+
+
+
+class DraftSkillExecutionBoundaryTests(unittest.TestCase):
+    def test_executor_rejects_draft_skill_even_if_directly_requested(self):
+        class Registry:
+            def discover(self, agent_id):
+                return []
+
+        class Runtime:
+            registry = Registry()
+
+        class Gateway(DummyGateway):
+            pass
+
+        executor = ToolEnabledAgentExecutor("audit-worker", Gateway(), Runtime())
+        result = executor.execute(
+            {"objective": "Review a lab", "scope": {}, "constraints": []},
+            {"id": "review", "description": "Review scope",
+             "skill_ids": ["AUDIT_SCOPE"], "allowed_tools": [], "budget": {}},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unknown_step_skill")
 
 
 if __name__ == "__main__":
