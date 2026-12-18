@@ -93,9 +93,14 @@ class QuorumTrustedTimeSequenceStore:
         states: list[tuple[int, str | None, str] | None] = []
         for replica in self._replicas:
             try:
-                states.append(_validate_checkpoint(replica.read()))
+                raw_checkpoint = replica.read()
             except Exception:
+                # Transport/unavailability can consume one replica of the quorum.
                 states.append(None)
+                continue
+            # A successful but malformed response is not an outage: it is a
+            # trust-integrity failure and must never be silently discarded.
+            states.append(_validate_checkpoint(raw_checkpoint))
         return states
 
     def _quorum_value(
