@@ -223,6 +223,35 @@ class AutonomousTaskController:
                 )
             invocation_count += len(attempts)
 
+        # Experience events use deterministic per-step IDs. Before appending,
+        # inspect the ledger so a crash after recording but before the outer
+        # checkpoint cannot duplicate those events on the next adoption attempt.
+        if self.ledger is not None:
+            try:
+                existing = self.ledger.history(
+                    namespace="cyber_ia2.experience.autonomous", limit=1000,
+                )
+                recorded_ids = {
+                    event.get("metadata", {}).get("experience", {}).get("task_id")
+                    for event in existing
+                    if isinstance(event.get("metadata"), dict)
+                    and isinstance(event.get("metadata", {}).get("experience"), dict)
+                }
+                missing_steps = [
+                    step for step in plan
+                    if f"{child_id}.experience.{step['id']}" not in recorded_ids
+                ]
+                if missing_steps:
+                    record_iteration_experience(
+                        ledger=self.ledger, task=task, steps=missing_steps,
+                        result={"status": "completed", "results": task["results"]},
+                        iteration=iteration,
+                    )
+            except Exception as error:
+                raise AutonomousControllerError(
+                    "Could not reconcile experience events for the adopted iteration."
+                ) from error
+
         previous_count = state.get("action_count")
         if (isinstance(previous_count, bool) or not isinstance(previous_count, int)
                 or previous_count < 0 or previous_count + invocation_count > self.max_actions):
