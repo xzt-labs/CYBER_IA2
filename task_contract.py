@@ -120,6 +120,9 @@ def validate_task(task: Any) -> dict[str, Any]:
             raise TaskContractError(f"{field} debe contener IDs de paso únicos del plan.")
     if set(task["completed_steps"]).intersection(task["pending_steps"]):
         raise TaskContractError("completed_steps y pending_steps no pueden solaparse.")
+    if ((task["completed_steps"] or task["pending_steps"])
+            and set(task["completed_steps"]).union(task["pending_steps"]) != set(step_ids)):
+        raise TaskContractError("completed_steps y pending_steps deben cubrir el plan completo.")
     inflight = task.get("inflight_step")
     if inflight is not None and (
         not isinstance(inflight, str) or not task["pending_steps"]
