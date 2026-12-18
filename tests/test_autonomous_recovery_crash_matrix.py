@@ -92,7 +92,7 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         )
         self.assertEqual(saved["phase"], "planning")
 
-    def test_crash_after_task_commit_before_outer_commit_fails_closed_without_replay(self):
+    def test_adopts_committed_verified_child_after_outer_commit_crash_without_replay(self):
         executor = Executor()
         controller = self.make_controller(executor)
         real_run_task = controller_module.run_task
