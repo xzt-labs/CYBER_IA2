@@ -12,7 +12,7 @@ from lab_authorization_contract import (
     AUTHORIZATION_SCHEMA, LabAuthorizationError, authenticate_authorization,
 )
 from lab_authorization_crypto import (
-    AuthorizationSignatureError, Ed25519KeyringVerifier,
+    AuthorizationSignatureError, Ed25519KeyringVerifier, LiveEd25519KeyringVerifier,
     canonical_authorization_bytes, generate_ed25519_keypair, sign_authorization,
 )
 from lab_authorization_ledger import AuthorizationConsumptionLedger
@@ -135,6 +135,57 @@ class Ed25519AuthorizationTests(unittest.TestCase):
         )
         with self.assertRaises(LabAuthorizationError):
             self.verify(keyring=revoked)
+
+    def test_live_keyring_applies_revocation_without_rebuilding_verifier(self):
+        state = {
+            "schema": "cyber-ia2-issuer-keyring-v1",
+            "revision": 1,
+            "trusted_public_keys": {"lab-owner-key-01": self.public_key},
+            "revoked_key_ids": set(),
+        }
+        live = LiveEd25519KeyringVerifier(lambda: state)
+        verifier = live.verifier_for(self.signature)
+        self.assertTrue(verifier(self.auth))
+
+        state["revision"] = 2
+        state["revoked_key_ids"] = {"lab-owner-key-01"}
+        with self.assertRaises(AuthorizationSignatureError):
+            verifier(self.auth)
+
+    def test_live_keyring_rejects_revision_rollback(self):
+        state = {
+            "schema": "cyber-ia2-issuer-keyring-v1",
+            "revision": 2,
+            "trusted_public_keys": {"lab-owner-key-01": self.public_key},
+            "revoked_key_ids": set(),
+        }
+        live = LiveEd25519KeyringVerifier(lambda: state)
+        verifier = live.verifier_for(self.signature)
+        self.assertTrue(verifier(self.auth))
+        state["revision"] = 1
+        with self.assertRaises(AuthorizationSignatureError):
+            verifier(self.auth)
+
+    def test_live_keyring_rejects_same_revision_content_change(self):
+        state = {
+            "schema": "cyber-ia2-issuer-keyring-v1",
+            "revision": 1,
+            "trusted_public_keys": {"lab-owner-key-01": self.public_key},
+            "revoked_key_ids": set(),
+        }
+        live = LiveEd25519KeyringVerifier(lambda: state)
+        verifier = live.verifier_for(self.signature)
+        self.assertTrue(verifier(self.auth))
+        state["revoked_key_ids"] = {"lab-owner-key-01"}
+        with self.assertRaises(AuthorizationSignatureError):
+            verifier(self.auth)
+
+    def test_live_keyring_provider_failure_fails_closed(self):
+        def unavailable():
+            raise OSError("offline")
+        live = LiveEd25519KeyringVerifier(unavailable)
+        with self.assertRaises(AuthorizationSignatureError):
+            live.verifier_for(self.signature)(self.auth)
 
     def test_key_id_must_match_issuer(self):
         altered = dict(self.signature, key_id="other-key")
