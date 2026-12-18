@@ -53,13 +53,15 @@ class Ed25519AuthorizationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         anchor_private, anchor_public = generate_ed25519_keypair()
+        self.ledger_directory = Path(self.tmp.name) / "ledger"
+        self.ledger_directory.mkdir(mode=0o700)
         self.anchor = SignedFileLedgerAnchor(
             Path(self.tmp.name) / "external" / "authorization.anchor",
             Ed25519PrivateKey.from_private_bytes(anchor_private),
             Ed25519PublicKey.from_public_bytes(anchor_public),
         )
         self.ledger = AuthorizationConsumptionLedger(
-            Path(self.tmp.name) / "ledger.sqlite3", anchor=self.anchor,
+            self.ledger_directory / "ledger.sqlite3", anchor=self.anchor,
         )
         self.private_key, self.public_key = generate_ed25519_keypair()
         self.auth = authorization()
