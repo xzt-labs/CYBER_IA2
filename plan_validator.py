@@ -4,7 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
-from audit_skill_registry import AuditSkillRegistry, AuditSkillRegistryError
+from audit_skill_registry import (
+    AuditSkillRegistry, AuditSkillRegistryError, parse_skill_roles,
+)
 from plan_contract import PlanContractError, validate_plan_shape
 from result_comparator import ResultComparisonError, validate_acceptance
 from skill_registry import SkillRegistry, SkillRegistryError
@@ -76,18 +78,34 @@ def validate_plan(
             raise PlanValidationError(
                 f"{step['id']} uses skills absent from knowledge_assessment.available_skills."
             )
-        if tool_allowlist is not None:
-            unknown_tools = set(step["allowed_tools"]) - tool_allowlist
-            if unknown_tools:
-                raise PlanValidationError(
-                    f"{step['id']} requests tools unavailable to this agent: {sorted(unknown_tools)}."
-                )
         required_skill_tools = set()
         for skill_id in selected:
             skill = catalog[skill_id]
             if not isinstance(skill, dict):
                 raise PlanValidationError(f"Catalog entry {skill_id} is malformed.")
             required_skill_tools.update(skill.get("allowed_tools", []))
+            declared_roles = skill.get("roles")
+            if declared_roles is None and "role" in skill:
+                try:
+                    declared_roles = parse_skill_roles(skill["role"])
+                except AuditSkillRegistryError as error:
+                    raise PlanValidationError(f"{skill_id} has an invalid specialist role.") from error
+            if declared_roles is not None:
+                if (not isinstance(declared_roles, (list, tuple))
+                        or not declared_roles
+                        or any(not isinstance(role, str) or not role.strip() for role in declared_roles)):
+                    raise PlanValidationError(f"{skill_id} has an invalid specialist role list.")
+                if step["agent_role"] not in declared_roles:
+                    raise PlanValidationError(
+                        f"{step['id']} assigns {skill_id} to {step['agent_role']}; "
+                        f"required specialist role: {' or '.join(declared_roles)}."
+                    )
+        if tool_allowlist is not None:
+            unknown_tools = set(step["allowed_tools"]) - tool_allowlist
+            if unknown_tools:
+                raise PlanValidationError(
+                    f"{step['id']} requests tools unavailable to this agent: {sorted(unknown_tools)}."
+                )
         missing_skill_tools = required_skill_tools - set(step["allowed_tools"])
         if missing_skill_tools:
             raise PlanValidationError(

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -23,10 +24,22 @@ _MANIFEST_FIELDS = {
     "inputs", "steps", "outputs", "acceptance", "allowed_tools", "safety_constraints",
 }
 _CATALOG_PREFIX = ("skills", "audit-team-a")
+_ROLE_TOKEN = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 
 class AuditSkillRegistryError(ValueError):
     """Invalid audit skill catalog, package or activation evidence."""
+
+
+def parse_skill_roles(value: Any) -> tuple[str, ...]:
+    """Parse the catalog's explicit specialist role or role alternatives."""
+    if not isinstance(value, str) or not value.strip():
+        raise AuditSkillRegistryError("Audit skill role must be non-empty text.")
+    roles = tuple(part.strip() for part in value.split("+"))
+    if (not roles or any(not _ROLE_TOKEN.fullmatch(role) for role in roles)
+            or len(roles) != len(set(roles))):
+        raise AuditSkillRegistryError("Audit skill role declaration is malformed.")
+    return roles
 
 
 class AuditSkillRegistry:
@@ -60,6 +73,7 @@ class AuditSkillRegistry:
             lifecycle = entry.get("lifecycle")
             if lifecycle not in _ALLOWED_LIFECYCLES:
                 raise AuditSkillRegistryError(f"Unsupported lifecycle for {identifier}.")
+            roles = parse_skill_roles(entry.get("role"))
             if entry.get("executable") is not False or entry.get("permissions_granted") is not False:
                 raise AuditSkillRegistryError(f"Audit skill {identifier} cannot contain executable permissions.")
             manifest = self._read_package_file(entry.get("manifest"), "manifest")
@@ -78,7 +92,9 @@ class AuditSkillRegistry:
                 raise AuditSkillRegistryError(f"Catalog and manifest disagree for {identifier}.")
             if identifier not in skill_doc:
                 raise AuditSkillRegistryError(f"SKILL.md identity mismatch for {identifier}.")
-            self._entries[identifier] = {"entry": copy.deepcopy(entry), "manifest": checked}
+            self._entries[identifier] = {
+                "entry": copy.deepcopy(entry), "manifest": checked, "roles": roles,
+            }
 
     def _read_package_file(self, relative: Any, label: str) -> Any:
         if not isinstance(relative, str) or not relative.strip():
@@ -105,7 +121,7 @@ class AuditSkillRegistry:
             entry = package["entry"]
             result.append({
                 "id": identifier, "name": manifest["name"],
-                "role": entry.get("role", "unassigned"),
+                "role": entry["role"],
                 "description": manifest["description"],
                 "lifecycle": entry["lifecycle"],
                 "selectable": identifier in active_ids,
@@ -128,6 +144,7 @@ class AuditSkillRegistry:
                 continue
             active[identifier] = {
                 "id": identifier, "name": manifest["name"],
+                "role": entry["role"], "roles": list(package["roles"]),
                 "goal": manifest["objective"], "steps": list(manifest["steps"]),
                 "acceptance": list(manifest["acceptance"]),
                 "allowed_tools": list(manifest["allowed_tools"]),
@@ -142,4 +159,7 @@ def load_audit_skill_candidates(root: str | Path | None = None) -> list[dict[str
     return AuditSkillRegistry(root).list_candidates()
 
 
-__all__ = ["AuditSkillRegistry", "AuditSkillRegistryError", "load_audit_skill_candidates"]
+__all__ = [
+    "AuditSkillRegistry", "AuditSkillRegistryError",
+    "load_audit_skill_candidates", "parse_skill_roles",
+]
