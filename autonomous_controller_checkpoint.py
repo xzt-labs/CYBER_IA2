@@ -1,9 +1,9 @@
 """Integrity-checked checkpoints for safe autonomous-controller resumption.
 
 Controller checkpoints are stored separately from per-iteration task checkpoints.
-Only iteration-boundary states are automatically resumable. A controller saved
-while an iteration is executing must first be reconciled through the task
-orchestrator; this module never replays an uncertain executor invocation.
+Planning may be repeated after interruption because it is text-only. An executing
+iteration is never replayed automatically; it must be reconciled through the task
+orchestrator first.
 """
 from __future__ import annotations
 
@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from recovery_checkpoint import (
+    DEFAULT_ROOT,
     RecoveryCheckpointError,
     load_recovery_checkpoint,
     save_recovery_checkpoint,
 )
+from secret_redaction import redact_sensitive_data
 
 SCHEMA = "cyber-ia2-autonomous-controller-v1"
 
@@ -25,7 +27,7 @@ class AutonomousControllerCheckpointError(RuntimeError):
 
 
 def _checkpoint_root(root):
-    return Path(root or "data/recovery_checkpoints") / "autonomous_controller"
+    return (Path(root) if root is not None else DEFAULT_ROOT) / "autonomous_controller"
 
 
 def save_controller_checkpoint(task_id: str, state: dict[str, Any], *, root=None) -> dict:
@@ -35,19 +37,22 @@ def save_controller_checkpoint(task_id: str, state: dict[str, Any], *, root=None
         raise AutonomousControllerCheckpointError("Unsupported controller checkpoint schema.")
     if state.get("phase") not in {"ready", "planning", "executing", "terminal"}:
         raise AutonomousControllerCheckpointError("Invalid controller checkpoint phase.")
-    payload = {
-        "task_id": task_id,
-        "objective": state.get("objective"),
-        "context": {},
-        "messages": [],
-        "plan": {},
-        "decisions": {},
-        "files": [],
-        "results": {},
-        "pending": [],
-        "metadata": {"kind": SCHEMA, "state": copy.deepcopy(state)},
-    }
     try:
+        safe_state = redact_sensitive_data(copy.deepcopy(state))
+        if not isinstance(safe_state, dict):
+            raise TypeError("redactor returned a non-object")
+        payload = {
+            "task_id": task_id,
+            "objective": safe_state.get("objective"),
+            "context": {},
+            "messages": [],
+            "plan": {},
+            "decisions": {},
+            "files": [],
+            "results": {},
+            "pending": [],
+            "metadata": {"kind": SCHEMA, "state": safe_state},
+        }
         return save_recovery_checkpoint(task_id, payload, root=_checkpoint_root(root))
     except (RecoveryCheckpointError, TypeError, ValueError) as error:
         raise AutonomousControllerCheckpointError("Could not persist controller checkpoint.") from error
