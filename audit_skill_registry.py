@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -103,6 +104,38 @@ class AuditSkillRegistry:
             self._entries[identifier] = {
                 "entry": copy.deepcopy(entry), "manifest": checked, "roles": roles,
             }
+        self._activation_verified = (
+            self._activation_verified and self._verify_package_digests(catalog)
+        )
+
+    def _verify_package_digests(self, catalog: dict[str, Any]) -> bool:
+        """Bind signed approval to the exact manifest and procedure bytes."""
+        declared = catalog.get("package_digests")
+        if not isinstance(declared, dict) or set(declared) != set(self._entries):
+            return False
+        for identifier, package in self._entries.items():
+            entry = package["entry"]
+            values = declared.get(identifier)
+            if not isinstance(values, dict) or set(values) != {"manifest_sha256", "skill_sha256"}:
+                return False
+            paths = (entry.get("manifest"), entry.get("path"))
+            actual = []
+            for relative in paths:
+                if not isinstance(relative, str) or not relative.strip():
+                    return False
+                parts = Path(relative).parts
+                if parts[:2] == _CATALOG_PREFIX:
+                    parts = parts[2:]
+                candidate = (self.root / Path(*parts)).resolve()
+                if candidate == self.root or self.root not in candidate.parents:
+                    return False
+                try:
+                    actual.append(hashlib.sha256(candidate.read_bytes()).hexdigest())
+                except OSError:
+                    return False
+            if values != {"manifest_sha256": actual[0], "skill_sha256": actual[1]}:
+                return False
+        return True
 
     @staticmethod
     def _verify_activation(catalog: dict[str, Any], public_key: bytes | None) -> bool:
