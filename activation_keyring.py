@@ -83,7 +83,7 @@ class AuthenticatedActivationKeyringProvider:
             raise ActivationKeyringError("A durable monotonic checkpoint store is required.")
         if not callable(getattr(revocation_store, "read", None)) or not callable(
             getattr(revocation_store, "compare_and_set", None)
-        ):
+        ) or revocation_store is checkpoint_store:
             raise ActivationKeyringError("A separate durable revocation tombstone store is required.")
         self._provider = provider
         self._authorities = {
