@@ -87,7 +87,7 @@ class LabAuthorizationTrustVerifier:
         environment_attestation_provider: Callable[[str, str, str], Mapping[str, Any]],
         attestor_trust_provider: Callable[[], Mapping[str, Any]],
         *,
-        clock: Callable[[], datetime] | None = None,
+        clock: Callable[[], datetime],
         monotonic: Callable[[], float] = time.monotonic,
         max_provider_elapsed_seconds: float = 5.0,
     ):
@@ -105,7 +105,11 @@ class LabAuthorizationTrustVerifier:
                 or not 0 < max_provider_elapsed_seconds <= 60
                 or not callable(monotonic)):
             raise LabAuthorizationTrustError("Provider time budget must be between 0 and 60 seconds.")
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        if not callable(clock):
+            raise LabAuthorizationTrustError(
+                "A trusted-time clock is required; host-local time is forbidden."
+            )
+        self._clock = clock
         self._monotonic = monotonic
         self._max_provider_elapsed_seconds = float(max_provider_elapsed_seconds)
 
