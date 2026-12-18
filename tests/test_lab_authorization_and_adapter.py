@@ -144,7 +144,9 @@ class LabAuthorizationContractTests(unittest.TestCase):
 class SyntheticLabAdapterTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.ledger_path = Path(self.tmp.name) / "ledger.sqlite3"
+        self.ledger_directory = Path(self.tmp.name) / "ledger"
+        self.ledger_directory.mkdir(mode=0o700)
+        self.ledger_path = self.ledger_directory / "ledger.sqlite3"
         self.anchor_path = Path(self.tmp.name) / "external" / "authorization.anchor"
         self.anchor_key = Ed25519PrivateKey.generate()
         self.anchor = SignedFileLedgerAnchor(
