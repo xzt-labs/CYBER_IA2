@@ -260,6 +260,9 @@ class ToolRuntime:
                     or approval_grant.tool_name != name
                     or approval_grant.arguments_sha256 != expected_hash):
                 raise ToolPermissionError("Approval grant is not bound to this agent, tool and arguments.")
+            expires = datetime.fromisoformat(approval_grant.expires_at.replace("Z", "+00:00"))
+            if expires <= datetime.now(timezone.utc):
+                raise ToolPermissionError("Approval grant expired before execution.")
             if self.approval_verifier is None:
                 raise ToolApprovalRequired(name, "no trusted approval verifier is configured")
             with self._approval_lock:
