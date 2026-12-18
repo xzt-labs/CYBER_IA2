@@ -54,6 +54,8 @@ It constructs the existing `TaskPlanner`, `RoleBasedStepExecutor`, and `Autonomo
 - This does not integrate activation-keyring trust with the Skill registry. Audit Team A and its Skills remain disabled.
 - This does not provide a real source-authentication adapter, trusted-time authority, checkpoint service, attestor, or lab isolation measurement.
 
+Experience history is optional at the API boundary: pass an initialized `ExecutionLedger` through `controller_options={"ledger": ledger}` to persist structured outcomes. If no ledger is supplied, the controller does not claim to have recorded experience.
+
 ## Validation
 
 Cold tests cover exact role dispatch, fail-closed unknown roles, attempt accounting across retries, composition construction, and structured claims extraction. CI additionally runs external-effect recovery, attestor trust, and Audit Team A disabled-state suites. Passing these tests establishes code-level integration only, not production provider guarantees.
