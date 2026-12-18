@@ -84,6 +84,15 @@ class AuditFindingContractTests(unittest.TestCase):
             with self.subTest(confidence=confidence), self.assertRaises(AuditFindingContractError):
                 validate_finding(finding(confidence=confidence))
 
+    def test_rejects_unhashable_status_values_without_leaking_type_errors(self):
+        for field in ("status", "severity"):
+            value = finding(**{field: []})
+            with self.subTest(field=field), self.assertRaises(AuditFindingContractError):
+                validate_finding(value)
+        value = finding(verification={"status": []})
+        with self.assertRaises(AuditFindingContractError):
+            validate_finding(value)
+
     def test_rejects_unversioned_or_unknown_finding_fields(self):
         value = finding()
         value["unexpected"] = "not allowed"

@@ -79,10 +79,10 @@ def validate_finding(finding: Any) -> dict[str, Any]:
     for field in ("title", "description", "impact_observed", "impact_potential"):
         _text(data[field], field)
     status = data["status"]
-    if status not in _FINDING_STATUSES:
+    if not isinstance(status, str) or status not in _FINDING_STATUSES:
         raise AuditFindingContractError("finding.status is not allowed.")
     severity = data["severity"]
-    if severity not in _SEVERITIES:
+    if not isinstance(severity, str) or severity not in _SEVERITIES:
         raise AuditFindingContractError("finding.severity is not allowed.")
     confidence = data["confidence"]
     if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
@@ -107,7 +107,7 @@ def validate_finding(finding: Any) -> dict[str, Any]:
         {"status", "verifier_id", "report_sha256"},
     )
     verification_status = verification["status"]
-    if verification_status not in _VERIFICATION_STATUSES:
+    if not isinstance(verification_status, str) or verification_status not in _VERIFICATION_STATUSES:
         raise AuditFindingContractError("verification.status is not allowed.")
     if verification_status == "verified":
         _text(verification.get("verifier_id"), "verification.verifier_id")
