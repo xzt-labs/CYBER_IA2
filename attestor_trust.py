@@ -81,7 +81,7 @@ class AuthenticatedAttestorTrustProvider:
     """
     def __init__(self, snapshot_provider: Callable[[], Mapping[str, Any]], *,
                  trusted_key_id: str, trusted_public_key: bytes, checkpoint_store: Any,
-                 clock: Callable[[], datetime] | None = None, max_snapshot_age_seconds: int = 60):
+                 clock: Callable[[], datetime], max_snapshot_age_seconds: int = 60):
         if not callable(snapshot_provider):
             raise AttestorTrustError("A trust snapshot provider is required.")
         if not isinstance(trusted_key_id, str) or not _ID.fullmatch(trusted_key_id):
@@ -96,7 +96,11 @@ class AuthenticatedAttestorTrustProvider:
         self._key_id = trusted_key_id
         self._public = Ed25519PublicKey.from_public_bytes(trusted_public_key)
         self._checkpoint = checkpoint_store
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        if not callable(clock):
+            raise AttestorTrustError(
+                "A trusted-time clock is required; host-local time is forbidden."
+            )
+        self._clock = clock
         self._max_age = max_snapshot_age_seconds
 
     def __call__(self) -> Mapping[str, Any]:
