@@ -86,14 +86,19 @@ class SignedFileLedgerAnchor:
                         raise LedgerAnchorError("Anchor record envelope is malformed.")
                     payload = record["payload"]
                     if not isinstance(payload, dict) or set(payload) != {
-                        "version", "sequence", "ledger_hash", "previous_anchor_hash",
+                        "version", "checkpoint_sequence", "ledger_sequence",
+                        "ledger_hash", "previous_anchor_hash",
                     }:
                         raise LedgerAnchorError("Anchor checkpoint is malformed.")
                     if (payload["version"] != 1
-                            or isinstance(payload["sequence"], bool)
-                            or payload["sequence"] != expected_sequence
+                            or isinstance(payload["checkpoint_sequence"], bool)
+                            or payload["checkpoint_sequence"] != expected_sequence
+                            or isinstance(payload["ledger_sequence"], bool)
+                            or not isinstance(payload["ledger_sequence"], int)
+                            or payload["ledger_sequence"] < 1
+                            or (records and payload["ledger_sequence"] <= records[-1]["payload"]["ledger_sequence"])
                             or not isinstance(payload["ledger_hash"], str)
-                            or len(payload["ledger_hash"]) != 64
+                            or not __import__("re").fullmatch(r"[0-9a-f]{64}", payload["ledger_hash"])
                             or payload["previous_anchor_hash"] != previous):
                         raise LedgerAnchorError("Anchor sequence or chain is invalid.")
                     try:
@@ -119,14 +124,14 @@ class SignedFileLedgerAnchor:
                 return {"valid": True, "sequence": 0, "anchor_hash": _GENESIS}
             raise LedgerAnchorError("No external anchor exists for this non-empty ledger.")
         head = records[-1]["payload"]
-        if head["sequence"] != sequence or head["ledger_hash"] != ledger_hash:
+        if head["ledger_sequence"] != sequence or head["ledger_hash"] != ledger_hash:
             raise LedgerAnchorError("SQLite ledger and external anchor disagree; operation denied.")
         return {"valid": True, "sequence": sequence, "anchor_hash": anchor_hash}
 
     def append(self, sequence: int, ledger_hash: str) -> dict:
         if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
-            raise LedgerAnchorError("Checkpoint sequence is invalid.")
-        if not isinstance(ledger_hash, str) or len(ledger_hash) != 64:
+            raise LedgerAnchorError("Ledger sequence is invalid.")
+        if not isinstance(ledger_hash, str) or not __import__("re").fullmatch(r"[0-9a-f]{64}", ledger_hash):
             raise LedgerAnchorError("Checkpoint ledger hash is invalid.")
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
@@ -136,12 +141,12 @@ class SignedFileLedgerAnchor:
                 os.fchmod(descriptor, 0o600)
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             records, previous = self._read_verified()
-            expected = len(records) + 1
-            if sequence != expected:
-                raise LedgerAnchorError("Checkpoint is not the next monotonic sequence.")
+            checkpoint_sequence = len(records) + 1
+            if records and sequence <= records[-1]["payload"]["ledger_sequence"]:
+                raise LedgerAnchorError("Ledger sequence must advance monotonically.")
             payload = {
-                "version": 1, "sequence": sequence,
-                "ledger_hash": ledger_hash,
+                "version": 1, "checkpoint_sequence": checkpoint_sequence,
+                "ledger_sequence": sequence, "ledger_hash": ledger_hash,
                 "previous_anchor_hash": previous,
             }
             signature = self.signing_key.sign(_DOMAIN + _canonical(payload))
@@ -159,7 +164,8 @@ class SignedFileLedgerAnchor:
                 os.fsync(directory_fd)
             finally:
                 os.close(directory_fd)
-            return {"sequence": sequence, "anchor_hash": _record_hash(record)}
+            return {"sequence": checkpoint_sequence, "ledger_sequence": sequence,
+                    "anchor_hash": _record_hash(record)}
         except OSError as error:
             raise LedgerAnchorError("Could not durably append external anchor.") from error
         finally:
