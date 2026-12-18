@@ -166,9 +166,24 @@ class AutonomousTaskController:
         child = restored["task"]
         if child.get("status") == "completed":
             return self._adopt_committed_iteration(task_id, state)
-        if child.get("status") not in {"running", "blocked"}:
+        if child.get("status") == "failed":
             raise AutonomousControllerError(
-                "Active child is terminal or not resumable; reconcile it explicitly."
+                "Child task is terminal (failed); reconcile its recorded result explicitly."
+            )
+        if child.get("status") == "blocked":
+            reconciled = any(
+                isinstance(item, dict)
+                and item.get("type") == "inflight_reconciliation"
+                and item.get("outcome") in {"confirmed_not_applied", "confirmed_applied"}
+                for item in child.get("decisions", [])
+            )
+            if not reconciled:
+                raise AutonomousControllerError(
+                    "Child task is terminal (blocked); reconcile its recorded result explicitly."
+                )
+        elif child.get("status") != "running":
+            raise AutonomousControllerError(
+                "Active child is not resumable; reconcile it explicitly."
             )
         inflight = child.get("inflight_step")
         if inflight is not None:
