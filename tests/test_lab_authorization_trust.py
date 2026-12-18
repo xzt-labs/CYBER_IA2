@@ -209,6 +209,8 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             self.verifier(self.auth)
         self.registry_state = {
             "schema": AUTHORITY_REGISTRY_SCHEMA, "revision": True,
+            "issued_at": "2026-12-18T14:59:30Z",
+            "expires_at": "2026-12-18T15:00:30Z",
             "operators": {"operator-001": registry()["operators"]["operator-001"]},
         }
         with self.assertRaisesRegex(LabAuthorizationTrustError, "revision"):
