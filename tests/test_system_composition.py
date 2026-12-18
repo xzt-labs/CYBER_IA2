@@ -17,7 +17,11 @@ class FakeExecutor:
     provider = "cold-test"
     model = "worker"
 
+    def __init__(self):
+        self.calls = 0
+
     def execute(self, task, step):
+        self.calls += 1
         return {"status": "completed", "output": "ok"}
 
 
