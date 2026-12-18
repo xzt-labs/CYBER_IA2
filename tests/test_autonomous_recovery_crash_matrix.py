@@ -467,7 +467,7 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
             investigator=lambda data: investigation_calls.append(data) or {
                 "findings": ["retry exhaustion root cause"]
             },
-            checkpoint_root=self.root, max_iterations=2, max_attempts=1,
+            checkpoint_root=self.root, max_iterations=2, max_attempts=2,
         )
         result = replacement.resume("retry-exhaustion-recovery")
         self.assertEqual(result["status"], "succeeded")

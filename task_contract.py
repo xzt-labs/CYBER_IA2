@@ -116,13 +116,15 @@ def transition_task(task: dict[str, Any], new_status: str, *, reason=None) -> di
 
 
 def reopen_reconciled_task(task: dict[str, Any], *, reconciliation_id: str,
-                            verifier_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
+                            verifier_id: str, outcome: str,
+                            evidence: dict[str, Any]) -> dict[str, Any]:
     """Reopen a failed task only after a checkpoint-bound explicit reconciliation."""
     validate_task(task)
     if task["status"] != "failed":
         raise TaskContractError("Only a failed task can be reopened by terminal reconciliation.")
     if (not isinstance(reconciliation_id, str) or not reconciliation_id
             or not isinstance(verifier_id, str) or not verifier_id
+            or outcome not in {"confirmed_applied", "confirmed_not_applied"}
             or not isinstance(evidence, dict) or not evidence):
         raise TaskContractError("Terminal reconciliation identity and evidence are required.")
     updated = copy.deepcopy(task)
@@ -132,7 +134,7 @@ def reopen_reconciled_task(task: dict[str, Any], *, reconciliation_id: str,
     updated["decisions"].append({
         "type": "terminal_task_reconciliation",
         "reconciliation_id": reconciliation_id,
-        "verifier_id": verifier_id,
+        "verifier_id": verifier_id, "outcome": outcome,
         "evidence": copy.deepcopy(evidence),
         "recorded_at": updated["updated_at"],
     })

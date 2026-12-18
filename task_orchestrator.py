@@ -751,7 +751,7 @@ def reconcile_terminal_task(task_id: str, verifier, *, checkpoint_root=None,
 
     task = reopen_reconciled_task(
         task, reconciliation_id=reconciliation_id, verifier_id=verifier_id,
-        evidence=copy.deepcopy(evidence),
+        outcome=outcome, evidence=copy.deepcopy(evidence),
     )
     task = update_task(task, **changes)
     _persist(task, checkpoint_root, ledger)
