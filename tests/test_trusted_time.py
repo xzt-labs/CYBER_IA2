@@ -190,13 +190,23 @@ class TrustedTimeVerifierTests(unittest.TestCase):
                 verifier.now()
 
     def test_provider_elapsed_budget_is_enforced(self):
-        ticks = iter((1.0, 4.0))
+        ticks = iter((1.0, 4.0, 4.0))
         verifier = TrustedTimeVerifier(
             self.provider, trusted_source_id="time-authority-test",
             trusted_public_key=self.public_bytes, sequence_store=self.store,
             monotonic=lambda: next(ticks), max_provider_elapsed_seconds=2,
         )
         with self.assertRaisesRegex(TrustedTimeError, "elapsed-time budget"):
+            verifier.now()
+
+    def test_sample_expiring_during_checkpoint_io_is_rejected(self):
+        ticks = iter((1.0, 1.0, 4.0))
+        verifier = TrustedTimeVerifier(
+            self.provider, trusted_source_id="time-authority-test",
+            trusted_public_key=self.public_bytes, sequence_store=self.store,
+            monotonic=lambda: next(ticks), max_provider_elapsed_seconds=5,
+        )
+        with self.assertRaisesRegex(TrustedTimeError, "expired during checkpoint"):
             verifier.now()
 
     def test_cas_failure_and_ambiguous_commit_fail_closed(self):
