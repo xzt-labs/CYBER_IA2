@@ -96,8 +96,10 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                 return {"valid": False, "checked": index - 1,
                         "failed_sequence": item.get("sequence"),
                         "reason": "authorization_event_invalid"}
+        anchor_sequence = rows[-1]["sequence"] if rows else 0
+        anchor_ledger_hash = rows[-1]["event_hash"] if rows else GENESIS
         try:
-            anchor = self.anchor.verify_matches(base.get("checked", 0), base.get("head_hash", GENESIS))
+            anchor = self.anchor.verify_matches(anchor_sequence, anchor_ledger_hash)
         except LedgerAnchorError:
             return {"valid": False, "checked": len(rows), "reason": "external_anchor_mismatch"}
         return {
@@ -143,6 +145,8 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
             authorization_contracts = {}
             authorization_requests = set()
             authorization_counts = {}
+            authorization_sequence = 0
+            authorization_hash = GENESIS
             for expected_sequence, row in enumerate(rows, 1):
                 item = dict(row)
                 if item["sequence"] != expected_sequence or item["previous_hash"] != previous_hash:
@@ -171,6 +175,8 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                     raise AuthorizationConsumptionError("Ledger metadata is malformed; operation denied.")
                 if item["namespace"] != _NAMESPACE:
                     continue
+                authorization_sequence = item["sequence"]
+                authorization_hash = item["event_hash"]
                 try:
                     event_auth_id = metadata["auth_id"]
                     event_digest = metadata["auth_digest"]
@@ -224,7 +230,7 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                     used += 1
 
             try:
-                self.anchor.verify_matches(len(rows), previous_hash)
+                self.anchor.verify_matches(authorization_sequence, authorization_hash)
             except LedgerAnchorError as error:
                 raise AuthorizationConsumptionError(
                     "External ledger anchor is missing or inconsistent; operation denied."
