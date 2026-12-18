@@ -801,7 +801,8 @@ class AutonomousTaskController:
             }
             create_plan = self.planner.create_plan
             if "timeout_seconds" in inspect.signature(create_plan).parameters:
-                remaining_wall = self.max_wall_seconds - elapsed
+                elapsed_now = float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started
+                remaining_wall = self.max_wall_seconds - elapsed_now
                 if remaining_wall <= 0:
                     state.update(status="exhausted", stop_reason="wall_clock_limit")
                     return finish()
