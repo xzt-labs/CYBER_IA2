@@ -68,6 +68,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_independent_verifier.py' -v
       - name: Autonomous task controller tests
         run: python -m unittest discover -s tests -p 'test_autonomous_controller.py' -v
+      - name: Autonomous recovery crash-boundary tests
+        run: python -m unittest discover -s tests -p 'test_autonomous_recovery_crash_matrix.py' -v
       - name: Specialist role dispatch tests
         run: python -m unittest discover -s tests -p 'test_agent_router.py' -v
       - name: Global execution-attempt budget tests
