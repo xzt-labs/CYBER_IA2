@@ -95,6 +95,9 @@ La composición debe construir los tres proveedores temporales con **la misma in
 - `AuthenticatedAttestorTrustProvider(..., clock=trusted_clock)`: vigencia del registro de attestors.
 - `build_trusted_time_lab_authorization_verifier(..., clock=trusted_clock)`: vigencia de la autorización y comprobación final después de todas las consultas.
 
+
+**Compatibilidad pendiente:** los constructores originales todavía permiten `clock=None` y conservan el reloj UTC del host para no romper los usos de desarrollo y las pruebas existentes. Esa ruta directa no queda protegida por esta integración y no debe usarse para autorizar operaciones. La composición mediante `build_trusted_time_lab_authorization_verifier` es la ruta que aplica las comprobaciones de identidad de reloj. Una siguiente fase de endurecimiento deberá migrar los llamadores y retirar los defaults locales.
+
 El constructor de composición comprueba identidad de objeto, no solo igualdad de valores: rechaza proveedores creados con otro reloj y rechaza un `LiveEd25519KeyringVerifier` que no esté respaldado por el proveedor de claves emisoras validado. Así evita que una ruta temporal de la cadena vuelva silenciosamente al reloj civil del host.
 
 Ejemplo de composición (los proveedores y checkpoints concretos se aprovisionan por separado):
