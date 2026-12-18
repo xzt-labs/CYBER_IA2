@@ -6,6 +6,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from lab_authorization_contract import AUTHORIZATION_SCHEMA, authorization_digest
+from operator_registry_trust import (
+    AuthenticatedOperatorRegistryProvider, OPERATOR_REGISTRY_SNAPSHOT_SCHEMA,
+    OperatorRegistryTrustError, sign_operator_registry_snapshot,
+)
 from lab_authorization_trust import (
     AUTHORITY_REGISTRY_SCHEMA, ENVIRONMENT_ATTESTATION_SCHEMA,
     LabAuthorizationTrustError, LabAuthorizationTrustVerifier,
@@ -55,6 +59,8 @@ def registry(**operator_overrides):
     return {
         "schema": AUTHORITY_REGISTRY_SCHEMA,
         "revision": 1,
+        "issued_at": "2026-12-18T14:59:30Z",
+        "expires_at": "2026-12-18T15:00:30Z",
         "operators": {"operator-001": operator},
     }
 
@@ -203,6 +209,8 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             self.verifier(self.auth)
         self.registry_state = {
             "schema": AUTHORITY_REGISTRY_SCHEMA, "revision": True,
+            "issued_at": "2026-12-18T14:59:30Z",
+            "expires_at": "2026-12-18T15:00:30Z",
             "operators": {"operator-001": registry()["operators"]["operator-001"]},
         }
         with self.assertRaisesRegex(LabAuthorizationTrustError, "revision"):
@@ -326,6 +334,154 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(LabAuthorizationTrustError, "time budget"):
             verifier(self.auth)
+
+
+
+    def test_operator_registry_expiry_is_rechecked_after_attestation_provider(self):
+        times = iter((NOW, NOW + timedelta(seconds=40)))
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), self.attestation_provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
+        )
+        with self.assertRaisesRegex(LabAuthorizationTrustError, "registry snapshot expired"):
+            verifier(self.auth)
+
+
+class MemoryRegistryCheckpoint:
+    def __init__(self):
+        self.value = None
+        self.fail_cas = False
+        self.corrupt_after_write = False
+
+    def read(self):
+        return copy.deepcopy(self.value)
+
+    def compare_and_set(self, expected_revision, new_revision, fingerprint):
+        if self.fail_cas:
+            return False
+        current = 0 if self.value is None else self.value["revision"]
+        if current != expected_revision or new_revision <= expected_revision:
+            return False
+        self.value = {"revision": new_revision, "fingerprint": fingerprint}
+        if self.corrupt_after_write:
+            self.value["revision"] += 1
+        return True
+
+
+class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
+    def setUp(self):
+        self.private = Ed25519PrivateKey.generate()
+        self.private_bytes = self.private.private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+            serialization.NoEncryption(),
+        )
+        self.public_bytes = self.private.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+        )
+        self.checkpoint = MemoryRegistryCheckpoint()
+        self.state = {
+            "schema": OPERATOR_REGISTRY_SNAPSHOT_SCHEMA,
+            "revision": 1,
+            "issued_at": "2026-12-18T14:59:30Z",
+            "expires_at": "2026-12-18T15:00:30Z",
+            "operators": registry()["operators"],
+        }
+        self.envelope = self.envelope_for(self.state)
+        self.provider = AuthenticatedOperatorRegistryProvider(
+            lambda: copy.deepcopy(self.envelope),
+            trusted_key_id="operator-registry-key",
+            trusted_public_key=self.public_bytes,
+            checkpoint_store=self.checkpoint,
+            clock=lambda: NOW,
+        )
+
+    def envelope_for(self, state):
+        return {
+            "snapshot": copy.deepcopy(state),
+            "key_id": "operator-registry-key",
+            **sign_operator_registry_snapshot(state, private_key_bytes=self.private_bytes),
+        }
+
+    def test_accepts_signed_fresh_snapshot_and_advances_external_checkpoint(self):
+        result = self.provider()
+        self.assertEqual(result["revision"], 1)
+        self.assertEqual(result["operators"], self.state["operators"])
+        self.assertEqual(self.checkpoint.value["revision"], 1)
+        self.assertEqual(self.provider()["revision"], 1)
+
+    def test_rejects_snapshot_revision_rollback_after_checkpoint(self):
+        self.state["revision"] = 2
+        self.envelope = self.envelope_for(self.state)
+        self.provider()
+        self.state["revision"] = 1
+        self.envelope = self.envelope_for(self.state)
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "rollback"):
+            self.provider()
+
+    def test_rejects_same_revision_content_mutation(self):
+        self.provider()
+        self.state["operators"]["operator-001"]["active"] = False
+        self.envelope = self.envelope_for(self.state)
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "without a revision"):
+            self.provider()
+
+    def test_rejects_invalid_signature_and_wrong_signing_identity(self):
+        self.envelope["signature"] = "A" * 88
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "signature is invalid"):
+            self.provider()
+        self.envelope = self.envelope_for(self.state)
+        self.envelope["key_id"] = "untrusted-registry-key"
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "identity"):
+            self.provider()
+
+    def test_rejects_expired_future_and_overlong_snapshots(self):
+        for updates in (
+            {"issued_at": "2026-12-18T15:00:01Z"},
+            {"expires_at": "2026-12-18T14:59:59Z"},
+            {"expires_at": "2026-12-18T15:01:00Z"},
+        ):
+            state = dict(self.state, **updates)
+            self.envelope = self.envelope_for(state)
+            with self.subTest(updates=updates):
+                with self.assertRaises(OperatorRegistryTrustError):
+                    self.provider()
+
+    def test_rejects_snapshot_that_expires_during_checkpoint_io(self):
+        times = iter((NOW, NOW + timedelta(minutes=1)))
+        provider = AuthenticatedOperatorRegistryProvider(
+            lambda: copy.deepcopy(self.envelope),
+            trusted_key_id="operator-registry-key",
+            trusted_public_key=self.public_bytes,
+            checkpoint_store=self.checkpoint,
+            clock=lambda: next(times),
+        )
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "expired during"):
+            provider()
+
+    def test_checkpoint_cas_failure_and_read_after_write_mismatch_fail_closed(self):
+        self.checkpoint.fail_cas = True
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "CAS failed"):
+            self.provider()
+        self.checkpoint.fail_cas = False
+        self.checkpoint.corrupt_after_write = True
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "read-after-write"):
+            self.provider()
+
+    def test_checkpoint_provider_failure_fails_closed(self):
+        class OfflineCheckpoint:
+            def read(self):
+                raise OSError("offline")
+            def compare_and_set(self, *_args):
+                return False
+        provider = AuthenticatedOperatorRegistryProvider(
+            lambda: copy.deepcopy(self.envelope),
+            trusted_key_id="operator-registry-key",
+            trusted_public_key=self.public_bytes,
+            checkpoint_store=OfflineCheckpoint(),
+            clock=lambda: NOW,
+        )
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "failed closed"):
+            provider()
 
 if __name__ == "__main__":
     unittest.main()

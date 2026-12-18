@@ -10,6 +10,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import re
 import secrets
 import time
@@ -117,7 +118,7 @@ class LabAuthorizationTrustVerifier:
             if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
                 raise LabAuthorizationTrustError("Trust verifier clock must return timezone-aware time.")
             now = now.astimezone(timezone.utc)
-            self._verify_operator_authority(authorization)
+            registry_expires = self._verify_operator_authority(authorization, now)
             attestation_expires = self._verify_environment_attestation(authorization, now)
             final_now = self._clock()
             if (not isinstance(final_now, datetime) or final_now.tzinfo is None
@@ -126,11 +127,13 @@ class LabAuthorizationTrustVerifier:
             final_now = final_now.astimezone(timezone.utc)
             # Revalidate both independent validity windows after every provider call.
             validate_authorization(authorization, now=final_now)
+            if registry_expires <= final_now:
+                raise LabAuthorizationTrustError("Operator registry snapshot expired during trust verification.")
             if attestation_expires <= final_now:
                 raise LabAuthorizationTrustError("Environment attestation expired during trust verification.")
             elapsed = self._monotonic() - started
-            if (not isinstance(elapsed, (int, float)) or elapsed < 0
-                    or elapsed > self._max_provider_elapsed_seconds):
+            if (not isinstance(elapsed, (int, float)) or not math.isfinite(elapsed)
+                    or elapsed < 0 or elapsed > self._max_provider_elapsed_seconds):
                 raise LabAuthorizationTrustError("External trust providers exceeded the verification time budget.")
             return True
         except LabAuthorizationTrustError:
@@ -138,15 +141,32 @@ class LabAuthorizationTrustVerifier:
         except Exception as error:
             raise LabAuthorizationTrustError("External authorization trust check failed closed.") from error
 
-    def _verify_operator_authority(self, authorization: dict[str, Any]) -> None:
+    def _verify_operator_authority(
+        self, authorization: dict[str, Any], now: datetime,
+    ) -> datetime:
         registry = self._registry_provider()
-        if not isinstance(registry, Mapping) or set(registry) != {"schema", "revision", "operators"}:
+        if not isinstance(registry, Mapping) or set(registry) != {
+            "schema", "revision", "issued_at", "expires_at", "operators",
+        }:
             raise LabAuthorizationTrustError("Operator registry is malformed.")
         revision = registry["revision"]
         if (registry["schema"] != AUTHORITY_REGISTRY_SCHEMA
                 or isinstance(revision, bool) or not isinstance(revision, int) or revision < 1
                 or not isinstance(registry["operators"], Mapping)):
             raise LabAuthorizationTrustError("Operator registry schema or revision is invalid.")
+
+        try:
+            issued = datetime.fromisoformat(registry["issued_at"].replace("Z", "+00:00"))
+            expires = datetime.fromisoformat(registry["expires_at"].replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError) as error:
+            raise LabAuthorizationTrustError("Operator registry timestamps are malformed.") from error
+        if (issued.tzinfo is None or expires.tzinfo is None
+                or issued.utcoffset() is None or expires.utcoffset() is None):
+            raise LabAuthorizationTrustError("Operator registry timestamps must include a timezone.")
+        issued, expires = issued.astimezone(timezone.utc), expires.astimezone(timezone.utc)
+        if (expires <= issued or (expires - issued).total_seconds() > 60
+                or issued > now or expires <= now):
+            raise LabAuthorizationTrustError("Operator registry snapshot is expired or outside its freshness window.")
 
         operator_id = authorization.get("authorized_by")
         operator = registry["operators"].get(operator_id)
@@ -171,6 +191,7 @@ class LabAuthorizationTrustVerifier:
             raise LabAuthorizationTrustError("Operator is not authorized for every requested asset.")
         if not set(authorization.get("techniques", ())).issubset(set(operator["techniques"])):
             raise LabAuthorizationTrustError("Operator is not authorized for every requested technique.")
+        return expires
 
     def _verify_environment_attestation(
         self, authorization: dict[str, Any], now: datetime,
