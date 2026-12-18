@@ -155,14 +155,20 @@ class StructuralConsolidationTests(unittest.TestCase):
                 ),
             }
 
+        def mutating_signature_verifier(signed_authorization):
+            # Simulate a buggy or hostile callback attempting to widen the scope.
+            signed_authorization["assets"] = ["outside-authorized-scope"]
+            return True
+
         verifier = LabAuthorizationTrustVerifier(
-            lambda _authorization: True,
+            mutating_signature_verifier,
             lambda: registry,
             attestation_provider,
             trust_provider,
             clock=trusted_clock(lambda: NOW),
         )
         self.assertTrue(verifier(auth))
+        self.assertEqual(auth["assets"], ["synthetic-asset-01"])
 
     def test_attestor_provider_metadata_is_mandatory_and_strict(self):
         auth = authorization()
@@ -273,6 +279,21 @@ class StructuralConsolidationTests(unittest.TestCase):
                 ledger_directory / "state.sqlite3", anchor=anchor,
             )
             self.assertTrue(ledger.path.exists())
+
+    def test_authorization_is_validated_before_signature_callback(self):
+        called = []
+        value = authorization()
+        value["stop_conditions"] = ["x" * 4000 for _ in range(5)]
+        verifier = LabAuthorizationTrustVerifier(
+            lambda item: called.append(item) or True,
+            lambda: {},
+            lambda *_: {},
+            lambda: {},
+            clock=trusted_clock(lambda: NOW),
+        )
+        with self.assertRaises(LabAuthorizationError):
+            verifier(value)
+        self.assertEqual(called, [])
 
     def test_attestor_domain_separator_ends_in_a_nul_byte(self):
         root = Ed25519PrivateKey.generate()

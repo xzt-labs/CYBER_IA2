@@ -20,6 +20,9 @@ class Missing:
  def read(self):return None
  def compare_and_set(self,*a):return False
 class Tests(unittest.TestCase):
+ def test_domain_separator_ends_in_a_nul_byte(self):
+  self.assertTrue(issuer_keyring_snapshot_bytes(self.s).startswith(b"CYBER_IA2_ISSUER_KEYRING_SNAPSHOT_V1\x00"))
+
  def setUp(self):
   self.root=Ed25519PrivateKey.generate();self.priv=self.root.private_bytes(serialization.Encoding.Raw,serialization.PrivateFormat.Raw,serialization.NoEncryption());self.pub=self.root.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
   self.issuer=Ed25519PrivateKey.generate().public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)

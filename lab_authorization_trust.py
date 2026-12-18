@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 import hashlib
 import json
 import math
@@ -24,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey,
 )
 
-from lab_authorization_contract import authorization_digest, validate_authorization
+from lab_authorization_contract import authorization_digest, snapshot_authorization, validate_authorization
 
 AUTHORITY_REGISTRY_SCHEMA = "cyber-ia2-operator-registry-v1"
 ENVIRONMENT_ATTESTATION_SCHEMA = "cyber-ia2-environment-attestation-v1"
@@ -118,12 +119,16 @@ class LabAuthorizationTrustVerifier:
     def __call__(self, authorization: dict[str, Any]) -> bool:
         try:
             started = self._monotonic()
-            if self._signature_verifier(authorization) is not True:
-                raise LabAuthorizationTrustError("Authorization issuer signature was not verified.")
             now = self._clock()
             if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
                 raise LabAuthorizationTrustError("Trust verifier clock must return timezone-aware time.")
             now = now.astimezone(timezone.utc)
+            # Capture and validate one bounded canonical snapshot before calling
+            # any external verifier. Give the signature verifier its own copy so
+            # even a buggy callback cannot mutate the policy used below.
+            authorization = snapshot_authorization(authorization, now=now)
+            if self._signature_verifier(copy.deepcopy(authorization)) is not True:
+                raise LabAuthorizationTrustError("Authorization issuer signature was not verified.")
             registry_expires = self._verify_operator_authority(authorization, now)
             attestation_expires = self._verify_environment_attestation(authorization, now)
             final_now = self._clock()

@@ -8,7 +8,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,Ed25519PublicKey
 ISSUER_KEYRING_SCHEMA="cyber-ia2-issuer-keyring-v1"
 _SNAPSHOT_SCHEMA="cyber-ia2-issuer-keyring-snapshot-v1"
-_DOMAIN=b"CYBER_IA2_ISSUER_KEYRING_SNAPSHOT_V1\\x00"
+_DOMAIN=b"CYBER_IA2_ISSUER_KEYRING_SNAPSHOT_V1\x00"
 _ID=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$");_SHA=re.compile(r"^[0-9a-f]{64}$")
 _MAX_BYTES=262144;_MAX_KEYS=4096;_MAX_AGE=60
 class IssuerKeyringTrustError(ValueError): pass

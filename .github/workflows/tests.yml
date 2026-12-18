@@ -94,3 +94,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_trusted_time_quorum.py' -v
       - name: Shared authorization checkpoint quorum tests
         run: python -m unittest discover -s tests -p 'test_quorum_checkpoint.py' -v
+      - name: Issuer keyring trust tests
+        run: python -m unittest discover -s tests -p 'test_issuer_keyring_trust.py' -v
+      - name: Structural authorization consolidation regressions
+        run: python -m unittest discover -s tests -p 'test_structural_consolidation.py' -v

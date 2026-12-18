@@ -96,6 +96,22 @@ def authorization_digest(authorization: dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def snapshot_authorization(
+    authorization: Any, *, now: datetime | None = None,
+) -> dict[str, Any]:
+    """Capture bounded canonical JSON once and validate the detached snapshot.
+
+    This prevents callers or signature-verifier callbacks from changing the
+    policy object between validation, signature verification and attestation.
+    """
+    encoded = _bounded_authorization_bytes(authorization)
+    try:
+        detached = json.loads(encoded.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise LabAuthorizationError("Authorization snapshot is not canonical UTF-8 JSON.") from error
+    return validate_authorization(detached, now=now)
+
+
 def validate_authorization(
     authorization: Any, *, now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -194,5 +210,5 @@ def authenticate_authorization(
 
 __all__ = [
     "AUTHORIZATION_SCHEMA", "TECHNIQUES", "LabAuthorizationError",
-    "authorization_digest", "validate_authorization", "authenticate_authorization",
+    "authorization_digest", "snapshot_authorization", "validate_authorization", "authenticate_authorization",
 ]
