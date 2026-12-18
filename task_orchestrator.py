@@ -154,7 +154,46 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         _persist(current, checkpoint_root, ledger)
         started = time.monotonic()
         try:
-            result = executor.execute(copy.deepcopy(current), step)
+            attempt_callback = getattr(executor, "execute_with_attempt_callbacks", None)
+            if callable(attempt_callback):
+                def attempt_started(attempt_number, prior_attempts):
+                    nonlocal current
+                    results = copy.deepcopy(current["results"])
+                    results[step_id] = {
+                        "status": "in_progress",
+                        "supervision": {
+                            "status": "in_progress",
+                            "attempts": copy.deepcopy(prior_attempts),
+                            "active_attempt": {"attempt": attempt_number, "status": "in_flight"},
+                        },
+                    }
+                    current = update_task(current, results=results)
+                    _persist(current, checkpoint_root, ledger)
+
+                def attempt_finished(record, attempts, feedback, supervision_status):
+                    nonlocal current
+                    results = copy.deepcopy(current["results"])
+                    results[step_id] = {
+                        "status": "in_progress",
+                        "supervision": {
+                            "status": "in_progress",
+                            "attempts": copy.deepcopy(attempts),
+                            "active_attempt": None,
+                            "last_feedback": copy.deepcopy(feedback),
+                            "max_attempts": step.get("budget", {}).get("max_attempts"),
+                            "last_boundary": supervision_status,
+                        },
+                    }
+                    current = update_task(current, results=results)
+                    _persist(current, checkpoint_root, ledger)
+
+                result = attempt_callback(
+                    copy.deepcopy(current), step,
+                    on_attempt_started=attempt_started,
+                    on_attempt_finished=attempt_finished,
+                )
+            else:
+                result = executor.execute(copy.deepcopy(current), step)
         except Exception as error:
             elapsed = int((time.monotonic() - started) * 1000)
             failure = {"step_id": step_id, "error_type": type(error).__name__,
@@ -249,11 +288,18 @@ def resume_task(task_id: str, executor: StepExecutor, *, checkpoint_root=None,
     task = restored["task"]
     inflight_step = task.get("inflight_step")
     if inflight_step:
-        raise OrchestrationError(
-            f"No se reanudará {task_id}: el paso {inflight_step} quedó en ejecución "
-            "cuando el proceso terminó. Su resultado es incierto; requiere reconciliación "
-            "explícita antes de continuar."
-        )
+        partial = task.get("results", {}).get(inflight_step, {})
+        supervision = partial.get("supervision", {}) if isinstance(partial, dict) else {}
+        if (not isinstance(supervision, dict)
+                or supervision.get("status") != "in_progress"
+                or supervision.get("active_attempt") is not None
+                or not isinstance(supervision.get("attempts"), list)):
+            raise OrchestrationError(
+                f"No se reanudará {task_id}: el paso {inflight_step} tiene una invocación "
+                "sin resultado confirmado. Requiere reconciliación explícita."
+            )
+        task = update_task(task, inflight_step=None)
+        _persist(task, checkpoint_root, ledger)
     if task["status"] not in {"pending", "running", "blocked"}:
         raise OrchestrationError(f"La tarea {task_id} está en estado terminal: {task['status']}.")
     return run_task(task, executor, checkpoint_root=checkpoint_root, ledger=ledger,
