@@ -129,6 +129,31 @@ class QuorumTrustedTimeSequenceStoreTests(unittest.TestCase):
         )
         self.assertEqual([s.value["sequence"] for s in stores], [6, 6, 6])
 
+    def test_cas_rechecks_quorum_before_writing_after_a_concurrent_change(self):
+        stores = self.stores()
+
+        class AdvanceOnSecondRead(MemoryStore):
+            def __init__(self, value):
+                super().__init__(value)
+                self.read_count = 0
+
+            def read(self):
+                self.read_count += 1
+                if self.read_count == 2:
+                    self.value = checkpoint(
+                        1, "2026-12-18T20:00:01Z", "1" * 64,
+                    )
+                return super().read()
+
+        stores[0] = AdvanceOnSecondRead(GENESIS)
+        quorum = QuorumTrustedTimeSequenceStore(stores)
+        with self.assertRaises(QuorumCheckpointError):
+            quorum.compare_and_set(
+                0, 2, "2026-12-18T20:00:02Z", "2" * 64,
+            )
+        self.assertEqual(stores[1].value["sequence"], 0)
+        self.assertEqual(stores[2].value["sequence"], 0)
+
     def test_cas_returns_false_for_stale_expected_sequence(self):
         stores = self.stores()
         latest = checkpoint(2, "2026-12-18T20:00:02Z", "2" * 64)
