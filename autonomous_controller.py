@@ -416,7 +416,9 @@ class AutonomousTaskController:
         if child.get("status") == "blocked":
             reconciled = any(
                 isinstance(item, dict)
-                and item.get("type") == "inflight_reconciliation"
+                and item.get("type") in {
+                    "inflight_reconciliation", "terminal_task_reconciliation"
+                }
                 and item.get("outcome") in {"confirmed_not_applied", "confirmed_applied"}
                 for item in child.get("decisions", [])
             )
