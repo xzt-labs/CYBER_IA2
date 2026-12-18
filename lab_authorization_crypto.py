@@ -189,7 +189,10 @@ class LiveEd25519KeyringVerifier:
             raise AuthorizationSignatureError("Issuer-key trust schema or revision is invalid.")
         keys = state["trusted_public_keys"]
         revoked = state["revoked_key_ids"]
-        if not isinstance(keys, Mapping) or not isinstance(revoked, (set, frozenset, list, tuple)):
+        if (not isinstance(keys, Mapping)
+                or not isinstance(revoked, (set, frozenset, list, tuple))
+                or any(not isinstance(item, str) for item in revoked)
+                or len(revoked) != len(set(revoked))):
             raise AuthorizationSignatureError("Issuer-key trust data is malformed.")
 
         verifier = Ed25519KeyringVerifier(keys, revoked_key_ids=frozenset(revoked))
@@ -200,14 +203,13 @@ class LiveEd25519KeyringVerifier:
         fingerprint = hashlib.sha256(json.dumps(
             fingerprint_payload, sort_keys=True, separators=(",", ":"), allow_nan=False,
         ).encode("utf-8")).hexdigest()
-        with self._lock:
-            if revision < self._last_revision:
-                raise AuthorizationSignatureError("Issuer-key trust revision rollback detected.")
-            if revision == self._last_revision and self._last_fingerprint != fingerprint:
-                raise AuthorizationSignatureError("Issuer-key trust changed without a revision increment.")
-            if revision > self._last_revision:
-                self._last_revision = revision
-                self._last_fingerprint = fingerprint
+        if revision < self._last_revision:
+            raise AuthorizationSignatureError("Issuer-key trust revision rollback detected.")
+        if revision == self._last_revision and self._last_fingerprint != fingerprint:
+            raise AuthorizationSignatureError("Issuer-key trust changed without a revision increment.")
+        if revision > self._last_revision:
+            self._last_revision = revision
+            self._last_fingerprint = fingerprint
         return verifier
 
     def verifier_for(self, signature_envelope: Any):
@@ -216,8 +218,11 @@ class LiveEd25519KeyringVerifier:
             signature_envelope = dict(signature_envelope)
 
         def verify(authorization: dict[str, Any]) -> bool:
-            verifier = self._current_verifier()
-            return verifier.verifier_for(signature_envelope)(authorization)
+            # Serialize refresh and signature verification so a concurrent call
+            # cannot advance the revision while this call uses an older snapshot.
+            with self._lock:
+                verifier = self._current_verifier()
+                return verifier.verifier_for(signature_envelope)(authorization)
         return verify
 
 
