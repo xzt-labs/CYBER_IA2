@@ -5,6 +5,7 @@ from attestor_trust import AuthenticatedAttestorTrustProvider, AttestorTrustErro
 from issuer_keyring_trust import AuthenticatedIssuerKeyringProvider, IssuerKeyringTrustError
 from lab_authorization_trust import LabAuthorizationTrustError, LabAuthorizationTrustVerifier
 from operator_registry_trust import AuthenticatedOperatorRegistryProvider, OperatorRegistryTrustError
+from trusted_time import TrustedTimeClock, TrustedTimeError
 
 
 class Checkpoint:
@@ -19,6 +20,14 @@ class TrustedTimeRequiredTests(unittest.TestCase):
     def setUp(self):
         self.checkpoint = Checkpoint()
         self.root_key = bytes(32)
+
+    def test_clock_rejects_duck_typed_host_clock(self):
+        class HostClock:
+            def now(self):
+                return None
+
+        with self.assertRaisesRegex(TrustedTimeError, "actual TrustedTimeVerifier"):
+            TrustedTimeClock(HostClock())
 
     def test_issuer_keyring_rejects_arbitrary_clock_callable(self):
         with self.assertRaisesRegex(IssuerKeyringTrustError, "TrustedTimeClock"):
