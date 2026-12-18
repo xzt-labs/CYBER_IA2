@@ -416,7 +416,7 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             **sign_operator_registry_snapshot(state, private_key_bytes=self.private_bytes),
         }
 
-    def test_accepts_signed_fresh_snapshot_and_advances_external_checkpoint(self):
+    def test_accepts_signed_fresh_snapshot_against_preprovisioned_checkpoint(self):
         result = self.provider()
         self.assertEqual(result["revision"], 1)
         self.assertEqual(result["operators"], self.state["operators"])
