@@ -29,6 +29,7 @@ _MANIFEST_FIELDS = {
     "inputs", "steps", "outputs", "acceptance", "allowed_tools", "safety_constraints",
 }
 _CATALOG_PREFIX = ("skills", "audit-team-a")
+_ACTIVATION_DOMAIN = b"CYBER_IA2_AUDIT_SKILL_ACTIVATION_V1\x00"
 _ROLE_TOKEN = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 
@@ -152,8 +153,9 @@ class AuditSkillRegistry:
                 return False
             Ed25519PublicKey.from_public_bytes(public_key).verify(
                 signature,
-                json.dumps(signed, sort_keys=True, ensure_ascii=False,
-                           separators=(",", ":"), allow_nan=False).encode("utf-8"),
+                _ACTIVATION_DOMAIN
+                + json.dumps(signed, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8"),
             )
             return True
         except (ValueError, TypeError, InvalidSignature):
