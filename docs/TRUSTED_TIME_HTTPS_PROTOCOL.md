@@ -142,3 +142,123 @@ client behavior and wire-format rejection, not a deployed service's guarantees. 
 provider identity, key custody, service controls, anti-rollback behavior and actual
 endpoint conformance are reviewed, the system remains **NO APTO for real lab operations**.
 Equipo A and its Skills remain disabled.
+
+
+## 2-of-3 independent checkpoint quorum
+
+trusted_time_quorum.py adds QuorumTrustedTimeSequenceStore, a provider-neutral
+2-of-3 register over three independently operated implementations of
+TrustedTimeSequenceStore.
+
+The wrapper applies these rules:
+
+- Exactly three distinct replica instances are required.
+- A read must observe at least two replicas and at least two must agree on the
+  exact highest sequence, UTC value and fingerprint.
+- A minority replica reporting a higher sequence is **not ignored**. The read
+  fails closed instead of returning the lower majority.
+- Equal sequence values with different fingerprints are a conflict and fail closed.
+- A write is attempted against all three replicas. A replica that is behind a
+  quorum-confirmed checkpoint may be advanced directly to the new record.
+- A write is accepted only after read-after-write observes the exact new record
+  on at least two replicas. Truthy non-boolean responses are not accepted.
+- A partial write that leaves one replica ahead of two others blocks subsequent
+  reads. The wrapper deliberately requires audited out-of-band reconciliation;
+  it does not guess which state should win.
+
+### Required deployment topology
+
+The three replicas must not be three tables, namespaces, or accounts controlled
+by one database administrator or one cloud recovery plane. They must have
+independent administrative credentials, backup/restore authority, failure
+domains and audit trails. Each underlying CAS must be linearizable and durable
+before returning success. The genesis record must be provisioned independently
+on all three replicas with dual control.
+
+This design tolerates one unavailable or stale replica and detects a single
+replica that reports a higher checkpoint than the quorum. It does **not** protect
+against compromise or rollback of two replicas, collusion by two administrators,
+a shared provider control plane that can roll back all replicas, or a malicious
+client that has authority to rewrite trust roots. A 2-of-3 quorum is not a
+cryptographic proof of the cloud provider's internal behavior.
+
+### Recovery policy
+
+If replicas diverge without a two-replica quorum for the highest record, the
+system remains blocked. Recovery requires independent review of audit logs and
+the last externally retained signed checkpoint, then a two-person,
+out-of-band reconciliation procedure. Never reset all replicas to genesis or
+accept the lower value merely to restore availability.
+
+The conformance suite in tests/test_trusted_time_quorum.py covers majority
+reads, stale replicas, minority rollback/high-watermark detection, conflicting
+fingerprints, unavailable replicas, strict CAS results, lost responses and
+partial-write lockout. These are synthetic tests of the client algorithm;
+they do not establish that deployed replicas are independent, durable or
+linearizable.
+
+**Production status remains NO APTO** until the actual three services and their
+administrative separation pass the external conformance and recovery review.
+
+
+### Consumer wiring
+
+The existing TrustedTimeVerifier consumes one TrustedTimeSequenceStore. The
+quorum wrapper can be supplied without changing that verifier:
+
+```python
+from trusted_time import TrustedTimeVerifier
+from trusted_time_https import HTTPSignedTimeSampleProvider, HTTPSignedTimeSequenceStore
+from trusted_time_quorum import QuorumTrustedTimeSequenceStore
+
+sequence_store = QuorumTrustedTimeSequenceStore([
+    HTTPSignedTimeSequenceStore(replica_a_url, namespace="cyber-ia2-time"),
+    HTTPSignedTimeSequenceStore(replica_b_url, namespace="cyber-ia2-time"),
+    HTTPSignedTimeSequenceStore(replica_c_url, namespace="cyber-ia2-time"),
+])
+time_verifier = TrustedTimeVerifier(
+    HTTPSignedTimeSampleProvider(time_authority_url, namespace="cyber-ia2-time"),
+    trusted_source_id=pinned_source_id,
+    trusted_public_key=pinned_ed25519_public_key,
+    sequence_store=sequence_store,
+)
+```
+
+This is a wiring example only. The three URLs, TLS/mTLS identities, pinned
+signing key and genesis values must be provisioned out of band. Do not point
+the three entries at aliases of one database or one administrative plane.
+
+
+## Time authority implementation requirements
+
+The existing Ed25519 envelope is the intended evidence format for this verifier.
+An RFC 3161 TSA token is not a drop-in replacement: its serial number is unique
+under the TSA policy but is not guaranteed to be a globally increasing sequence,
+and its CMS signature/policy validation is a different verification path. Do not
+copy a TSA serial number into the current signed-sample sequence field and assume
+it is monotonic.
+
+A future time-authority service should be isolated from CYBER_IA2 and should:
+
+- Discipline its UTC estimate from multiple independent upstream sources.
+  NTS (RFC 8915) can authenticate NTP exchanges and protect against packet
+  spoofing/replay; it does not prove that a source is accurate and does not
+  itself produce the Ed25519 sample required by this protocol.
+- Require multiple healthy sources from independent operators/networks, bound
+  source disagreement and estimated uncertainty, and stop signing when source
+  quality falls outside policy.
+- Define holdover limits, leap-second handling, clock-step policy, monitoring,
+  and conservative upper-bound calculation. Never use an unqualified host wall
+  clock as the sole root of time.
+- Protect the Ed25519 signing key outside the CYBER_IA2 process. A signing HSM
+  protects key material but does not establish clock accuracy or sequence
+  monotonicity.
+- Allocate the signed sample sequence durably across authority restarts and
+  failover. A rollback in the authority's own sequence state must cause signing
+  to stop, not issue an old sequence.
+- Keep its signing/audit administration separate from the checkpoint witness
+  administration. A single operator must not be able to roll back both trust
+  domains unnoticed.
+
+Reference: RFC 8915, Network Time Security (NTS):
+https://www.rfc-editor.org/rfc/rfc8915.html

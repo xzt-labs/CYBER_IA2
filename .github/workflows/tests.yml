@@ -90,3 +90,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_trusted_time_required.py' -v
       - name: Trusted-time HTTPS adapter tests
         run: python -m unittest discover -s tests -p 'test_trusted_time_https.py' -v
+      - name: Trusted-time quorum anti-rollback tests
+        run: python -m unittest discover -s tests -p 'test_trusted_time_quorum.py' -v
