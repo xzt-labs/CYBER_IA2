@@ -57,6 +57,17 @@ class OllamaGatewayTests(unittest.TestCase):
         gateway.generate([{"role": "user", "content": "test"}])
         self.assertEqual(calls[-1], 30)
 
+
+    def test_rejects_non_finite_or_non_positive_deadlines(self):
+        gateway = OllamaGateway("fixture-model", opener=lambda *args, **kwargs: None)
+        for invalid in (0, -1, float("nan"), float("inf"), True):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    gateway.generate_with_timeout(
+                        [{"role": "user", "content": "test"}],
+                        timeout_seconds=invalid,
+                    )
+
     def test_requires_messages(self):
         with self.assertRaises(ValueError):
             OllamaGateway("model").generate([])
