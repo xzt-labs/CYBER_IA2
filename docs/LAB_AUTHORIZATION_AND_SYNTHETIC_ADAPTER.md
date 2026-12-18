@@ -169,3 +169,6 @@ El checkpoint incluido en pruebas es solo un doble en memoria. No hay backend de
 - Los datos se separan del objeto mutable del proveedor después de la serialización canónica.
 
 El doble de checkpoint con lock/barrier solo prueba el comportamiento del cliente ante estas condiciones. No sustituye un servicio externo durable, linealizable y resistente a rollback.
+
+
+**Supuesto de tiempo pendiente:** la frescura depende del reloj UTC del host. La monotonic clock solo mide duración dentro del proceso y no protege frente a un retroceso del reloj civil durante un reinicio. Antes de producción se necesita una fuente de tiempo confiable/monitorizada o una atestación temporal independiente; una hora local manipulable no basta para demostrar expiración real.
