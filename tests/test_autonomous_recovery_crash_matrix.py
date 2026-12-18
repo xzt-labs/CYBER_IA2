@@ -1,9 +1,8 @@
 """Cold crash-boundary tests for autonomous-controller recovery.
 
-These tests distinguish safe refusal from successful recovery. In particular,
-a crash after the task orchestrator has committed a completed task but before
-the outer controller checkpoint is updated is currently fail-closed, but is not
-yet automatically adoptable by the controller.
+These tests distinguish safe refusal from successful recovery. A completed,
+independently verified child checkpoint may be adopted by the outer controller
+without replay; incomplete or mismatched child state remains fail-closed.
 """
 import tempfile
 import unittest
@@ -14,6 +13,7 @@ import autonomous_controller as controller_module
 from autonomous_controller import AutonomousControllerError, AutonomousTaskController
 from autonomous_controller_checkpoint import AutonomousControllerCheckpointError
 from task_contract import load_task_checkpoint
+from execution_ledger import ExecutionLedger
 
 
 class Planner:
@@ -63,11 +63,11 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
-    def make_controller(self, executor):
+    def make_controller(self, executor, *, ledger=None):
         return AutonomousTaskController(
             planner=Planner(), executor=executor, evidence_verifier=Verifier(),
             investigator=lambda data: {"findings": ["fixture finding"]},
-            checkpoint_root=self.root, max_iterations=2,
+            checkpoint_root=self.root, ledger=ledger, max_iterations=2,
         )
 
     def test_failure_to_commit_executing_checkpoint_prevents_executor_invocation(self):
@@ -92,7 +92,7 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         )
         self.assertEqual(saved["phase"], "planning")
 
-    def test_crash_after_task_commit_before_outer_commit_fails_closed_without_replay(self):
+    def test_adopts_committed_verified_child_after_outer_commit_crash_without_replay(self):
         executor = Executor()
         controller = self.make_controller(executor)
         real_run_task = controller_module.run_task
@@ -115,15 +115,113 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         self.assertEqual(executor.calls, [("crash-after-inner-commit.i1", "one")])
 
         replacement_executor = Executor()
-        with self.assertRaisesRegex(AutonomousControllerError, "reconcile"):
-            self.make_controller(replacement_executor).resume("crash-after-inner-commit")
-
-        # Repeated recovery attempts remain blocked; neither the completed task
-        # nor its external effect is invoked again.
-        with self.assertRaisesRegex(AutonomousControllerError, "reconcile"):
-            self.make_controller(replacement_executor).resume("crash-after-inner-commit")
+        adopted = self.make_controller(replacement_executor).resume("crash-after-inner-commit")
+        self.assertEqual(adopted["status"], "succeeded")
+        self.assertEqual(adopted["phase"], "terminal")
+        self.assertEqual(adopted["stop_reason"], "all_steps_independently_verified")
+        self.assertEqual(adopted["action_count"], 1)
+        self.assertEqual(adopted["executor_attempt_count"], 1)
+        self.assertEqual(adopted["active_task_id"], None)
+        self.assertEqual(len(adopted["iterations"]), 1)
+        self.assertEqual(adopted["iterations"][0]["completed_steps"], ["one"])
         self.assertEqual(replacement_executor.calls, [])
         self.assertEqual(executor.calls, [("crash-after-inner-commit.i1", "one")])
+
+        # The adopted terminal checkpoint is idempotent with respect to effects:
+        # a second resume is rejected as terminal and never calls the executor.
+        with self.assertRaisesRegex(AutonomousControllerError, "not resumable"):
+            self.make_controller(replacement_executor).resume("crash-after-inner-commit")
+        self.assertEqual(replacement_executor.calls, [])
+
+    def test_experience_adoption_is_idempotent_if_outer_checkpoint_write_fails(self):
+        ledger = ExecutionLedger(self.root / "experience-ledger.sqlite3")
+        executor = Executor()
+        controller = self.make_controller(executor, ledger=ledger)
+        real_run_task = controller_module.run_task
+
+        def crash_after_task_commit(*args, **kwargs):
+            result = real_run_task(*args, **kwargs)
+            raise SimulatedProcessCrash("crash before experience recording")
+
+        with patch.object(controller_module, "run_task", side_effect=crash_after_task_commit):
+            with self.assertRaises(SimulatedProcessCrash):
+                controller.run("adoption-experience-idempotent", "Preserve experience history")
+
+        replacement_executor = Executor()
+        replacement = self.make_controller(replacement_executor, ledger=ledger)
+        real_save = controller_module.save_controller_checkpoint
+
+        def fail_terminal_save(task_id, state, *, root=None):
+            if state.get("phase") == "terminal":
+                raise AutonomousControllerCheckpointError("simulated outer checkpoint write failure")
+            return real_save(task_id, state, root=root)
+
+        with patch.object(controller_module, "save_controller_checkpoint", side_effect=fail_terminal_save):
+            with self.assertRaisesRegex(AutonomousControllerError, "Could not persist adopted"):
+                replacement.resume("adoption-experience-idempotent")
+
+        def experience_events():
+            return [
+                event for event in ledger.history(
+                    namespace="cyber_ia2.experience.autonomous", limit=1000,
+                )
+                if event.get("metadata", {}).get("experience", {}).get("task_id")
+                == "adoption-experience-idempotent.i1.experience.one"
+            ]
+
+        self.assertEqual(len(experience_events()), 1)
+        adopted = replacement.resume("adoption-experience-idempotent")
+        self.assertEqual(adopted["status"], "succeeded")
+        self.assertEqual(len(experience_events()), 1)
+        self.assertEqual(replacement_executor.calls, [])
+        self.assertEqual(executor.calls, [("adoption-experience-idempotent.i1", "one")])
+        self.assertTrue(ledger.verify()["valid"])
+
+    def test_adoption_rejects_child_checkpoint_bound_to_another_parent(self):
+        executor = Executor()
+        controller = self.make_controller(executor)
+        real_run_task = controller_module.run_task
+
+        def crash_after_task_commit(*args, **kwargs):
+            result = real_run_task(*args, **kwargs)
+            raise SimulatedProcessCrash("crash before outer commit")
+
+        with patch.object(controller_module, "run_task", side_effect=crash_after_task_commit):
+            with self.assertRaises(SimulatedProcessCrash):
+                controller.run("adoption-wrong-parent", "Reject mismatched child binding")
+
+        from task_contract import load_task_checkpoint, save_task_checkpoint
+        child = load_task_checkpoint("adoption-wrong-parent.i1", root=self.root)["task"]
+        child["context"]["autonomous_parent_task_id"] = "different-parent"
+        save_task_checkpoint(child, root=self.root)
+
+        replacement_executor = Executor()
+        with self.assertRaisesRegex(AutonomousControllerError, "not a completed checkpoint bound"):
+            self.make_controller(replacement_executor).resume("adoption-wrong-parent")
+        self.assertEqual(replacement_executor.calls, [])
+
+    def test_adoption_rejects_child_plan_fingerprint_mismatch(self):
+        executor = Executor()
+        controller = self.make_controller(executor)
+        real_run_task = controller_module.run_task
+
+        def crash_after_task_commit(*args, **kwargs):
+            result = real_run_task(*args, **kwargs)
+            raise SimulatedProcessCrash("crash before outer commit")
+
+        with patch.object(controller_module, "run_task", side_effect=crash_after_task_commit):
+            with self.assertRaises(SimulatedProcessCrash):
+                controller.run("adoption-wrong-plan", "Reject changed child plan")
+
+        from task_contract import load_task_checkpoint, save_task_checkpoint
+        child = load_task_checkpoint("adoption-wrong-plan.i1", root=self.root)["task"]
+        child["plan"][0]["objective"] = "tampered after completion"
+        save_task_checkpoint(child, root=self.root)
+
+        replacement_executor = Executor()
+        with self.assertRaisesRegex(AutonomousControllerError, "fingerprint"):
+            self.make_controller(replacement_executor).resume("adoption-wrong-plan")
+        self.assertEqual(replacement_executor.calls, [])
 
     def test_corrupt_outer_checkpoint_is_rejected_without_execution(self):
         executor = Executor()

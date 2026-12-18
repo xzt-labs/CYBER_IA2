@@ -238,6 +238,7 @@ class AutonomousTaskControllerTests(unittest.TestCase):
             "config": {
                 "max_iterations": 3, "max_actions": 24,
                 "max_wall_seconds": 1800.0, "max_attempts": 2,
+                "max_planner_calls": 10, "max_investigation_calls": 8,
             },
             "elapsed_wall_seconds": 0.0,
             "active_task_id": "cold-resume-inflight.i1",
