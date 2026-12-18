@@ -445,6 +445,25 @@ os._exit(24)
         self.assertEqual(before, after)
         self.assertEqual(first["operations"], 2)
 
+    def test_anchor_tracks_authorization_events_across_unrelated_ledger_entries(self):
+        from execution_ledger import ExecutionLedger
+        general = ExecutionLedger(self.ledger_path)
+        general.append(
+            namespace="cyber_ia2.general", task="synthetic unrelated event",
+            status="completed", tool="fixture", evidence={"ok": True}, duration_ms=0,
+        )
+        self.run_operation("fixture.inventory", {}, operation_id="auth-after-general")
+        self.assertTrue(self.ledger.verify_authorization_history()["valid"])
+        general.append(
+            namespace="cyber_ia2.general", task="another unrelated event",
+            status="completed", tool="fixture", evidence={"ok": True}, duration_ms=0,
+        )
+        self.assertTrue(self.ledger.verify_authorization_history()["valid"])
+        self.run_operation("fixture.inventory", {}, operation_id="auth-after-second-general")
+        audit = self.ledger.verify_authorization_history()
+        self.assertTrue(audit["valid"], audit)
+        self.assertEqual(audit["operations"], 2)
+
     def test_external_anchor_ahead_of_sqlite_blocks_recovery_and_new_operations(self):
         self.anchor.append(1, "a" * 64)
         audit = self.ledger.verify_authorization_history()
