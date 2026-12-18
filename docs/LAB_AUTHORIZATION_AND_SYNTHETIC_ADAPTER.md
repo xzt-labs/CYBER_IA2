@@ -71,9 +71,9 @@ Este cambio no habilita actividad de red, no valida hallazgos en aplicaciones de
 ## Anclaje externo del ledger
 
 El consumo de autorizaciones requiere ahora un `SignedFileLedgerAnchor` separado de SQLite:
-- Cada operación prepara el evento SQLite dentro de `BEGIN IMMEDIATE`, verifica que el checkpoint externo coincide con la cabeza actual y añade un checkpoint Ed25519 con secuencia y hash del evento.
+- Cada operación prepara el evento SQLite dentro de `BEGIN IMMEDIATE`, verifica que el checkpoint externo coincide con el último evento de autorización y añade un checkpoint Ed25519 con secuencia de checkpoint y secuencia/hash del evento de autorización.
 - El checkpoint se escribe en un archivo append-only distinto, con bloqueo exclusivo, permisos privados, `fsync` del archivo y del directorio. La clave privada se entrega desde fuera del módulo; no se genera ni se guarda en el repositorio o en SQLite.
-- El anclaje se confirma antes del commit SQLite. Si el proceso cae entre ambas escrituras, el anclaje queda por delante y el sistema falla cerrado. Si SQLite ya tiene eventos y falta el anclaje, también se bloquea. No hay reconciliación ni bootstrap automático.
+- El anclaje se confirma antes del commit SQLite. Si el proceso cae entre ambas escrituras, el anclaje queda por delante y el sistema falla cerrado. Si SQLite ya contiene eventos de autorización y falta el anclaje, también se bloquea. No hay reconciliación ni bootstrap automático.
 - Un ledger existente no se debe conectar a un anclaje vacío. Antes de migrarlo, un operador debe verificar de forma independiente su historial y provisionar un checkpoint inicial mediante un procedimiento de bootstrap revisado; esta implementación no incluye un bootstrap que confíe silenciosamente en datos preexistentes.
 - El archivo de anclaje debe residir fuera del directorio SQLite y protegerse con permisos de usuario. Las pruebas usan claves efímeras y archivos temporales.
 
