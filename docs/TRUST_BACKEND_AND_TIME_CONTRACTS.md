@@ -171,3 +171,31 @@ trust snapshots store revision plus fingerprint.
 All providers continue to use synthetic checkpoint stores in unit tests.
 No production provider, credential, endpoint, account or service has been
 selected or connected. Production remains **NO APTO**.
+
+
+## Authorization composition boundary hardening
+
+The trusted-time composition builder now requires the exact repository
+implementations for all signed trust domains:
+`AuthenticatedIssuerKeyringProvider`,
+`LiveEd25519KeyringVerifier`,
+`AuthenticatedOperatorRegistryProvider`, and
+`AuthenticatedAttestorTrustProvider`. Attribute-compatible callables and
+subclasses are rejected; merely exposing a clock and checkpoint attribute is
+not proof that a provider verifies signed snapshots. The builder also checks
+that all three quorum stores and all nine replica objects are distinct.
+
+The authorization verifier now obtains trusted time and captures the input as
+bounded canonical JSON before calling the issuer-signature callback. It
+validates that detached snapshot first and gives the callback a separate copy,
+so mutation by the original caller or a callback cannot change the policy
+subsequently checked against operator authority and environment attestation.
+
+The issuer-keyring snapshot domain separator is a real trailing NUL byte,
+matching the intended domain-separation contract. Dedicated issuer-keyring
+and structural-consolidation regression suites are explicitly run by both CI
+workflows; their inclusion is not inferred from the general workflow status.
+
+These are software composition guarantees. They do not prove that configured
+remote services are independently administered, durable, linearizable, or
+rollback-resistant, and they do not measure real environment isolation.
