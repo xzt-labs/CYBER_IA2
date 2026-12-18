@@ -40,6 +40,9 @@ La verificación criptográfica prueba que la autorización fue firmada por quie
 - Si el ledger no existe, está corrupto, no puede leerse o no puede confirmar la transacción, la operación se bloquea. No existe contador alternativo en memoria.
 - El consumo se registra después de validar alcance, argumentos y tamaño del resultado, pero antes de devolverlo. Si el proceso cae después del commit y antes de entregar la respuesta, el presupuesto permanece consumido: es un fallo conservador, no un reintento automático.
 - El ledger es tamper-evident, no tamper-proof. Un administrador con acceso al archivo SQLite puede alterar o sustituir el almacén; producción requeriría almacenamiento protegido externamente y anclaje independiente de hashes.
+- `verify_authorization_history()` comprueba la cadena global y las invariantes semánticas de los eventos de autorización: tipo, digest, ID de evento, presupuesto constante, ordinales contiguos y ausencia de solicitudes repetidas dentro de cada autorización.
+- Si el proceso cae antes del commit, SQLite revierte la transacción incompleta; si cae después del commit y antes de entregar el resultado, el consumo persiste. En el segundo caso no se reejecuta automáticamente la operación: el operador debe consultar el ledger y reconciliar el resultado.
+- La recuperación es de solo lectura y no añade eventos ni altera el historial. Los eventos de consumo son terminales; no deben tratarse como tareas `started` ni marcarse como `interrupted` por el reconciliador genérico.
 
 El ledger conserva metadatos de operación, IDs, digest y presupuesto; nunca recibe claves privadas ni el sobre de firma.
 
