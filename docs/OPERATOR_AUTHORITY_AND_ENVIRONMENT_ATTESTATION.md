@@ -17,10 +17,7 @@ El proveedor de atestación recibe `(environment_id, authorization_digest, chall
 
 ## Registro de operadores
 
-El proveedor devuelve:
-- `schema = cyber-ia2-operator-registry-v1`;
-- `revision` entero positivo;
-- `operators` como mapa indexado por el identificador exacto del operador.
+El proveedor base devuelve un sobre firmado por una clave Ed25519 fijada fuera del proceso. `AuthenticatedOperatorRegistryProvider` valida el esquema de snapshot `cyber-ia2-operator-registry-snapshot-v1`, revisión entera positiva, `issued_at`, `expires_at` (ventana máxima de 60 segundos) y el mapa `operators`. La firma usa separación de dominio y el ID de clave debe coincidir con el configurado. Tras verificarla, el adaptador devuelve a `LabAuthorizationTrustVerifier` el esquema normalizado `cyber-ia2-operator-registry-v1` con revisión y marcas temporales.
 
 Cada operador contiene exactamente:
 - `active`;
@@ -60,13 +57,14 @@ El sobre identifica el attestor y contiene firma Ed25519. Las claves públicas y
 - No existe servicio de atestación, TPM, TEE, Secure Boot, medición de hipervisor, inspección de firewall ni inventario firmado.
 - El campo `measurement_digest` es un compromiso criptográfico declarado por el attestor; el verificador no descarga ni valida la evidencia medida.
 - No se demuestra que los IDs de activos correspondan a máquinas o servicios físicos reales.
-- No se demuestra que un proveedor de identidad o attestation mantenga alta disponibilidad, consistencia, frescura o protección anti-rollback.
+- No se demuestra que exista un checkpoint externo real con CAS linealizable, persistencia, alta disponibilidad y protección anti-rollback entre reinicios.
+- Los tests del registro autenticado usan un checkpoint en memoria; no prueban un servicio externo.
 - No se habilita ningún escaneo, explotación ni conexión de red.
 
 ## Requisitos para una integración real
 
 1. Seleccionar una fuente de identidad autoritativa y definir quién puede aprobar qué entornos y activos.
-2. Exigir autenticación fuerte, autorización mínima, auditoría inmutable, revisión de cambios y protección contra rollback del registro.
+2. Integrar un checkpoint externo autenticado, durable y linealizable; verificar CAS y lectura posterior en pruebas de fallos, failover y reinicio.
 3. Seleccionar un mecanismo de atestación que pueda medir el estado real requerido; documentar raíz de confianza, cadena de medición, frescura, nonce, anti-replay y revocación.
 4. Vincular los IDs de activos con identificadores de inventario verificables y con la identidad criptográfica de la máquina/entorno.
 5. Probar fallos de red, indisponibilidad, revocación, restauración antigua, rotación de claves y discrepancias.
