@@ -10,6 +10,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
@@ -23,27 +24,73 @@ OPERATOR_REGISTRY_SNAPSHOT_SCHEMA = "cyber-ia2-operator-registry-snapshot-v1"
 _REGISTRY_DOMAIN = b"CYBER_IA2_OPERATOR_REGISTRY_SNAPSHOT_V1\x00"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_SNAPSHOT_AGE_SECONDS = 60
+_MAX_SNAPSHOT_BYTES = 256 * 1024
+_MAX_JSON_DEPTH = 32
+_MAX_JSON_NODES = 20000
+_MAX_OPERATORS = 4096
 
 
 class OperatorRegistryTrustError(ValueError):
     """An operator-registry snapshot or its monotonic checkpoint was rejected."""
 
 
+def _validate_json_value(value: Any, *, depth: int, budget: list[int]) -> None:
+    budget[0] += 1
+    if budget[0] > _MAX_JSON_NODES or depth > _MAX_JSON_DEPTH:
+        raise OperatorRegistryTrustError("Registry snapshot exceeds structural limits.")
+    if value is None or type(value) is bool:
+        return
+    if type(value) is int:
+        if value.bit_length() > 4096:
+            raise OperatorRegistryTrustError("Registry snapshot integer exceeds size limits.")
+        return
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise OperatorRegistryTrustError("Registry snapshot numbers must be finite.")
+        return
+    if type(value) is str:
+        try:
+            budget[1] += len(value.encode("utf-8"))
+        except UnicodeError as error:
+            raise OperatorRegistryTrustError("Registry snapshot contains invalid Unicode.") from error
+        if budget[1] > _MAX_SNAPSHOT_BYTES:
+            raise OperatorRegistryTrustError("Registry snapshot exceeds the 256 KiB size limit.")
+        return
+    if type(value) is list:
+        for item in value:
+            _validate_json_value(item, depth=depth + 1, budget=budget)
+        return
+    if type(value) is dict:
+        for key, item in value.items():
+            if type(key) is not str:
+                raise OperatorRegistryTrustError("Registry snapshot object keys must be strings.")
+            _validate_json_value(key, depth=depth + 1, budget=budget)
+            _validate_json_value(item, depth=depth + 1, budget=budget)
+        return
+    raise OperatorRegistryTrustError("Registry snapshot must contain only plain JSON values.")
+
+
 def _canonical_bytes(value: Any) -> bytes:
+    _validate_json_value(value, depth=0, budget=[0, 0])
     try:
-        return json.dumps(
+        encoded = json.dumps(
             value, sort_keys=True, ensure_ascii=False,
             separators=(",", ":"), allow_nan=False,
         ).encode("utf-8")
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, UnicodeError, RecursionError) as error:
         raise OperatorRegistryTrustError("Registry snapshot must be finite JSON data.") from error
+    if len(encoded) > _MAX_SNAPSHOT_BYTES:
+        raise OperatorRegistryTrustError("Registry snapshot exceeds the 256 KiB size limit.")
+    return encoded
 
 
 def operator_registry_snapshot_bytes(snapshot: Any) -> bytes:
     required = {"schema", "revision", "issued_at", "expires_at", "operators"}
-    if not isinstance(snapshot, Mapping) or set(snapshot) != required:
+    if type(snapshot) is not dict or set(snapshot) != required:
         raise OperatorRegistryTrustError("Operator-registry snapshot fields are incomplete or unknown.")
-    return _REGISTRY_DOMAIN + _canonical_bytes(dict(snapshot))
+    if type(snapshot["operators"]) is not dict or len(snapshot["operators"]) > _MAX_OPERATORS:
+        raise OperatorRegistryTrustError("Operator registry must be a bounded plain object.")
+    return _REGISTRY_DOMAIN + _canonical_bytes(snapshot)
 
 
 def sign_operator_registry_snapshot(
@@ -127,6 +174,8 @@ class AuthenticatedOperatorRegistryProvider:
                 raise OperatorRegistryTrustError("Registry signing identity or algorithm is not trusted.")
             snapshot = envelope["snapshot"]
             signed_bytes = operator_registry_snapshot_bytes(snapshot)
+            # Detach all subsequent checks/returns from provider-owned mutable objects.
+            snapshot = json.loads(signed_bytes[len(_REGISTRY_DOMAIN):].decode("utf-8"))
             encoded = envelope["signature"]
             if not isinstance(encoded, str) or len(encoded) > 128:
                 raise OperatorRegistryTrustError("Registry signature encoding is malformed.")
@@ -156,16 +205,17 @@ class AuthenticatedOperatorRegistryProvider:
             fingerprint = hashlib.sha256(signed_bytes).hexdigest()
             checkpoint = self._checkpoint.read()
             if checkpoint is None:
-                checkpoint_revision, checkpoint_fingerprint = 0, None
-            else:
-                if not isinstance(checkpoint, Mapping) or set(checkpoint) != {"revision", "fingerprint"}:
-                    raise OperatorRegistryTrustError("Monotonic registry checkpoint is malformed.")
-                checkpoint_revision = checkpoint["revision"]
-                checkpoint_fingerprint = checkpoint["fingerprint"]
-                if (isinstance(checkpoint_revision, bool) or not isinstance(checkpoint_revision, int)
-                        or checkpoint_revision < 1 or not isinstance(checkpoint_fingerprint, str)
-                        or not _SHA256.fullmatch(checkpoint_fingerprint)):
-                    raise OperatorRegistryTrustError("Monotonic registry checkpoint values are invalid.")
+                raise OperatorRegistryTrustError(
+                    "Operator registry checkpoint is uninitialized; provision it out of band."
+                )
+            if not isinstance(checkpoint, Mapping) or set(checkpoint) != {"revision", "fingerprint"}:
+                raise OperatorRegistryTrustError("Monotonic registry checkpoint is malformed.")
+            checkpoint_revision = checkpoint["revision"]
+            checkpoint_fingerprint = checkpoint["fingerprint"]
+            if (isinstance(checkpoint_revision, bool) or not isinstance(checkpoint_revision, int)
+                    or checkpoint_revision < 1 or not isinstance(checkpoint_fingerprint, str)
+                    or not _SHA256.fullmatch(checkpoint_fingerprint)):
+                raise OperatorRegistryTrustError("Monotonic registry checkpoint values are invalid.")
 
             if revision < checkpoint_revision:
                 raise OperatorRegistryTrustError("Operator registry revision rollback detected.")
@@ -173,10 +223,10 @@ class AuthenticatedOperatorRegistryProvider:
                 if fingerprint != checkpoint_fingerprint:
                     raise OperatorRegistryTrustError("Registry content changed without a revision increment.")
             else:
-                if not self._checkpoint.compare_and_set(
+                if self._checkpoint.compare_and_set(
                     checkpoint_revision, revision, fingerprint,
-                ):
-                    raise OperatorRegistryTrustError("Registry monotonic checkpoint CAS failed.")
+                ) is not True:
+                    raise OperatorRegistryTrustError("Registry monotonic checkpoint CAS failed or returned an ambiguous result.")
                 committed = self._checkpoint.read()
                 if (not isinstance(committed, Mapping)
                         or committed.get("revision") != revision
