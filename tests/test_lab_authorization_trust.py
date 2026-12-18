@@ -87,7 +87,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
 
         def attestation_provider(environment_id, digest, challenge):
             self.attestation_calls += 1
-            statement = self.attestation(digest=digest, environment_id=environment_id, challenge=challenge)
+            statement = self.attestation(authorization_digest=digest, environment_id=environment_id, challenge=challenge)
             envelope = sign_environment_attestation(
                 statement,
                 private_key_bytes=self.attestor_private.private_bytes(
