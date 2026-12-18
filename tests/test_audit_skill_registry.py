@@ -1,7 +1,11 @@
+import base64
 import json
 import shutil
 import tempfile
 import unittest
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pathlib import Path
 
 from audit_skill_registry import AuditSkillRegistry, AuditSkillRegistryError
@@ -17,6 +21,18 @@ PROMOTION_CHECKS = (
     "security_review_passed", "documentation_complete", "provenance_recorded",
     "operator_approved",
 )
+
+
+def _sign_activation(catalog):
+    key = Ed25519PrivateKey.generate()
+    payload = json.dumps(
+        catalog, sort_keys=True, ensure_ascii=False,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    catalog["activation_signature"] = base64.b64encode(key.sign(payload)).decode("ascii")
+    return key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
 
 
 def _manifest_path(root, catalog_path):
@@ -59,8 +75,9 @@ class AuditSkillRegistryTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["lifecycle"] = "active"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            activation_key = _sign_activation(catalog)
             catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
-            active = AuditSkillRegistry(target).as_active_catalog()
+            active = AuditSkillRegistry(target, activation_public_key=activation_key).as_active_catalog()
             self.assertEqual(active["EVIDENCE_REPORTING"]["role"], "ECO + REPORTERO")
             self.assertEqual(active["EVIDENCE_REPORTING"]["roles"], ["ECO", "REPORTERO"])
 
@@ -95,9 +112,10 @@ class AuditSkillRegistryTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["lifecycle"] = "active"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            activation_key = _sign_activation(catalog)
             catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
 
-            active = AuditSkillRegistry(target).as_active_catalog()
+            active = AuditSkillRegistry(target, activation_public_key=activation_key).as_active_catalog()
             self.assertIn("AUDIT_SCOPE", active)
             self.assertEqual(active["AUDIT_SCOPE"]["lifecycle"], "active")
             self.assertFalse(active["AUDIT_SCOPE"]["grants_permissions"])
