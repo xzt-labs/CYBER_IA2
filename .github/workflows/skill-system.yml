@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install security test dependency
+        run: python -m pip install -r requirements-security.txt
       - name: Skill contract, registry and builder tests
         run: python -m unittest discover -s tests -p 'test_skill_system.py' -v
       - name: Audit skill registry and planner integration tests
@@ -32,3 +34,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_audit_team_a_e2e.py' -v
       - name: Lab authorization and synthetic adapter tests
         run: python -m unittest discover -s tests -p 'test_lab_authorization_and_adapter.py' -v
+      - name: Ed25519 authorization cryptography tests
+        run: python -m unittest discover -s tests -p 'test_lab_authorization_crypto.py' -v
