@@ -356,6 +356,7 @@ class MemoryRegistryCheckpoint:
         self.value = None
         self.fail_cas = False
         self.corrupt_after_write = False
+        self.float_revision_after_write = False
         self.raise_after_commit = False
         self.lock = threading.Lock()
 
@@ -373,6 +374,8 @@ class MemoryRegistryCheckpoint:
             self.value = {"revision": new_revision, "fingerprint": fingerprint}
             if self.corrupt_after_write:
                 self.value["revision"] += 1
+            if self.float_revision_after_write:
+                self.value["revision"] = float(new_revision)
             if self.raise_after_commit:
                 raise TimeoutError("commit may have succeeded before transport timeout")
             return True
@@ -567,6 +570,13 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             with self.subTest(candidate_type=type(candidate["operators"]).__name__):
                 with self.assertRaises(OperatorRegistryTrustError):
                     operator_registry_snapshot_bytes(candidate)
+
+    def test_read_after_write_rejects_non_integer_revision_and_extra_fields(self):
+        self.state["revision"] = 2
+        self.envelope = self.envelope_for(self.state)
+        self.checkpoint.float_revision_after_write = True
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "read-after-write"):
+            self.provider()
 
     def test_checkpoint_provider_failure_fails_closed(self):
         class OfflineCheckpoint:
