@@ -513,6 +513,8 @@ run_task(task, CrashAfterDurableWrite(), checkpoint_root=sys.argv[1])
         class SimulatedCrash(BaseException):
             pass
         class CrashBetweenAttempts:
+            def execute(self, task, step):
+                raise AssertionError("attempt callback path must be used")
             def execute_with_attempt_callbacks(self, task, step, *, on_attempt_started, on_attempt_finished):
                 on_attempt_started(1, [])
                 result = {"status": "completed", "exit_code": 1}

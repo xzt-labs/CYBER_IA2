@@ -295,8 +295,8 @@ def resume_task(task_id: str, executor: StepExecutor, *, checkpoint_root=None,
                 or supervision.get("active_attempt") is not None
                 or not isinstance(supervision.get("attempts"), list)):
             raise OrchestrationError(
-                f"No se reanudará {task_id}: el paso {inflight_step} tiene una invocación "
-                "sin resultado confirmado. Requiere reconciliación explícita."
+                f"No se reanudará {task_id}: el resultado es incierto para el paso {inflight_step}; "
+                "la invocación no tiene resultado confirmado y requiere reconciliación explícita."
             )
         task = update_task(task, inflight_step=None)
         _persist(task, checkpoint_root, ledger)
