@@ -145,6 +145,19 @@ class ToolRuntimeTests(unittest.TestCase):
                            approval_grant=grant)
         self.assertEqual(verifier_calls, [])
 
+
+    def test_tool_spec_rejects_truthy_non_boolean_policy_flags(self):
+        for field in ("enabled", "approval_required"):
+            for invalid in ("false", 1, [], None):
+                kwargs = {
+                    "name": "policy.invalid", "description": "Invalid policy.",
+                    "input_schema": {"type": "object"}, "handler": lambda _: {},
+                    field: invalid,
+                }
+                with self.subTest(field=field, invalid=repr(invalid)):
+                    with self.assertRaises(ValueError):
+                        ToolSpec(**kwargs)
+
     def test_registry_detaches_policy_from_original_spec_and_get_results(self):
         schema = {"type": "object", "properties": {"query": {"type": "string"}}}
         agents = {"researcher"}
