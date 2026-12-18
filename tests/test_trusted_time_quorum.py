@@ -127,6 +127,17 @@ class QuorumTrustedTimeSequenceStoreTests(unittest.TestCase):
         expected = checkpoint(1, "2026-12-18T20:00:01Z", "1" * 64)
         self.assertEqual(quorum.read(), expected)
 
+    def test_cas_succeeds_with_one_unavailable_replica(self):
+        stores = self.stores()
+        stores[0].fail_read = True
+        quorum = QuorumTrustedTimeSequenceStore(stores)
+        self.assertIs(
+            quorum.compare_and_set(0, 1, "2026-12-18T20:00:01Z", "1" * 64),
+            True,
+        )
+        self.assertEqual(stores[1].value["sequence"], 1)
+        self.assertEqual(stores[2].value["sequence"], 1)
+
     def test_cas_repairs_one_stale_replica_from_confirmed_quorum(self):
         stores = self.stores()
         latest = checkpoint(5, "2026-12-18T20:00:05Z", "5" * 64)
