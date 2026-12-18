@@ -24,10 +24,11 @@ class MemoryCheckpoint:
         self.fail = False
         self.after_commit_error = False
         self.corrupt = False
+        self.cas_completed = False
 
     def read(self):
         value = copy.deepcopy(self.value)
-        if self.corrupt:
+        if self.corrupt and self.cas_completed:
             value["revision"] = float(value["revision"])
         return value
 
@@ -35,6 +36,7 @@ class MemoryCheckpoint:
         if self.fail or self.value["revision"] != old:
             return False
         self.value = {"revision": new, "fingerprint": fingerprint}
+        self.cas_completed = True
         if self.after_commit_error:
             raise TimeoutError("ambiguous commit")
         return True
