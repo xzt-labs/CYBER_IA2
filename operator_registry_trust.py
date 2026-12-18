@@ -233,7 +233,11 @@ class AuthenticatedOperatorRegistryProvider:
                     raise OperatorRegistryTrustError("Registry monotonic checkpoint CAS failed or returned an ambiguous result.")
                 committed = self._checkpoint.read()
                 if (not isinstance(committed, Mapping)
+                        or set(committed) != {"revision", "fingerprint"}
+                        or isinstance(committed.get("revision"), bool)
+                        or not isinstance(committed.get("revision"), int)
                         or committed.get("revision") != revision
+                        or not isinstance(committed.get("fingerprint"), str)
                         or committed.get("fingerprint") != fingerprint):
                     raise OperatorRegistryTrustError("Registry checkpoint read-after-write mismatch.")
 
