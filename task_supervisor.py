@@ -85,8 +85,15 @@ class SupervisedStepExecutor:
         prior = task.get("results", {}).get(step_id, {})
         prior_supervision = prior.get("supervision", {}) if isinstance(prior, dict) else {}
         history = copy.deepcopy(prior_supervision.get("attempts", []))
-        if not isinstance(history, list):
+        if (not isinstance(history, list)
+                or any(not isinstance(item, dict) for item in history)):
             raise TaskSupervisorError("Persisted supervision attempts are malformed.")
+        for index, item in enumerate(history, start=1):
+            if (isinstance(item.get("attempt"), bool)
+                    or item.get("attempt") != index
+                    or item.get("executor_status") not in {"completed", "failed", "blocked"}
+                    or not isinstance(item.get("comparison"), dict)):
+                raise TaskSupervisorError("Persisted supervision attempt history is inconsistent.")
         if history and history[-1].get("terminal_success") is True:
             recovered = history[-1].get("result")
             if not isinstance(recovered, dict) or recovered.get("status") != "completed":
