@@ -120,7 +120,7 @@ class AutonomousTaskController:
             state = load_controller_checkpoint(task_id, root=self.checkpoint_root)
         except AutonomousControllerCheckpointError as error:
             raise AutonomousControllerError("Controller checkpoint is missing or invalid.") from error
-        if state.get("phase") != "ready" or state.get("status") != "running":
+        if state.get("phase") not in {"ready", "planning"} or state.get("status") != "running":
             raise AutonomousControllerError(
                 "Automatic resume is unsafe: reconcile any in-flight task through task_orchestrator first."
             )
@@ -163,7 +163,7 @@ class AutonomousTaskController:
             state = _resume_state
             if state.get("task_id") != task_id or state.get("objective") != objective.strip() or state.get("config") != config:
                 raise AutonomousControllerError("Resume parameters do not match the saved objective or budgets.")
-            if state.get("phase") != "ready" or state.get("status") != "running":
+            if state.get("phase") not in {"ready", "planning"} or state.get("status") != "running":
                 raise AutonomousControllerError("Checkpoint is not at a safe iteration boundary; reconcile in-flight work first.")
             if scope is not None and scope != state.get("scope"):
                 raise AutonomousControllerError("Resume scope differs from the saved task.")
@@ -187,6 +187,7 @@ class AutonomousTaskController:
             save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
 
         def finish():
+            state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started
             persist("terminal")
             return state
         supervised = SupervisedStepExecutor(
@@ -197,11 +198,11 @@ class AutonomousTaskController:
         while state["iteration"] < self.max_iterations:
             if float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started >= self.max_wall_seconds:
                 state.update(status="exhausted", stop_reason="wall_time_limit")
-                return state
+                return finish()
             remaining_actions = self.max_actions - state["action_count"]
             if remaining_actions <= 0:
                 state.update(status="exhausted", stop_reason="action_limit")
-                return state
+                return finish()
 
             iteration_number = state["iteration"] + 1
             persist("planning")
@@ -222,11 +223,11 @@ class AutonomousTaskController:
             steps = self.planner.to_task_steps(plan)
             if not isinstance(steps, list) or not steps:
                 state.update(status="blocked", stop_reason="planner_returned_no_steps")
-                return state
+                return finish()
             fingerprint = _fingerprint(steps)
             if fingerprint in seen_plans:
                 state.update(status="exhausted", stop_reason="repeated_identical_plan")
-                return state
+                return finish()
             seen_plans.add(fingerprint)
             state["seen_plan_fingerprints"] = sorted(seen_plans)
 
@@ -276,11 +277,11 @@ class AutonomousTaskController:
                     )
                 except Exception:
                     state.update(status="blocked", stop_reason="experience_recording_failed")
-                    return state
+                    return finish()
 
             if budgeted_executor.exhausted and result["status"] != "completed":
                 state.update(status="exhausted", stop_reason="action_limit")
-                return state
+                return finish()
 
             if result["status"] == "completed":
                 # A task is successful only if every planned step passed both gates.
@@ -290,29 +291,29 @@ class AutonomousTaskController:
                     verification = supervision.get("verification", {})
                     if supervision.get("status") != "passed" or verification.get("status") != "verified":
                         state.update(status="blocked", stop_reason="completion_without_verified_step")
-                        return state
+                        return finish()
                 state.update(status="succeeded", stop_reason="all_steps_independently_verified")
-                return state
+                return finish()
 
             if result["status"] == "running":
                 state.update(status="exhausted", stop_reason="action_limit")
-                return state
+                return finish()
             retryable_failure = (
                 result["status"] == "blocked"
                 and _retry_exhaustion_is_investigable(result)
             )
             if result["status"] == "blocked" and not retryable_failure:
                 state.update(status="blocked", stop_reason="execution_blocked")
-                return state
+                return finish()
             if result["status"] not in {"failed", "blocked"}:
                 state.update(status="blocked", stop_reason="unexpected_task_state")
-                return state
+                return finish()
             if iteration_number >= self.max_iterations:
                 state.update(status="exhausted", stop_reason="iteration_limit")
-                return state
+                return finish()
             if time.monotonic() - started >= self.max_wall_seconds:
                 state.update(status="exhausted", stop_reason="wall_time_limit")
-                return state
+                return finish()
 
             investigation_input = {
                 "task_id": task_id, "objective": objective.strip(),
@@ -323,7 +324,7 @@ class AutonomousTaskController:
             investigation = self.investigator(investigation_input)
             if not isinstance(investigation, dict) or not investigation.get("findings"):
                 state.update(status="blocked", stop_reason="investigation_produced_no_findings")
-                return state
+                return finish()
             state["investigations"].append(investigation)
             previous_context = {
                 **previous_context,
@@ -335,7 +336,7 @@ class AutonomousTaskController:
             persist("ready")
 
         state.update(status="exhausted", stop_reason="iteration_limit")
-        return state
+        return finish()
 
 
 __all__ = ["AutonomousControllerError", "AutonomousTaskController"]
