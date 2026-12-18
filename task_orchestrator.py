@@ -555,7 +555,182 @@ def reconcile_inflight_step(task_id: str, verifier, *, checkpoint_root=None,
     return task
 
 
+def reconcile_terminal_task(task_id: str, verifier, *, checkpoint_root=None,
+                            ledger: ExecutionLedger | None = None) -> dict[str, Any]:
+    """Reopen a failed task only with checkpoint-bound proof of the effect outcome.
+
+    This is intentionally separate from resume_task: a failed task is terminal
+    until a trusted verifier proves whether the pending effect was applied.
+    """
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise OrchestrationError("task_id es obligatorio.")
+    verifier_id = getattr(verifier, "verifier_id", None)
+    if not isinstance(verifier_id, str) or not verifier_id.strip() or not callable(verifier):
+        raise OrchestrationError("El reconciliador debe declarar verifier_id y ser invocable.")
+    try:
+        restored = load_task_checkpoint(task_id, root=checkpoint_root)
+    except (RecoveryCheckpointError, TaskContractError) as error:
+        raise OrchestrationError("No se puede reconciliar una tarea fallida con checkpoint inválido.") from error
+    task = restored["task"]
+    if task.get("status") != "failed" or task.get("inflight_step") is not None:
+        raise OrchestrationError("Solo se reconcilian tareas failed sin un paso en vuelo.")
+    if not task.get("pending_steps"):
+        raise OrchestrationError("La tarea fallida no tiene un paso pendiente para reconciliar.")
+    step_id = task["pending_steps"][0]
+    index = next(
+        (i for i, item in enumerate(task["plan"]) if _step_id(item, i) == step_id),
+        None,
+    )
+    if index is None:
+        raise OrchestrationError("El paso pendiente no existe en el plan.")
+    step = copy.deepcopy(task["plan"][index])
+    checkpoint_sha256 = restored["sha256"]
+    proof = verifier(copy.deepcopy(task), copy.deepcopy(step), checkpoint_sha256)
+    if not isinstance(proof, dict) or proof.get("verified") is not True:
+        raise OrchestrationError("El reconciliador no confirmó evidencia verificable.")
+    if (proof.get("task_id") != task_id or proof.get("step_id") != step_id
+            or proof.get("checkpoint_sha256") != checkpoint_sha256
+            or proof.get("verifier_id") != verifier_id):
+        raise OrchestrationError("La prueba no está vinculada a esta tarea, paso y checkpoint.")
+    outcome = proof.get("outcome")
+    if outcome not in {"confirmed_applied", "confirmed_not_applied", "unknown"}:
+        raise OrchestrationError("El resultado de reconciliación no está permitido.")
+    evidence = proof.get("evidence")
+    if not isinstance(evidence, dict) or not evidence:
+        raise OrchestrationError("La reconciliación terminal requiere evidencia no vacía.")
+    if outcome == "unknown":
+        return task
+
+    recovered_result = proof.get("result")
+    if outcome == "confirmed_applied":
+        if not isinstance(recovered_result, dict) or recovered_result.get("status") != "completed":
+            raise OrchestrationError("confirmed_applied requiere un resultado completed recuperado.")
+    elif recovered_result is not None:
+        raise OrchestrationError("Solo confirmed_applied puede aportar un resultado recuperado.")
+
+    previous_result = task.get("results", {}).get(step_id, {})
+    previous_supervision = (
+        previous_result.get("supervision", {}) if isinstance(previous_result, dict) else {}
+    )
+    if (not isinstance(previous_supervision, dict)
+            or previous_supervision.get("active_attempt") is not None):
+        raise OrchestrationError("El paso conserva un intento activo; use la reconciliación de paso en vuelo.")
+    attempts = previous_supervision.get("attempts", [])
+    if not isinstance(attempts, list) or any(not isinstance(item, dict) for item in attempts):
+        raise OrchestrationError("El historial de intentos del paso está malformado.")
+
+    comparison = None
+    verification = None
+    if outcome == "confirmed_applied" and isinstance(step.get("acceptance"), dict):
+        try:
+            comparison = compare_result(recovered_result, step["acceptance"])
+        except Exception as error:
+            raise OrchestrationError("No se pudo validar la aceptación del resultado recuperado.") from error
+        if comparison.get("status") != "passed":
+            raise OrchestrationError("El resultado recuperado no satisface los criterios de aceptación.")
+        policy = step.get("verification", {})
+        if isinstance(policy, dict) and policy.get("required") is True:
+            verification = recovered_result.get("verification")
+            minimum = policy.get("min_independent_sources", 2)
+            if (not isinstance(verification, dict)
+                    or verification.get("status") != "verified"
+                    or not isinstance(verification.get("verifier_id"), str)
+                    or not verification.get("verifier_id").strip()
+                    or isinstance(verification.get("min_independent_sources"), bool)
+                    or not isinstance(verification.get("min_independent_sources"), int)
+                    or verification["min_independent_sources"] < minimum):
+                raise OrchestrationError(
+                    "El resultado recuperado no contiene verificación independiente suficiente."
+                )
+
+    identity = {
+        "task_id": task_id, "step_id": step_id,
+        "checkpoint_sha256": checkpoint_sha256, "verifier_id": verifier_id,
+        "outcome": outcome, "evidence": evidence, "result": recovered_result,
+    }
+    try:
+        canonical = json.dumps(identity, sort_keys=True, ensure_ascii=False,
+                                separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise OrchestrationError("La evidencia terminal no es serializable.") from error
+    reconciliation_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    if ledger is not None:
+        ledger.append(
+            namespace=NAMESPACE, task=task["objective"],
+            status="completed" if outcome == "confirmed_applied" else "failed",
+            tool="task_orchestrator.reconcile_terminal_task",
+            evidence={"reconciliation_id": reconciliation_id, "outcome": outcome,
+                      "evidence": evidence, "recovered_result": recovered_result},
+            duration_ms=0, model=str(task["execution"].get("model") or "none"),
+            metadata={"task_id": task_id, "step_id": step_id,
+                      "verifier_id": verifier_id, "checkpoint_sha256": checkpoint_sha256,
+                      "reconciliation_id": reconciliation_id},
+            event_id="terminal-reconcile-" + reconciliation_id,
+        )
+
+    if outcome == "confirmed_not_applied":
+        attempt_number = len(attempts) + 1
+        attempt_record = {
+            "attempt": attempt_number, "executor_status": "failed",
+            "comparison": {"status": "failed", "checks": [],
+                           "reason": "terminal_reconciliation_confirmed_not_applied"},
+            "result": {"status": "failed", "error": "confirmed_not_applied"},
+            "terminal_success": False, "reconciliation_id": reconciliation_id,
+        }
+        attempts = attempts + [attempt_record]
+        partial = {
+            "status": "in_progress",
+            "supervision": {
+                **copy.deepcopy(previous_supervision),
+                "status": "in_progress", "attempts": attempts,
+                "active_attempt": None,
+                "last_feedback": {"reason": "reconciled_confirmed_not_applied",
+                                  "evidence": copy.deepcopy(evidence)},
+            },
+        }
+        changes = {"results": {**copy.deepcopy(task["results"]), step_id: partial}}
+    else:
+        result_for_task = copy.deepcopy(recovered_result)
+        if comparison is not None:
+            attempt_number = len(attempts) + 1
+            attempt_record = {
+                "attempt": attempt_number, "executor_status": "completed",
+                "comparison": comparison, "result": copy.deepcopy(recovered_result),
+                "terminal_success": True, "reconciliation_id": reconciliation_id,
+                **({"verification": copy.deepcopy(verification)}
+                   if isinstance(verification, dict) else {}),
+            }
+            attempts = attempts + [attempt_record]
+            result_for_task["supervision"] = {
+                "status": "passed", "attempts": attempts,
+                "max_attempts": previous_supervision.get("max_attempts")
+                                or step.get("budget", {}).get("max_attempts", len(attempts)),
+                "acceptance": comparison,
+                **({"verification": copy.deepcopy(verification)}
+                   if isinstance(verification, dict) else {}),
+            }
+        changes = {
+            "results": {**copy.deepcopy(task["results"]), step_id: result_for_task},
+            "completed_steps": task["completed_steps"] + [step_id],
+            "pending_steps": task["pending_steps"][1:],
+            "messages": task["messages"] + [{
+                "role": "executor", "step_id": step_id,
+                "content": str(result_for_task.get("output", "")),
+            }],
+            "artifacts": task["artifacts"] + copy.deepcopy(result_for_task.get("artifacts", [])),
+        }
+
+    task = reopen_reconciled_task(
+        task, reconciliation_id=reconciliation_id, verifier_id=verifier_id,
+        evidence=copy.deepcopy(evidence),
+    )
+    task = update_task(task, **changes)
+    _persist(task, checkpoint_root, ledger)
+    return task
+
+
 __all__ = [
     "NAMESPACE", "StepExecutor", "OrchestrationError", "TaskExecutionError",
-    "run_task", "resume_task", "reconcile_inflight_step",
+    "run_task", "resume_task", "reconcile_inflight_step", "reconcile_terminal_task",
 ]
