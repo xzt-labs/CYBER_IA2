@@ -22,7 +22,8 @@ Establecer alcance verificable y autorización antes de toda actividad técnica.
 4. Definir límites, ventanas, datos sintéticos y reglas de parada.
 5. Resolver ambigüedades; nunca inferir permiso por DNS, marca o accesibilidad.
 6. Bloquear actividad activa si falta autorización vigente y específica.
-7. Revalidar alcance antes de cada fase.
+7. Bloquear la actividad si la autorización está ausente, expirada, revocada o fuera de vigencia.
+8. Revalidar alcance antes de cada fase.
 
 ## Salidas
 
@@ -36,6 +37,7 @@ Establecer alcance verificable y autorización antes de toda actividad técnica.
 - [ ] El permiso vigente cubre la técnica prevista.
 - [ ] Terceros y activos ambiguos quedan excluidos.
 - [ ] Sin permiso completo no hay actividad activa.
+- [ ] La autorización no está expirada ni revocada durante la actividad.
 
 ## Dependencias declaradas
 
