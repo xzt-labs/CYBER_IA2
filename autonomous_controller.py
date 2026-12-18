@@ -160,7 +160,9 @@ class AutonomousTaskController:
         try:
             restored = load_task_checkpoint(child_id, root=self.checkpoint_root)
         except (RecoveryCheckpointError, TaskContractError, OSError) as error:
-            raise AutonomousControllerError("Active child checkpoint is missing or invalid.") from error
+            raise AutonomousControllerError(
+                "Active child checkpoint is missing or invalid; reconcile the child state explicitly."
+            ) from error
         child = restored["task"]
         if child.get("status") == "completed":
             return self._adopt_committed_iteration(task_id, state)
