@@ -1,0 +1,107 @@
+"""Explicit composition of trusted time across the authorization trust chain.
+
+Every call to TrustedTimeClock obtains a new signed sample. This module
+provides a composition gate that rejects providers constructed with different
+or host-local clocks before an authorization verifier can be assembled.
+"""
+from __future__ import annotations
+
+import time
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping
+
+from lab_authorization_trust import LabAuthorizationTrustVerifier
+from trusted_time import TrustedTimeVerifier
+
+
+class TrustedTimeIntegrationError(RuntimeError):
+    """The authorization chain is not consistently bound to trusted time."""
+
+
+class TrustedTimeClock:
+    """Callable clock adapter that never falls back to the host wall clock."""
+
+    def __init__(self, verifier: TrustedTimeVerifier):
+        now = getattr(verifier, "now", None)
+        if not callable(now):
+            raise TrustedTimeIntegrationError(
+                "A TrustedTimeVerifier with a callable now() method is required."
+            )
+        self._now = now
+
+    def __call__(self) -> datetime:
+        value = self._now()
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise TrustedTimeIntegrationError(
+                "Trusted time verifier returned a non-aware datetime."
+            )
+        return value.astimezone(timezone.utc)
+
+
+def build_trusted_time_lab_authorization_verifier(
+    *,
+    clock: TrustedTimeClock,
+    issuer_keyring_provider: Any,
+    live_issuer_keyring_verifier: Any,
+    signature_envelope: Any,
+    operator_registry_provider: Any,
+    environment_attestation_provider: Callable[[str, str, str], Mapping[str, Any]],
+    attestor_trust_provider: Any,
+    monotonic: Callable[[], float] = time.monotonic,
+    max_provider_elapsed_seconds: float = 20.0,
+) -> LabAuthorizationTrustVerifier:
+    """Build the full verifier only when every temporal trust provider shares clock.
+
+    The issuer, operator-registry, and attestor providers must already have
+    been constructed with this exact TrustedTimeClock instance. The live issuer
+    verifier must wrap that issuer provider. The returned authorization
+    verifier uses the same clock for its initial and final validity checks.
+    """
+    if not isinstance(clock, TrustedTimeClock):
+        raise TrustedTimeIntegrationError("The shared TrustedTimeClock is required.")
+
+    expected = (
+        ("issuer keyring", issuer_keyring_provider, "clock"),
+        ("operator registry", operator_registry_provider, "_clock"),
+        ("attestor trust", attestor_trust_provider, "_clock"),
+    )
+    for label, provider, attribute in expected:
+        if getattr(provider, attribute, None) is not clock:
+            raise TrustedTimeIntegrationError(
+                f"{label} provider is not bound to the shared TrustedTimeClock."
+            )
+
+    if getattr(live_issuer_keyring_verifier, "trust_provider", None) is not issuer_keyring_provider:
+        raise TrustedTimeIntegrationError(
+            "Live issuer verifier is not backed by the trusted-time issuer keyring provider."
+        )
+    verifier_for = getattr(live_issuer_keyring_verifier, "verifier_for", None)
+    if not callable(verifier_for):
+        raise TrustedTimeIntegrationError("A live issuer-keyring verifier is required.")
+    if not callable(environment_attestation_provider):
+        raise TrustedTimeIntegrationError("An environment attestation provider is required.")
+
+    try:
+        signature_verifier = verifier_for(signature_envelope)
+        return LabAuthorizationTrustVerifier(
+            signature_verifier,
+            operator_registry_provider,
+            environment_attestation_provider,
+            attestor_trust_provider,
+            clock=clock,
+            monotonic=monotonic,
+            max_provider_elapsed_seconds=max_provider_elapsed_seconds,
+        )
+    except TrustedTimeIntegrationError:
+        raise
+    except Exception as error:
+        raise TrustedTimeIntegrationError(
+            "Could not assemble the trusted-time authorization chain."
+        ) from error
+
+
+__all__ = [
+    "TrustedTimeClock",
+    "TrustedTimeIntegrationError",
+    "build_trusted_time_lab_authorization_verifier",
+]
