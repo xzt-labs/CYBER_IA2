@@ -52,7 +52,14 @@ def summarize_history(events: list[dict]) -> dict:
         failure = experience.get("failure_class") or "unspecified"
         if status in {"failed", "timeout", "denied", "interrupted"}:
             item["failure_classes"][failure] = item["failure_classes"].get(failure, 0) + 1
-        item["tools"].add(event.get("tool", "unknown"))
+        recorded_tools = experience.get("tools_used")
+        if isinstance(recorded_tools, list) and recorded_tools:
+            item["tools"].update(
+                tool for tool in recorded_tools
+                if isinstance(tool, str) and tool.strip()
+            )
+        else:
+            item["tools"].add(event.get("tool", "unknown"))
         item["models"].add(event.get("model", "unknown"))
         item["durations_ms"].append(event.get("duration_ms", 0))
     result = {}
