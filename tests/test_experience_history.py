@@ -40,7 +40,11 @@ class ExperienceHistoryTests(unittest.TestCase):
         acceptance = [{"criterion": "test", "passed": True}]
         self.ledger.append(**common, status="completed", evidence={"stdout": "ok"},
                            duration_ms=100, metadata={"experience": {
-                               "task_type": "testing", "acceptance_results": acceptance
+                               "task_type": "testing", "acceptance_results": acceptance,
+                               "acceptance_status": "passed",
+                               "verification_status": "verified",
+                               "verifier_id": "independent-test-verifier",
+                               "verification_report_sha256": "a" * 64,
                            }})
         self.ledger.append(
             **common, status="completed",
