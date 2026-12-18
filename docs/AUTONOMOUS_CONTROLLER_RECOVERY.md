@@ -55,6 +55,38 @@ reconciliación explícita. Esta ruta no demuestra autenticidad externa del
 verificador: confía en la verificación ya persistida por el orquestador y en la
 integridad local del checkpoint.
 
+## Validación semántica durante adopción
+
+La adopción no confía únicamente en que el archivo tenga un hash íntegro.
+También valida la forma de los contadores e historiales del checkpoint exterior,
+la unidad del presupuesto de ejecutores, la consistencia de la iteración y los
+límites de tiempo finitos. Para cada paso, vuelve a calcular los criterios de
+aceptación deterministas sobre el resultado del ejecutor y los compara con el
+registro persistido; exige que el resumen de aceptación y la verificación
+independiente coincidan con el último intento. Un indicador `passed` aislado
+no basta para adoptar una tarea.
+
+Estas comprobaciones detectan inconsistencias internas accidentales o
+estructurales. No autentican un checkpoint si un actor puede reescribir tanto
+el contenido como su hash; tampoco autentican por sí solas las fuentes del
+verificador.
+
+## Límites de recuperación aún abiertos
+
+- La adopción automática cubre solo una tarea hija completamente completada y
+  verificada. Una hija `failed`, `blocked` o con un paso en vuelo no se
+  incorpora al historial exterior; requiere reconciliación/manual recovery.
+- Una caída durante la llamada al investigador deja el controlador en una
+  fase no adoptable de forma automática. No se debe reintentar esa llamada sin
+  definir antes su semántica de idempotencia y recuperación.
+- El registro de experiencia consulta una ventana acotada del ledger. La
+  garantía actual de deduplicación cubre reintentos dentro de esa ventana y en
+  ejecución secuencial; no constituye una clave de idempotencia transaccional
+  frente a concurrencia o historiales que excedan el límite consultado.
+- No hay todavía un medidor unificado de tokens, turnos de modelo y llamadas a
+  herramientas, ni un watchdog que interrumpa una inferencia que exceda el
+  presupuesto temporal.
+
 ## Ejecución interrumpida: no replay automático
 
 Si el checkpoint registra la fase `executing`, `resume()` se niega a continuar automáticamente. El checkpoint de la tarea puede conservar un `inflight_step` cuyo resultado sea incierto. Primero debe usarse el procedimiento de reconciliación del orquestador, con un verificador explícito vinculado al task ID, step ID y hash del checkpoint. No se permite inferir que la operación no ocurrió ni volver a invocarla.

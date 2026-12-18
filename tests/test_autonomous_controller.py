@@ -226,6 +226,8 @@ class AutonomousTaskControllerTests(unittest.TestCase):
             "action_count": 1,
             "executor_attempt_count": 1,
             "action_count_unit": "executor_invocations",
+            "planner_call_count": 1,
+            "investigation_call_count": 0,
             "task_ids": ["cold-resume-inflight.i1"],
             "iterations": [],
             "investigations": [],
