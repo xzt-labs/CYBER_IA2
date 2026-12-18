@@ -27,8 +27,11 @@ class SignedFileLedgerAnchorTests(unittest.TestCase):
             self.anchor.verify_matches(1, "a" * 64)
 
     def test_rejects_non_monotonic_append(self):
+        self.anchor.append(4, "b" * 64)
         with self.assertRaises(LedgerAnchorError):
-            self.anchor.append(2, "b" * 64)
+            self.anchor.append(4, "c" * 64)
+        with self.assertRaises(LedgerAnchorError):
+            self.anchor.append(3, "d" * 64)
 
     def test_rejects_signature_tampering(self):
         self.anchor.append(1, "a" * 64)
