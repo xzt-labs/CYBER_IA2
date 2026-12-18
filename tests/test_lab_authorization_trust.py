@@ -2,10 +2,11 @@ import copy
 import hashlib
 import threading
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from lab_authorization_contract import AUTHORIZATION_SCHEMA, authorization_digest
 from operator_registry_trust import (
@@ -258,6 +259,38 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             with self.subTest(issued=issued, expires=expires):
                 with self.assertRaises(LabAuthorizationTrustError):
                     verifier(self.auth)
+
+    def test_attestation_claims_are_checked_from_signed_snapshot_after_provider_mutation(self):
+        statement = self.attestation()
+
+        def provider(_environment, _digest, challenge):
+            statement["challenge"] = challenge
+            return self.signed_envelope(statement)
+
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+        )
+        original_from_public_bytes = Ed25519PublicKey.from_public_bytes
+
+        class MutatingPublicKey:
+            def __init__(self, raw_key):
+                self.public_key = original_from_public_bytes(raw_key)
+
+            def verify(self, signature, data):
+                result = self.public_key.verify(signature, data)
+                # Simulate a provider-owned object changing immediately after
+                # successful signature verification, before semantic checks.
+                statement["environment_id"] = "attacker-controlled-environment"
+                return result
+
+        with patch(
+            "lab_authorization_trust.Ed25519PublicKey.from_public_bytes",
+            side_effect=lambda raw_key: MutatingPublicKey(raw_key),
+        ):
+            self.assertTrue(verifier(self.auth))
+
+        self.assertEqual(statement["environment_id"], "attacker-controlled-environment")
 
     def test_unknown_revoked_or_tampered_attestor_is_rejected(self):
         self.attestor_state["revoked_attestor_ids"] = {"lab-attestor-01"}

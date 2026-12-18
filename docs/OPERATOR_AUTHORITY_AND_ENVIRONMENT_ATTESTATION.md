@@ -97,3 +97,10 @@ Estas pruebas usan un checkpoint en memoria con bloqueo y barreras para simular 
 ## Fuente temporal confiable (contrato en desarrollo)
 
 Se añadió `trusted_time.py` y el diseño provider-neutral en `docs/TRUST_BACKEND_AND_TIME_CONTRACTS.md`. El verificador acepta muestras Ed25519 ligadas a nonce, con secuencia monotónica persistente e incertidumbre declarada; devuelve un límite superior conservador. No está conectado automáticamente a los verificadores existentes ni hay una autoridad temporal real configurada. La integración requiere decisión y validación independiente.
+
+
+### Snapshot inmutable de la atestación (A-09)
+
+El verificador captura una sola vez los bytes JSON canónicos y separados por dominio de la atestación, reconstruye desde esos bytes un objeto JSON desacoplado y verifica la firma Ed25519 sobre exactamente esos mismos bytes. Todas las comprobaciones semánticas posteriores (identidad, entorno, digest, desafío, activos, aislamiento y vigencia) leen únicamente la copia reconstruida. Los campos escalares del sobre (identidad del attestor, algoritmo y firma) también se capturan antes de consultar otro proveedor. Así, una mutación posterior del objeto retenido por el proveedor no cambia los claims que se validan.
+
+Una prueba determinista modifica el objeto original inmediatamente después de que Ed25519 verifica la firma y confirma que la decisión sigue basándose en el snapshot firmado. Esto mitiga el TOCTOU de mutabilidad en el límite de la atestación dentro del proceso; no autentica ni hace anti-rollback el proveedor de claves/revocaciones de attestors (A-10), que continúa siendo un hallazgo abierto.

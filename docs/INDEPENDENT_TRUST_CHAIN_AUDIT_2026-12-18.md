@@ -26,15 +26,15 @@ Estos controles describen comportamiento de software. No demuestran por sí solo
 
 ## 3. Hallazgos adicionales
 
-### A-09 — TOCTOU en la atestación: no se valida una copia inmutable de los bytes firmados
+### A-09 — TOCTOU en la atestación: validación de snapshot firmado
 
-**Severidad: alta. Estado: abierto.**
+**Severidad original: alta. Estado: mitigado en código; pendiente CI y revisión independiente.**
 
-En `lab_authorization_trust.py`, el objeto `attestation` procede directamente del proveedor. Se valida su estructura, luego se consulta otro proveedor, después se serializa para verificar la firma y finalmente se vuelven a leer sus campos para comprobar entorno, digest, nonce, activos, aislamiento y fechas. El objeto no se reconstruye desde los bytes canónicos verificados.
+La implementación inicial validaba el objeto mutable del proveedor después de verificar su firma. La rama de corrección captura los bytes canónicos separados por dominio una sola vez, reconstruye una copia JSON independiente, verifica Ed25519 sobre esos mismos bytes y realiza todas las comprobaciones semánticas sobre la copia. También captura los escalares del sobre antes de consultar otro proveedor.
 
-Una mutación concurrente del objeto compartido después de verificar la firma y antes/durante la validación de claims puede hacer que el verificador consuma valores distintos de los que firmó el attestor. El problema es análogo a la mutabilidad que la PR #43 corrigió en `operator_registry_trust.py`, donde sí se reconstruye el snapshot desde los bytes canónicos.
+Se añadió una prueba determinista que muta el objeto retenido por el proveedor inmediatamente después de la verificación criptográfica y comprueba que la validación continúa usando el snapshot firmado.
 
-**Corrección requerida:** canonicalizar una sola vez; reconstruir una copia JSON desde esos bytes; verificar la firma sobre esos mismos bytes; y realizar todas las validaciones posteriores exclusivamente sobre la copia. Aplicar el mismo principio a los datos de confianza del attestor. Añadir una prueba determinista de mutación concurrente/TOCTOU.
+**Límite:** esta corrección evita que una mutación posterior del objeto de atestación altere los claims comprobados. No autentica ni protege contra rollback el proveedor de claves/revocaciones de attestors; eso permanece en A-10. Tampoco reemplaza una revisión independiente.
 
 ### A-10 — Estado de confianza de attestors sin autenticación, revisión ni anti-rollback
 
