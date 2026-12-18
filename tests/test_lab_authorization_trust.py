@@ -197,7 +197,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
                 "outbound_network_disabled": False,
             }),
         ):
-            self.attestation_provider = lambda _environment, _digest, _challenge, s=statement: self.signed_envelope(s)
+            self.attestation_provider = lambda _environment, _digest, challenge, s=statement: self.signed_envelope(dict(s, challenge=challenge))
             verifier = LabAuthorizationTrustVerifier(
                 lambda _: True, lambda: registry(), self.attestation_provider,
                 lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
@@ -214,7 +214,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             ("2026-12-18T14:00:00Z", "2026-12-18T16:00:01Z"),
         ):
             statement = self.attestation(issued_at=issued, expires_at=expires)
-            provider = lambda _environment, _digest, s=statement: self.signed_envelope(s)
+            provider = lambda _environment, _digest, challenge, s=statement: self.signed_envelope(dict(s, challenge=challenge))
             verifier = LabAuthorizationTrustVerifier(
                 lambda _: True, lambda: registry(), provider,
                 lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
@@ -234,10 +234,11 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             self.verifier(self.auth)
 
         self.attestor_state["trusted_public_keys"] = {"lab-attestor-01": self.attestor_public}
-        statement = self.attestation()
-        envelope = self.signed_envelope(statement)
-        envelope["attestation"] = dict(statement, measurement_digest="b" * 64)
-        provider = lambda _environment, _digest, _challenge: envelope
+        def provider(_environment, _digest, challenge):
+            statement = self.attestation(challenge=challenge)
+            envelope = self.signed_envelope(statement)
+            envelope["attestation"] = dict(statement, measurement_digest="b" * 64)
+            return envelope
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), provider,
             lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
