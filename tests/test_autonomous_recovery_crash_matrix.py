@@ -16,6 +16,7 @@ from autonomous_controller_checkpoint import (
     save_controller_checkpoint,
 )
 from task_contract import load_task_checkpoint, save_task_checkpoint
+from task_orchestrator import reconcile_terminal_task
 from execution_ledger import ExecutionLedger
 
 
@@ -474,6 +475,53 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         self.assertEqual(len(investigation_calls), 1)
         self.assertEqual(first_executor.calls, [("retry-exhaustion-recovery.i1", "one")])
         self.assertEqual(second_executor.calls, [("retry-exhaustion-recovery.i2", "two")])
+
+
+    def test_controller_adopts_failed_child_only_after_terminal_reconciliation(self):
+        task_id = "controller-terminal-reconcile"
+        executor = Executor()
+        controller = self.make_controller(executor)
+        real_run_task = controller_module.run_task
+        def crash_after_child_commit(*args, **kwargs):
+            result = real_run_task(*args, **kwargs)
+            raise SimulatedProcessCrash("outer controller lost the child result")
+        with patch.object(controller_module, "run_task", side_effect=crash_after_child_commit):
+            with self.assertRaises(SimulatedProcessCrash):
+                controller.run(task_id, "Adopt only a reconciled failed child")
+        child_id = task_id + ".i1"
+        child = load_task_checkpoint(child_id, root=self.root)["task"]
+        child["status"] = "failed"
+        child["completed_steps"] = []
+        child["pending_steps"] = ["one"]
+        child["results"] = {}
+        child["failures"] = [{"step_id": "one", "error_type": "Interrupted", "message": "lost"}]
+        save_task_checkpoint(child, root=self.root)
+
+        class TerminalResolver:
+            verifier_id = "terminal-recovery-fixture-v1"
+            def __call__(self, task, step, checkpoint_sha256):
+                return {
+                    "verified": True, "task_id": task["task_id"],
+                    "step_id": step["id"], "checkpoint_sha256": checkpoint_sha256,
+                    "verifier_id": self.verifier_id, "outcome": "confirmed_applied",
+                    "result": {
+                        "status": "completed", "output": "recovered terminal effect",
+                        "verification": {
+                            "status": "verified", "verifier_id": "independent-fixture-v1",
+                            "min_independent_sources": 2,
+                        },
+                    },
+                    "evidence": {"source": "authoritative-terminal-fixture"},
+                }
+        reconciled = reconcile_terminal_task(
+            child_id, TerminalResolver(), checkpoint_root=self.root,
+        )
+        self.assertEqual(reconciled["status"], "blocked")
+        replacement_executor = Executor()
+        result = self.make_controller(replacement_executor).resume(task_id)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["action_count"], 1)
+        self.assertEqual(replacement_executor.calls, [])
 
     def test_failed_or_blocked_child_checkpoint_is_never_retried_automatically(self):
         for child_status in ("failed", "blocked"):
