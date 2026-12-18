@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -232,6 +233,8 @@ class ToolRuntime:
         self.registry = registry
         self.max_result_bytes = max_result_bytes
         self.approval_verifier = approval_verifier
+        self._used_approval_grants: set[str] = set()
+        self._approval_lock = threading.Lock()
 
     def invoke(self, agent_id: str, name: str, arguments: dict[str, Any], *,
                approval_grant: ToolApprovalGrant | None = None) -> Any:
@@ -259,12 +262,16 @@ class ToolRuntime:
                 raise ToolPermissionError("Approval grant is not bound to this agent, tool and arguments.")
             if self.approval_verifier is None:
                 raise ToolApprovalRequired(name, "no trusted approval verifier is configured")
-            try:
-                verified = self.approval_verifier(approval_grant)
-            except Exception as error:
-                raise ToolPermissionError("Approval grant verification failed.") from error
-            if verified is not True:
-                raise ToolPermissionError("Approval grant signature, expiry, revocation or replay check failed.")
+            with self._approval_lock:
+                if approval_grant.grant_id in self._used_approval_grants:
+                    raise ToolPermissionError("Approval grant has already been consumed in this runtime.")
+                try:
+                    verified = self.approval_verifier(approval_grant)
+                except Exception as error:
+                    raise ToolPermissionError("Approval grant verification failed.") from error
+                if verified is not True:
+                    raise ToolPermissionError("Approval grant signature, expiry, revocation or replay check failed.")
+                self._used_approval_grants.add(approval_grant.grant_id)
         elif approval_grant is not None:
             raise ToolPermissionError("An approval grant was supplied for a tool that does not require it.")
         validate_json_schema(arguments, spec.input_schema)
