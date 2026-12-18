@@ -141,3 +141,18 @@ del checkpoint hijo antes de reanudarlo. Si la continuación termina en estado
 fallido o bloqueado, el controlador queda bloqueado y exige reconciliación;
 no inventa una investigación ni inicia una nueva planificación desde un estado
 hijo terminal.
+
+## Idempotencia transaccional del ledger
+
+Los eventos que reciben un `event_id` explícito ahora son idempotentes dentro
+de una transacción SQLite `BEGIN IMMEDIATE`: una repetición con el mismo
+identificador y el mismo payload devuelve el evento ya guardado; reutilizar
+el identificador con un payload distinto se rechaza. La experiencia autónoma
+deriva IDs estables del namespace y del ID de tarea de experiencia. La
+reconciliación de pasos usa también un ID determinista. Esto elimina la
+dependencia de consultar una ventana de los últimos 1000 eventos y evita la
+carrera de deduplicación entre procesos concurrentes.
+
+Esta garantía cubre el ledger SQLite local. No convierte el almacenamiento
+local en un anclaje externo anti-rollback ni garantiza idempotencia del
+proveedor que ejecuta efectos externos.

@@ -503,13 +503,30 @@ os._exit(0)
         self.assertTrue(verification["valid"], verification)
         self.assertEqual(verification["checked"], 1)
 
-    def test_duplicate_event_id_does_not_change_existing_hash_chain(self):
-        first = self.append(event_id="stable-event-id", task="first event")
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.append(event_id="stable-event-id", task="duplicate event")
+    def test_duplicate_event_id_is_idempotent_for_identical_payload(self):
+        first = self.append(event_id="stable-event-id", task="same event")
+        second = self.append(event_id="stable-event-id", task="same event")
+        self.assertEqual(second["sequence"], first["sequence"])
+        self.assertTrue(second["idempotent_replay"])
         history = self.ledger.history(namespace="test")
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["event_id"], first["event_id"])
+        self.assertTrue(self.ledger.verify()["valid"])
+
+    def test_duplicate_event_id_rejects_different_payload(self):
+        self.append(event_id="stable-event-id", task="first event")
+        with self.assertRaisesRegex(LedgerError, "payload distinto"):
+            self.append(event_id="stable-event-id", task="different event")
+        self.assertEqual(len(self.ledger.history(namespace="test")), 1)
+        self.assertTrue(self.ledger.verify()["valid"])
+
+    def test_concurrent_duplicate_event_id_appends_only_once(self):
+        def append_same(_):
+            return self.append(event_id="concurrent-stable-id", task="same concurrent event")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(append_same, range(16)))
+        self.assertEqual(len({item["sequence"] for item in results}), 1)
+        self.assertEqual(len(self.ledger.history(namespace="test")), 1)
         self.assertTrue(self.ledger.verify()["valid"])
 
     def test_read_only_ledger_consumer_does_not_create_database(self):

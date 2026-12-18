@@ -48,7 +48,7 @@ def record_task_event(*, namespace: str, task: str, status: str, tool: str,
     if start_event_id:
         metadata["start_event_id"] = start_event_id
     event_id = "experience-" + hashlib.sha256(
-        (namespace + "\\n" + payload["task_id"]).encode("utf-8")
+        (namespace + "\n" + payload["task_id"]).encode("utf-8")
     ).hexdigest()
     return (ledger or ExecutionLedger()).append(
         namespace=namespace, task=task, status=status, tool=tool,
