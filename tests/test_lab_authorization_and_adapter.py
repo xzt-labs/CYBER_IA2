@@ -18,7 +18,7 @@ from lab_authorization_contract import (
     authorization_digest, validate_authorization,
 )
 from lab_authorization_ledger import AuthorizationConsumptionLedger
-from synthetic_lab_adapter import LabAdapterError, SyntheticLabAdapter
+from synthetic_lab_adapter import LabAdapterError, SyntheticFixtureAdapter as SyntheticLabAdapter
 
 
 NOW = datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc)
