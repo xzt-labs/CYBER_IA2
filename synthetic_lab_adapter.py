@@ -77,7 +77,9 @@ def _bounded_canonical(value: Any) -> str:
                 raise LabAdapterError(
                     f"Operation arguments exceed the {MAX_ARGUMENT_BYTES}-byte safety limit."
                 )
-            estimated_characters += len(str(item))
+            estimated_characters += int(item.bit_length() * 0.30103) + 1
+            if item < 0:
+                estimated_characters += 1
         elif isinstance(item, float):
             if not math.isfinite(item):
                 raise LabAdapterError("Operation arguments must be finite JSON data.")
