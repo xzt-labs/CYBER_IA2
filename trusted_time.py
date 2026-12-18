@@ -26,8 +26,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from trust_infrastructure_contracts import TrustedTimeSampleProvider, TrustedTimeSequenceStore
 
 TRUSTED_TIME_SAMPLE_SCHEMA = "cyber-ia2-trusted-time-sample-v1"
-_TIME_DOMAIN = b"CYBER_IA2_TRUSTED_TIME_SAMPLE_V1\\x00"
-_GENESIS_DOMAIN = b"CYBER_IA2_TRUSTED_TIME_GENESIS_V1\\x00"
+_TIME_DOMAIN = b"CYBER_IA2_TRUSTED_TIME_SAMPLE_V1\x00"
+_GENESIS_DOMAIN = b"CYBER_IA2_TRUSTED_TIME_GENESIS_V1\x00"
 TRUSTED_TIME_GENESIS_FINGERPRINT = hashlib.sha256(_GENESIS_DOMAIN).hexdigest()
 _MAX_SAMPLE_VALIDITY_MS = 10_000
 _MAX_UNCERTAINTY_MS = 5_000
@@ -221,6 +221,7 @@ class TrustedTimeVerifier:
                     or not isinstance(committed.get("sequence"), int)
                     or committed.get("sequence") != sequence
                     or committed.get("utc_time") != canonical_time
+                    or not isinstance(committed.get("fingerprint"), str)
                     or committed.get("fingerprint") != fingerprint):
                 raise TrustedTimeError("Trusted time sequence checkpoint read-after-write mismatch.")
 
