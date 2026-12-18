@@ -161,7 +161,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         def replay_provider(environment_id, digest, challenge):
             if "envelope" not in cached:
                 statement = self.attestation(
-                    environment_id=environment_id, digest=digest, challenge=challenge,
+                    environment_id=environment_id, authorization_digest=digest, challenge=challenge,
                 )
                 cached["envelope"] = self.signed_envelope(statement)
             return cached["envelope"]
