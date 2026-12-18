@@ -231,3 +231,17 @@ turnos y llamadas de herramientas están limitados por especialista/paso, pero
 todavía no existe un medidor global persistente de turnos, tool calls y tokens
 compartido por planner, investigadores y todos los especialistas. No se deben
 interpretar los contadores actuales como un presupuesto unificado de tokens.
+
+## Validación semántica del checkpoint y experiencia
+
+`validate_task()` comprueba ahora la estructura anidada relevante: IDs únicos
+de pasos, dependencias ordenadas, partición entre pasos completados y pendientes,
+paso en vuelo, referencias de resultados, estructuras de supervisión, decisiones,
+fallos, mensajes y timestamps ISO con zona horaria. Una tarea marcada completed
+debe tener todo el plan completado y ningún paso pendiente.
+
+El resumen de experiencia solo clasifica una ejecución como éxito validado si
+el ledger conserva, dentro del registro de experiencia, aceptación pasada,
+estado de verificación `verified`, identidad del verificador y hash del informe
+de verificación. El hash del ledger protege la integridad del registro; no
+sustituye la validación criptográfica de la fuente externa.
