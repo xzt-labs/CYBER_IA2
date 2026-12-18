@@ -152,7 +152,7 @@ class AuditSkillPlanValidationTests(unittest.TestCase):
                 "description": "Check the explicit written authorization.",
                 "depends_on": [], "skill_ids": ["AUDIT_SCOPE"],
                 "agent_role": role, "required_capabilities": ["scope_validation"],
-                "allowed_tools": ["workspace.read_text"], "expected_evidence": ["approved scope contract"],
+                "allowed_tools": [], "expected_evidence": ["approved scope contract"],
                 "acceptance": {"checks": [
                     {"path": "status", "operator": "equals", "value": "completed"},
                     {"path": "output", "operator": "non_empty"},
@@ -179,6 +179,7 @@ class AuditSkillPlanValidationTests(unittest.TestCase):
 
     def test_plan_accepts_matching_specialist_role(self):
         plan = self._plan(role="NEXO")
+        plan["subtasks"][0]["allowed_tools"] = ["workspace.read_text"]
         checked = validate_plan(
             plan, available_tools={"workspace.read_text"}, skill_catalog=self._active_scope()
         )
