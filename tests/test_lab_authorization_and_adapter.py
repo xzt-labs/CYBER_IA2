@@ -57,9 +57,11 @@ class LabAuthorizationContractTests(unittest.TestCase):
         with self.assertRaises(LabAuthorizationError):
             validate_authorization(extra, now=NOW)
 
-    def test_rejects_boolean_schema_version(self):
-        with self.assertRaises(LabAuthorizationError):
-            validate_authorization(authorization(schema_version=True), now=NOW)
+    def test_rejects_non_integer_schema_versions(self):
+        for version in (True, 1.0, "1"):
+            with self.subTest(version=version):
+                with self.assertRaises(LabAuthorizationError):
+                    validate_authorization(authorization(schema_version=version), now=NOW)
 
     def test_rejects_expired_and_not_yet_valid_contracts(self):
         expired = authorization(expires_at="2026-12-18T14:59:59Z")
