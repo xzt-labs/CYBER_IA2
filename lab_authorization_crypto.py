@@ -9,6 +9,7 @@ import base64
 import binascii
 import json
 import re
+from datetime import datetime
 from typing import Any, Mapping
 
 try:
@@ -36,8 +37,11 @@ class AuthorizationSignatureError(LabAuthorizationError):
 
 def canonical_authorization_bytes(authorization: Any) -> bytes:
     """Return domain-separated canonical JSON bytes for the entire contract."""
-    checked = validate_authorization(authorization)
+    if not isinstance(authorization, dict) or not isinstance(authorization.get("issued_at"), str):
+        raise AuthorizationSignatureError("Authorization must include a valid issued_at timestamp.")
     try:
+        issued_at = datetime.fromisoformat(authorization["issued_at"].replace("Z", "+00:00"))
+        checked = validate_authorization(authorization, now=issued_at)
         payload = json.dumps(
             checked, sort_keys=True, ensure_ascii=False,
             separators=(",", ":"), allow_nan=False,
@@ -64,11 +68,12 @@ def generate_ed25519_keypair() -> tuple[bytes, bytes]:
 
 def sign_authorization(
     authorization: Any, *, key_id: str, private_key_bytes: bytes,
+    now: datetime | None = None,
 ) -> dict[str, str]:
-    """Sign a validated authorization using a raw Ed25519 private key."""
+    """Sign an active, validated authorization using a raw Ed25519 private key."""
     if not isinstance(key_id, str) or not _KEY_ID.fullmatch(key_id):
         raise AuthorizationSignatureError("key_id is invalid.")
-    checked = validate_authorization(authorization)
+    checked = validate_authorization(authorization, now=now)
     if checked["issuer_id"] != key_id:
         raise AuthorizationSignatureError("Signing key ID must match authorization issuer_id.")
     if not isinstance(private_key_bytes, bytes) or len(private_key_bytes) != 32:
@@ -114,6 +119,9 @@ class Ed25519KeyringVerifier:
 
     def verifier_for(self, signature_envelope: Any):
         """Return the callable expected by authenticate_authorization for one signature."""
+        if isinstance(signature_envelope, dict):
+            signature_envelope = dict(signature_envelope)
+
         def verify(authorization: dict[str, Any]) -> bool:
             if not isinstance(signature_envelope, dict) or set(signature_envelope) != {
                 "algorithm", "key_id", "signature",
