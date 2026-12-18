@@ -9,7 +9,11 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Mapping
 
+from attestor_trust import AuthenticatedAttestorTrustProvider
+from issuer_keyring_trust import AuthenticatedIssuerKeyringProvider
+from lab_authorization_crypto import LiveEd25519KeyringVerifier
 from lab_authorization_trust import LabAuthorizationTrustVerifier
+from operator_registry_trust import AuthenticatedOperatorRegistryProvider
 from trusted_time import TrustedTimeClock
 from quorum_checkpoint import QuorumMonotonicCheckpointStore
 
@@ -39,6 +43,21 @@ def build_trusted_time_lab_authorization_verifier(
     """
     if not isinstance(clock, TrustedTimeClock):
         raise TrustedTimeIntegrationError("The shared TrustedTimeClock is required.")
+
+    # Attribute-compatible callables are not trust providers. Require the
+    # repository's authenticated implementations so a fake object cannot pass
+    # composition checks with decorative clock/checkpoint attributes.
+    required_types = (
+        ("issuer keyring", issuer_keyring_provider, AuthenticatedIssuerKeyringProvider),
+        ("live issuer verifier", live_issuer_keyring_verifier, LiveEd25519KeyringVerifier),
+        ("operator registry", operator_registry_provider, AuthenticatedOperatorRegistryProvider),
+        ("attestor trust", attestor_trust_provider, AuthenticatedAttestorTrustProvider),
+    )
+    for label, value, expected_type in required_types:
+        if type(value) is not expected_type:
+            raise TrustedTimeIntegrationError(
+                f"{label} must use the exact authenticated implementation {expected_type.__name__}."
+            )
 
     expected = (
         ("issuer keyring", issuer_keyring_provider, "clock"),
