@@ -176,6 +176,11 @@ class LiveEd25519KeyringVerifier:
         self._last_revision = 0
         self._last_fingerprint: str | None = None
 
+    @property
+    def trust_provider(self) -> Callable[[], Mapping[str, Any]]:
+        """Expose provider identity for fail-closed authorization composition checks."""
+        return self._trust_provider
+
     def _current_verifier(self) -> Ed25519KeyringVerifier:
         try:
             state = self._trust_provider()
