@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from datetime import datetime
 from typing import Any, Callable
 
@@ -41,6 +42,53 @@ def _canonical(value: Any) -> str:
 
 def _bounded_canonical(value: Any) -> str:
     """Serialize finite JSON input while stopping once its size exceeds policy."""
+    pending = [(value, 0)]
+    estimated_characters = 0
+    while pending:
+        item, depth = pending.pop()
+        if depth > 64:
+            raise LabAdapterError("Operation arguments exceed the maximum JSON nesting depth.")
+        if isinstance(item, str):
+            estimated_characters += len(item)
+        elif isinstance(item, dict):
+            estimated_characters += 2 + (2 * len(item))
+            if estimated_characters > MAX_ARGUMENT_BYTES:
+                raise LabAdapterError(
+                    f"Operation arguments exceed the {MAX_ARGUMENT_BYTES}-byte safety limit."
+                )
+            for key, child in item.items():
+                if not isinstance(key, str):
+                    raise LabAdapterError("Operation argument object keys must be strings.")
+                estimated_characters += len(key)
+                pending.append((child, depth + 1))
+        elif isinstance(item, (list, tuple)):
+            estimated_characters += 2 + len(item)
+            if estimated_characters > MAX_ARGUMENT_BYTES:
+                raise LabAdapterError(
+                    f"Operation arguments exceed the {MAX_ARGUMENT_BYTES}-byte safety limit."
+                )
+            pending.extend((child, depth + 1) for child in item)
+        elif item is None:
+            estimated_characters += 4
+        elif isinstance(item, bool):
+            estimated_characters += 5
+        elif isinstance(item, int):
+            if item.bit_length() > MAX_ARGUMENT_BYTES * 4:
+                raise LabAdapterError(
+                    f"Operation arguments exceed the {MAX_ARGUMENT_BYTES}-byte safety limit."
+                )
+            estimated_characters += len(str(item))
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                raise LabAdapterError("Operation arguments must be finite JSON data.")
+            estimated_characters += len(repr(item))
+        else:
+            raise LabAdapterError("Operation arguments must be finite JSON data.")
+        if estimated_characters > MAX_ARGUMENT_BYTES:
+            raise LabAdapterError(
+                f"Operation arguments exceed the {MAX_ARGUMENT_BYTES}-byte safety limit."
+            )
+
     encoder = json.JSONEncoder(
         ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
     )
@@ -48,8 +96,6 @@ def _bounded_canonical(value: Any) -> str:
     try:
         for chunk in encoder.iterencode(value):
             character_count += len(chunk)
-            # UTF-8 bytes are never fewer than Unicode code points. This
-            # early bound avoids building an unbounded serialized copy.
             if character_count > MAX_ARGUMENT_BYTES:
                 raise LabAdapterError(
                     f"Operation arguments exceed the {MAX_ARGUMENT_BYTES}-byte safety limit."
