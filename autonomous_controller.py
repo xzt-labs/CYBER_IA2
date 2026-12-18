@@ -7,6 +7,7 @@ never replays an uncertain in-flight executor invocation.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import time
