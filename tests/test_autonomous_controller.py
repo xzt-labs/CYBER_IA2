@@ -179,5 +179,76 @@ class AutonomousTaskControllerTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "investigation_produced_no_findings")
 
 
+    def test_resumes_from_durable_iteration_boundary_without_repeating_prior_execution(self):
+        class InterruptSecondPlan(FakePlanner):
+            def __init__(self, plans):
+                super().__init__(plans)
+                self.interrupted = False
+            def create_plan(self, objective, *, context=None):
+                if len(self.contexts) == 1 and not self.interrupted:
+                    self.interrupted = True
+                    raise RuntimeError("simulated process interruption during planning")
+                return super().create_plan(objective, context=context)
+
+        first = plan("first")
+        second = plan("second")
+        planner = InterruptSecondPlan([first, second])
+        executor = FakeExecutor([
+            {"status": "failed", "error": "controlled failure"},
+            {"status": "completed", "output": "recovered"},
+        ])
+        controller = self.controller(planner, executor, max_iterations=2)
+        with self.assertRaisesRegex(RuntimeError, "simulated process interruption"):
+            controller.run("cold-resume-1", "Resume after a completed failed iteration")
+
+        resumed = self.controller(FakePlanner([second]), executor, max_iterations=2).resume(
+            "cold-resume-1"
+        )
+        self.assertEqual(resumed["status"], "succeeded")
+        self.assertEqual(resumed["iteration"], 2)
+        self.assertEqual(resumed["action_count"], 2)
+        self.assertEqual(executor.calls, [
+            ("cold-resume-1.i1", "first"),
+            ("cold-resume-1.i2", "second"),
+        ])
+        self.assertEqual(len(resumed["investigations"]), 1)
+
+    def test_refuses_automatic_resume_from_inflight_execution_checkpoint(self):
+        from autonomous_controller_checkpoint import save_controller_checkpoint
+
+        state = {
+            "schema": "cyber-ia2-autonomous-controller-v1",
+            "task_id": "cold-resume-inflight",
+            "objective": "Do not replay uncertain work",
+            "status": "running",
+            "phase": "executing",
+            "iteration": 1,
+            "action_count": 1,
+            "executor_attempt_count": 1,
+            "action_count_unit": "executor_invocations",
+            "task_ids": ["cold-resume-inflight.i1"],
+            "iterations": [],
+            "investigations": [],
+            "seen_plan_fingerprints": [],
+            "stop_reason": None,
+            "base_context": {},
+            "previous_context": {},
+            "scope": None,
+            "constraints": None,
+            "config": {
+                "max_iterations": 3, "max_actions": 24,
+                "max_wall_seconds": 1800.0, "max_attempts": 2,
+            },
+            "elapsed_wall_seconds": 0.0,
+            "active_task_id": "cold-resume-inflight.i1",
+        }
+        save_controller_checkpoint("cold-resume-inflight", state, root=self.root)
+        with self.assertRaisesRegex(AutonomousControllerError, "reconcile"):
+            self.controller(FakePlanner([plan()]), FakeExecutor([])).resume(
+                "cold-resume-inflight"
+            )
+
+
+
 if __name__ == "__main__":
     unittest.main()
