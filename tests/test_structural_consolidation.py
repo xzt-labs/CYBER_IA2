@@ -30,6 +30,7 @@ from lab_authorization_ledger import (
 from lab_authorization_trust import (
     AUTHORITY_REGISTRY_SCHEMA,
     ENVIRONMENT_ATTESTATION_SCHEMA,
+    LabAuthorizationTrustError,
     LabAuthorizationTrustVerifier,
     sign_environment_attestation,
 )
@@ -291,7 +292,7 @@ class StructuralConsolidationTests(unittest.TestCase):
             lambda: {},
             clock=trusted_clock(lambda: NOW),
         )
-        with self.assertRaises(LabAuthorizationError):
+        with self.assertRaises(LabAuthorizationTrustError):
             verifier(value)
         self.assertEqual(called, [])
 
