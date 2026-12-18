@@ -99,8 +99,11 @@ class AuthenticatedActivationKeyringProvider:
             envelope = self._provider()
             if not isinstance(envelope, Mapping) or set(envelope) != {"snapshot", "signatures"}:
                 raise ActivationKeyringError("Keyring envelope is malformed.")
-            snapshot = envelope["snapshot"]
-            signed = activation_keyring_snapshot_bytes(snapshot)
+            snapshot_source = envelope["snapshot"]
+            signed = activation_keyring_snapshot_bytes(snapshot_source)
+            # Parse the exact canonical bytes that were signed. Never validate or
+            # return fields through the provider's mutable object reference.
+            snapshot = json.loads(signed[len(DOMAIN):].decode("utf-8"))
             signatures = envelope["signatures"]
             if not isinstance(signatures, list) or len(signatures) < _QUORUM or len(signatures) > 3:
                 raise ActivationKeyringError("At least two authority signatures are required.")
