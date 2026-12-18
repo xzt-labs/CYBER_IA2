@@ -33,12 +33,13 @@ def _time(v):
  return d.astimezone(timezone.utc)
 class AuthenticatedIssuerKeyringProvider:
  """Root-signed snapshots plus pre-provisioned durable external monotonic checkpoint."""
- def __init__(self,provider,*,trusted_key_id,trusted_public_key,checkpoint_store,clock=None,max_snapshot_age_seconds=60):
+ def __init__(self,provider,*,trusted_key_id,trusted_public_key,checkpoint_store,clock,max_snapshot_age_seconds=60):
   if not callable(provider) or not isinstance(trusted_key_id,str) or not _ID.fullmatch(trusted_key_id): raise IssuerKeyringTrustError("Provider or root ID invalid.")
+  if not callable(clock): raise IssuerKeyringTrustError("A trusted-time clock is required; host-local time is forbidden.")
   if not isinstance(trusted_public_key,bytes) or len(trusted_public_key)!=32: raise IssuerKeyringTrustError("Root public key must be 32 bytes.")
   if not callable(getattr(checkpoint_store,"read",None)) or not callable(getattr(checkpoint_store,"compare_and_set",None)): raise IssuerKeyringTrustError("External checkpoint required.")
   if isinstance(max_snapshot_age_seconds,bool) or not isinstance(max_snapshot_age_seconds,int) or not 1<=max_snapshot_age_seconds<=60: raise IssuerKeyringTrustError("Snapshot age must be 1..60 seconds.")
-  self.p=provider;self.kid=trusted_key_id;self.pub=Ed25519PublicKey.from_public_bytes(trusted_public_key);self.cp=checkpoint_store;self.clock=clock or(lambda:datetime.now(timezone.utc));self.age=max_snapshot_age_seconds
+  self.p=provider;self.kid=trusted_key_id;self.pub=Ed25519PublicKey.from_public_bytes(trusted_public_key);self.cp=checkpoint_store;self.clock=clock;self.age=max_snapshot_age_seconds
  def __call__(self):
   try:
    e=self.p()
