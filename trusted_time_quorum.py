@@ -5,8 +5,6 @@ linearizable checkpoint stores. It does not turn replicas backed by one shared
 administrative/database failure domain into independent witnesses.
 """
 from __future__ import annotations
-
-import hashlib
 import re
 import threading
 from collections import Counter
@@ -138,7 +136,6 @@ class QuorumTrustedTimeSequenceStore:
                 return False
 
             before = self._read_all()
-            attempted = 0
             for replica, state in zip(self._replicas, before):
                 if state is None or state[0] > expected_sequence:
                     continue
@@ -148,8 +145,9 @@ class QuorumTrustedTimeSequenceStore:
                     accepted = replica.compare_and_set(
                         state[0], new_sequence, utc_time, fingerprint,
                     )
-                    if accepted is True:
-                        attempted += 1
+                    # Only literal True is a confirmed replica CAS.
+                    if accepted is not True:
+                        continue
                 except Exception:
                     # A lost response is ambiguous. Only quorum read-after-write
                     # can establish whether the operation committed.
