@@ -278,6 +278,17 @@ class SyntheticLabAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(LabAdapterError, "different contract"):
             self.run_operation("fixture.inventory", {}, auth=altered)
 
+    def test_oversized_operation_arguments_are_rejected_without_consuming_budget(self):
+        oversized = {
+            "record_id": "metadata",
+            "expected": {"payload": "x" * 70000},
+        }
+        with self.assertRaisesRegex(LabAdapterError, "arguments exceed"):
+            self.run_operation("fixture.compare", oversized)
+        self.assertEqual(
+            len(self.ledger.history(namespace="cyber_ia2.lab_authorization")), 0,
+        )
+
     def test_result_size_limit_is_enforced_without_consuming_budget(self):
         tiny = authorization(limits={"max_operations": 2, "max_result_bytes": 16})
         adapter = SyntheticLabAdapter(
@@ -361,6 +372,48 @@ os._exit(23)
         )
         self.assertEqual(next_event["consumed"], 2)
         self.assertEqual(next_event["remaining"], 1)
+
+    def test_crash_after_external_anchor_before_sqlite_commit_fails_closed(self):
+        digest = authorization_digest(self.auth)
+        code = """
+import os, sys
+from cryptography.hazmat.primitives import serialization
+from lab_authorization_anchor import SignedFileLedgerAnchor
+from lab_authorization_ledger import AuthorizationConsumptionLedger
+
+class CrashAfterAnchor(SignedFileLedgerAnchor):
+    def append(self, sequence, ledger_hash):
+        super().append(sequence, ledger_hash)
+        os._exit(25)
+
+key = serialization.load_pem_private_key(open(sys.argv[3], "rb").read(), password=None)
+anchor = CrashAfterAnchor(sys.argv[2], key, key.public_key())
+ledger = AuthorizationConsumptionLedger(sys.argv[1], anchor=anchor)
+ledger.consume_authorization_operation(
+    authorization_id="AUTH-SYNTH-001",
+    authorization_digest=sys.argv[4],
+    max_operations=3,
+    operation_id="crash-between-anchor-and-sqlite",
+    asset_id="synthetic-app-01",
+    operation="fixture.inventory",
+)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(self.ledger_path), str(self.anchor_path),
+             str(self._write_anchor_private_key()), digest],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 25)
+
+        recovered = AuthorizationConsumptionLedger(self.ledger_path, anchor=self.anchor)
+        audit = recovered.verify_authorization_history()
+        self.assertFalse(audit["valid"])
+        self.assertEqual(audit["reason"], "external_anchor_mismatch")
+        with self.assertRaisesRegex(LabAdapterError, "External ledger anchor"):
+            self.run_operation(
+                "fixture.inventory", {}, operation_id="blocked-after-anchor-crash",
+            )
 
     def test_uncommitted_event_is_rolled_back_after_abrupt_process_exit(self):
         self.run_operation("fixture.inventory", {}, operation_id="committed-before-interruption")

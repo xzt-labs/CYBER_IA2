@@ -54,7 +54,7 @@ El ledger conserva metadatos de operación, IDs, digest y presupuesto; nunca rec
 - `fixture.read`: devuelve un registro sintético.
 - `fixture.compare`: compara un registro con un valor esperado.
 
-No interpreta IDs como direcciones, no abre sockets, no usa DNS, no ejecuta comandos, no carga plugins y no tiene funciones de escaneo o explotación. Revalida la autorización en cada llamada, aplica allowlist exacta de activo/técnica/argumentos, presupuesto durable y límite de bytes. La construcción del adaptador requiere una instancia de `AuthorizationConsumptionLedger`; la ejecución requiere `operation_id`.
+No interpreta IDs como direcciones, no abre sockets, no usa DNS, no ejecuta comandos, no carga plugins y no tiene funciones de escaneo o explotación. Revalida la autorización en cada llamada, aplica allowlist exacta de activo/técnica/argumentos, presupuesto durable y límite de bytes. Los argumentos JSON de cada operación tienen un límite independiente de 64 KiB, comprobado durante la serialización antes de consultar o comparar fixtures. La construcción del adaptador requiere una instancia de `AuthorizationConsumptionLedger`; la ejecución requiere `operation_id`.
 
 ## Límites pendientes
 
