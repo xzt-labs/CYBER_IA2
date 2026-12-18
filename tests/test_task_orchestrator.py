@@ -10,7 +10,8 @@ from pathlib import Path
 from execution_ledger import ExecutionLedger
 from task_contract import create_task
 from task_orchestrator import (
-    OrchestrationError, TaskExecutionError, reconcile_inflight_step, resume_task, run_task,
+    OrchestrationError, TaskExecutionError, reconcile_inflight_step,
+    reconcile_terminal_task, resume_task, run_task,
 )
 
 
@@ -417,6 +418,88 @@ run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])
             "supervisor-applied-001",
             SupervisedStepExecutor(FakeExecutor([]), max_attempts=1),
             checkpoint_root=self.root,
+        )
+        self.assertEqual(final["status"], "completed")
+        self.assertEqual(final["completed_steps"], ["build"])
+
+
+    def test_failed_terminal_task_can_resume_only_after_confirmed_not_applied_proof(self):
+        from task_supervisor import SupervisedStepExecutor
+        task = create_task(
+            "terminal-failed-not-applied", "Reconcile failed terminal task",
+            plan=[{
+                "id": "build", "budget": {"max_attempts": 2},
+                "acceptance": {"checks": [
+                    {"path": "output", "operator": "non_empty"},
+                ]},
+            }],
+        )
+        class RaisingExecutor:
+            def execute(self, task, step):
+                raise RuntimeError("executor failed before returning a result")
+        with self.assertRaises(TaskExecutionError):
+            run_task(task, RaisingExecutor(), checkpoint_root=self.root)
+        failed = __import__("task_contract").load_task_checkpoint(
+            "terminal-failed-not-applied", root=self.root
+        )["task"]
+        self.assertEqual(failed["status"], "failed")
+        self.assertIsNone(failed.get("inflight_step"))
+
+        reopened = reconcile_terminal_task(
+            "terminal-failed-not-applied",
+            self._proof_verifier("confirmed_not_applied"),
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(reopened["status"], "blocked")
+        self.assertEqual(reopened["decisions"][-1]["type"], "terminal_task_reconciliation")
+        self.assertEqual(
+            reopened["results"]["build"]["supervision"]["attempts"][0]["executor_status"],
+            "failed",
+        )
+        retry_executor = FakeExecutor([{"status": "completed", "output": "safe retry"}])
+        final = resume_task(
+            "terminal-failed-not-applied",
+            SupervisedStepExecutor(retry_executor, max_attempts=2),
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        self.assertEqual(final["status"], "completed")
+        self.assertEqual(retry_executor.calls, [("terminal-failed-not-applied", "build")])
+
+    def test_failed_terminal_task_adopts_applied_result_only_after_acceptance_and_verification(self):
+        task = create_task(
+            "terminal-failed-applied", "Adopt externally recovered completed result",
+            plan=[{
+                "id": "build", "budget": {"max_attempts": 1},
+                "acceptance": {"checks": [
+                    {"path": "output", "operator": "non_empty"},
+                ]},
+                "verification": {"required": True, "min_independent_sources": 2},
+            }],
+        )
+        class RaisingExecutor:
+            def execute(self, task, step):
+                raise RuntimeError("executor failed after dispatch")
+        with self.assertRaises(TaskExecutionError):
+            run_task(task, RaisingExecutor(), checkpoint_root=self.root)
+        recovered_result = {
+            "status": "completed", "output": "verified external result",
+            "verification": {
+                "status": "verified", "verifier_id": "terminal-recovery-verifier",
+                "min_independent_sources": 2,
+            },
+        }
+        reopened = reconcile_terminal_task(
+            "terminal-failed-applied",
+            self._proof_verifier("confirmed_applied", recovered_result),
+            checkpoint_root=self.root, ledger=self.ledger,
+        )
+        result = reopened["results"]["build"]
+        self.assertEqual(result["supervision"]["status"], "passed")
+        self.assertEqual(result["supervision"]["acceptance"]["status"], "passed")
+        self.assertEqual(result["supervision"]["verification"]["status"], "verified")
+        final = resume_task(
+            "terminal-failed-applied", FakeExecutor([]),
+            checkpoint_root=self.root, ledger=self.ledger,
         )
         self.assertEqual(final["status"], "completed")
         self.assertEqual(final["completed_steps"], ["build"])
