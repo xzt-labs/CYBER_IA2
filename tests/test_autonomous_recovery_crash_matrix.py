@@ -335,6 +335,104 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         self.assertEqual(replayed_calls, [])
         self.assertEqual(len(investigation_calls), 1)
 
+
+    def _interrupt_investigation(self, task_id, investigator):
+        class FailingExecutor(Executor):
+            def execute(self, task, step):
+                self.calls.append((task["task_id"], step["id"]))
+                return {"status": "failed", "error": "controlled failure"}
+        executor = FailingExecutor()
+        controller = AutonomousTaskController(
+            planner=Planner(), executor=executor, evidence_verifier=Verifier(),
+            investigator=investigator, checkpoint_root=self.root,
+            max_iterations=2, max_attempts=1,
+        )
+        with self.assertRaises(SimulatedProcessCrash):
+            controller.run(task_id, "Reconcile an interrupted research operation")
+        return executor
+
+    def test_reconciles_completed_investigation_without_replaying_callback(self):
+        calls = []
+        def interrupted(data):
+            calls.append(data)
+            raise SimulatedProcessCrash("crash during investigator callback")
+        original_executor = self._interrupt_investigation("investigation-resolve-completed", interrupted)
+        intent_state = load_controller_checkpoint("investigation-resolve-completed", root=self.root)
+        intent = intent_state["investigation_intent"]
+
+        class SecondPlanner(Planner):
+            def create_plan(self, objective, *, context=None):
+                plan = super().create_plan(objective, context=context)
+                plan["steps"][0]["id"] = "second-step"
+                return plan
+
+        replacement_calls = []
+        replacement = AutonomousTaskController(
+            planner=SecondPlanner(), executor=Executor(), evidence_verifier=Verifier(),
+            investigator=lambda data: replacement_calls.append(data) or {"findings": ["must not replay"]},
+            checkpoint_root=self.root, max_iterations=2, max_attempts=1,
+        )
+        class Resolver:
+            resolver_id = "fixture-investigation-resolver-v1"
+            def __call__(self, task_id, saved_intent):
+                return {
+                    "verified": True, "intent_id": saved_intent["id"],
+                    "input_sha256": saved_intent["input_sha256"],
+                    "resolver_id": self.resolver_id,
+                    "outcome": "confirmed_completed",
+                    "findings": ["recovered research result"],
+                    "evidence": {"provider_lookup": "confirmed result by intent ID"},
+                }
+        result = replacement.reconcile_investigation(
+            "investigation-resolve-completed", Resolver()
+        )
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(replacement_calls, [])
+        self.assertEqual(result["investigations"][0]["findings"], ["recovered research result"])
+        self.assertEqual(result["investigations"][0]["intent_id"], intent["id"])
+        self.assertEqual(original_executor.calls, [("investigation-resolve-completed.i1", "one")])
+
+    def test_confirmed_not_started_investigation_may_be_invoked_once_after_reconciliation(self):
+        calls = []
+        def interrupted(data):
+            calls.append(data)
+            raise SimulatedProcessCrash("crash before investigation result")
+        self._interrupt_investigation("investigation-resolve-not-started", interrupted)
+
+        class SecondPlanner(Planner):
+            def create_plan(self, objective, *, context=None):
+                plan = super().create_plan(objective, context=context)
+                plan["steps"][0]["id"] = "second-step"
+                return plan
+
+        replacement_calls = []
+        replacement = AutonomousTaskController(
+            planner=SecondPlanner(), executor=Executor(), evidence_verifier=Verifier(),
+            investigator=lambda data: replacement_calls.append(data) or {
+                "findings": ["research executed after verified not-started proof"]
+            },
+            checkpoint_root=self.root, max_iterations=2, max_attempts=1,
+        )
+        class Resolver:
+            resolver_id = "fixture-not-started-resolver-v1"
+            def __call__(self, task_id, saved_intent):
+                return {
+                    "verified": True, "intent_id": saved_intent["id"],
+                    "input_sha256": saved_intent["input_sha256"],
+                    "resolver_id": self.resolver_id,
+                    "outcome": "confirmed_not_started",
+                    "evidence": {"provider_lookup": "no operation exists for intent ID"},
+                }
+        result = replacement.reconcile_investigation(
+            "investigation-resolve-not-started", Resolver()
+        )
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(replacement_calls), 1)
+        self.assertEqual(result["investigations"][0]["findings"],
+                         ["research executed after verified not-started proof"])
+
     def test_failed_or_blocked_child_checkpoint_is_never_retried_automatically(self):
         for child_status in ("failed", "blocked"):
             with self.subTest(child_status=child_status):
