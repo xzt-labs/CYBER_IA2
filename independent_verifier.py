@@ -47,9 +47,11 @@ class IndependentEvidenceVerifier:
       source_id, independence_group, method, observed_at, content, sha256,
       relation ("supports" or "contradicts").
 
-    The authenticator receives the complete evidence item and must independently
-    fetch/validate its source. It must not simply trust fields supplied by the
-    executor or planner. Exceptions and non-True responses fail closed.
+    The authenticator receives the complete evidence item plus its claim context
+    under the reserved claim key. It must independently fetch/validate the source
+    and establish that the evidence relation applies to that claim. It must not
+    trust fields supplied by the executor or planner. Exceptions and non-True
+    responses fail closed.
     """
 
     verifier_id = "cyber-ia2-independent-evidence-v1"
@@ -65,7 +67,7 @@ class IndependentEvidenceVerifier:
         self.source_authenticator = source_authenticator
         self.min_independent_sources = min_independent_sources
 
-    def _authenticate(self, item: Any) -> tuple[bool, str]:
+    def _authenticate(self, item: Any, claim: dict[str, Any]) -> tuple[bool, str]:
         required = {"source_id", "independence_group", "method", "observed_at",
                     "content", "sha256", "relation"}
         if not isinstance(item, dict) or not required.issubset(item):
@@ -87,7 +89,11 @@ class IndependentEvidenceVerifier:
         if not hmac.compare_digest(actual_digest, digest.lower()):
             return False, "content_hash_mismatch"
         try:
-            authenticated = self.source_authenticator(dict(item))
+            authenticated_record = dict(item)
+            authenticated_record["claim"] = {
+                "id": claim["id"], "statement": claim["statement"],
+            }
+            authenticated = self.source_authenticator(authenticated_record)
         except Exception:
             return False, "source_authentication_error"
         if authenticated is not True:
@@ -120,7 +126,7 @@ class IndependentEvidenceVerifier:
             authenticated_groups = {"supports": set(), "contradicts": set()}
             rejected_evidence = []
             for evidence_index, item in enumerate(evidence):
-                valid, reason = self._authenticate(item)
+                valid, reason = self._authenticate(item, claim)
                 if not valid:
                     rejected_evidence.append({"index": evidence_index, "reason": reason})
                     continue

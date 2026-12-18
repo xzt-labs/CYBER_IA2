@@ -42,7 +42,10 @@ of truth. Existing legacy/manual steps can opt into the same gate by setting
 `verification.required: true`.
 
 The verifier does not itself browse the web, access host state, or establish
-truth without a trusted source adapter. No generic verifier can infer source
+truth without a trusted source adapter. The adapter must bind evidence to the
+claim context and independently validate the relation; otherwise it must return
+false. A boolean authenticator is a trust boundary, not proof that the adapter is
+correctly implemented. No generic verifier can infer source
 independence from URLs alone; the adapter/operator must define independence
 groups based on ownership and origin.
 
