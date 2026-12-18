@@ -19,7 +19,7 @@
     "Definir límites, ventanas, datos sintéticos y reglas de parada.",
     "Resolver ambigüedades; nunca inferir permiso por DNS, marca o accesibilidad.",
     "Bloquear actividad activa si falta autorización vigente y específica.",
-    "Bloquear la actividad si la autorización está ausente, expirada, revocada o fuera de vigencia.",
+    "Bloquear la actividad si la permiso está ausente, expirado, revocado o fuera de vigencia.",
     "Revalidar alcance antes de cada fase."
   ],
   "outputs": [
@@ -32,7 +32,7 @@
     "El permiso vigente cubre la técnica prevista.",
     "Terceros y activos ambiguos quedan excluidos.",
     "Sin permiso completo no hay actividad activa.",
-    "La autorización no está expirada ni revocada durante la actividad."
+    "El permiso no está expirado ni revocado durante la actividad."
   ],
   "allowed_tools": [
     "workspace.read_text"
