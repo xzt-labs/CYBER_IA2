@@ -213,3 +213,21 @@ Las tareas `blocked` por aprobación, falta de adaptador o evidencia
 indeterminada no se desbloquean con este mecanismo. Requieren resolver primero
 la precondición que originó el bloqueo; una prueba de que no hubo efecto no
 concede autorización.
+
+## Límites temporales y presupuestos
+
+El deadline restante del controlador se transmite al planificador cuando su
+método acepta `timeout_seconds`. Los especialistas transmiten el tiempo
+restante del paso a gateways que implementan `generate_with_timeout()`;
+`OllamaGateway` aplica el menor entre su timeout configurado y el deadline
+recibido. Los gateways de terceros que no implementen ese contrato solo reciben
+una comprobación cooperativa entre llamadas. Los handlers de herramientas
+personalizados también deben aplicar sus propios timeouts; el runtime no puede
+interrumpir de forma segura una función Python arbitraria.
+
+Los presupuestos continúan midiendo unidades distintas: planner calls,
+investigator calls, invocaciones del ejecutor, model turns y tool calls. Los
+turnos y llamadas de herramientas están limitados por especialista/paso, pero
+todavía no existe un medidor global persistente de turnos, tool calls y tokens
+compartido por planner, investigadores y todos los especialistas. No se deben
+interpretar los contadores actuales como un presupuesto unificado de tokens.
