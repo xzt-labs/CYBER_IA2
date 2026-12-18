@@ -383,27 +383,22 @@ def reconcile_inflight_step(task_id: str, verifier, *, checkpoint_root=None,
         raise OrchestrationError("La evidencia de reconciliación no es serializable.") from error
     reconciliation_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     if ledger is not None:
-        existing = ledger.history(namespace=NAMESPACE, limit=1000)
-        already_recorded = any(
-            item.get("metadata", {}).get("reconciliation_id") == reconciliation_id
-            for item in existing
+        ledger.append(
+            namespace=NAMESPACE, task=task["objective"],
+            status=("completed" if outcome == "confirmed_applied"
+                    else "failed" if outcome == "confirmed_not_applied"
+                    else "interrupted"),
+            tool="task_orchestrator.reconcile_inflight",
+            evidence={"reconciliation_id": reconciliation_id,
+                      "outcome": outcome, "evidence": evidence,
+                      "recovered_result": recovered_result},
+            duration_ms=0, model=str(task["execution"].get("model") or "none"),
+            metadata={"task_id": task_id, "step_id": step_id,
+                      "verifier_id": verifier_id,
+                      "checkpoint_sha256": checkpoint_sha256,
+                      "reconciliation_id": reconciliation_id},
+            event_id="reconcile-" + reconciliation_id,
         )
-        if not already_recorded:
-            ledger.append(
-                namespace=NAMESPACE, task=task["objective"],
-                status=("completed" if outcome == "confirmed_applied"
-                        else "failed" if outcome == "confirmed_not_applied"
-                        else "interrupted"),
-                tool="task_orchestrator.reconcile_inflight",
-                evidence={"reconciliation_id": reconciliation_id,
-                          "outcome": outcome, "evidence": evidence,
-                          "recovered_result": recovered_result},
-                duration_ms=0, model=str(task["execution"].get("model") or "none"),
-                metadata={"task_id": task_id, "step_id": step_id,
-                          "verifier_id": verifier_id,
-                          "checkpoint_sha256": checkpoint_sha256,
-                          "reconciliation_id": reconciliation_id},
-            )
 
     if outcome == "unknown":
         # Fail closed: preserve inflight_step so resume_task cannot replay it.
