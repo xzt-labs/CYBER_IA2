@@ -273,6 +273,6 @@ class ToolRuntime:
 
 __all__ = [
     "ToolSpec", "ToolRegistry", "ToolRuntime", "ToolError", "ToolNotFoundError",
-    "ToolPermissionError", "ToolApprovalRequired", "ToolInputError",
+    "ToolPermissionError", "ToolApprovalRequired", "ToolApprovalGrant", "ToolInputError",
     "ToolExecutionError", "validate_json_schema",
 ]
