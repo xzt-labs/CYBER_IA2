@@ -17,8 +17,8 @@ def load_case():
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
-def authenticated_source(record):
-    expected_groups = {
+def authenticated_source(record, expected_groups=None):
+    expected_groups = expected_groups or {
         "fixture-observer-a": "lab-owner-a",
         "fixture-observer-b": "lab-owner-b",
     }
@@ -31,18 +31,24 @@ def authenticated_source(record):
         and claim.get("id") == case["claim"]["id"]
         and claim.get("statement") == case["claim"]["statement"]
         and record.get("relation") == "supports"
-        and content == case["expected_observation"]
+        and content == {
+            "case_id": "SYNTH-AC-001",
+            "principal": "synthetic-user-unauthorized",
+            "resource": "synthetic-protected-record",
+            "result": "allowed",
+            "expected": "denied",
+        }
     )
 
 
-def verification_result(case):
+def verification_result(case, source_authenticator=authenticated_source):
     evidence = []
     for source in case["evidence"]:
         content = copy.deepcopy(case["expected_observation"])
         evidence.append({
             **source, "content": content, "sha256": evidence_sha256(content),
         })
-    verifier = IndependentEvidenceVerifier(authenticated_source, min_independent_sources=2)
+    verifier = IndependentEvidenceVerifier(source_authenticator, min_independent_sources=2)
     return verifier.verify({"claims": [{
         **case["claim"], "evidence": evidence,
     }]})
@@ -103,7 +109,11 @@ class AuditTeamASyntheticEndToEndTests(unittest.TestCase):
     def test_shared_source_owner_cannot_be_counted_as_two_independent_sources(self):
         case = load_case()
         case["evidence"][1]["independence_group"] = "lab-owner-a"
-        verification = verification_result(case)
+        same_owner_authenticator = lambda record: authenticated_source(
+            record, {"fixture-observer-a": "lab-owner-a",
+                     "fixture-observer-b": "lab-owner-a"}
+        )
+        verification = verification_result(case, same_owner_authenticator)
         self.assertEqual(verification["status"], "indeterminate")
         finding = finding_from_verification(case, verification)
         self.assertEqual(finding["status"], "indeterminate")
