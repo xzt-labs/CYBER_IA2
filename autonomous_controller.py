@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import time
 from typing import Any, Callable
 
@@ -178,7 +179,7 @@ class AutonomousTaskController:
             raise AutonomousControllerError("Controller iteration history is inconsistent.")
         elapsed = state.get("elapsed_wall_seconds")
         if (isinstance(elapsed, bool) or not isinstance(elapsed, (int, float))
-                or elapsed < 0):
+                or not math.isfinite(elapsed) or elapsed < 0):
             raise AutonomousControllerError("Controller elapsed-time accounting is invalid.")
         iteration = state.get("iteration")
         child_id = state.get("active_task_id")
@@ -273,8 +274,12 @@ class AutonomousTaskController:
                     raise AutonomousControllerError(f"Step {step_id} has malformed attempt history.")
             final_attempt = attempts[-1]
             final_verification = final_attempt.get("verification")
+            acceptance_input = {
+                key: value for key, value in step_result.items()
+                if key not in {"supervision", "verification"}
+            }
             try:
-                recomputed_acceptance = compare_result(step_result, step.get("acceptance"))
+                recomputed_acceptance = compare_result(acceptance_input, step.get("acceptance"))
             except Exception as error:
                 raise AutonomousControllerError(
                     f"Step {step_id} acceptance contract cannot be revalidated."
