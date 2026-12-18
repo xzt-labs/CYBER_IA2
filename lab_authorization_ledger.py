@@ -75,9 +75,10 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                 prior = contracts.setdefault(auth_id, (digest, budget))
                 if prior != (digest, budget):
                     raise ValueError("contract_changed")
-                if request_id in requests:
+                request_key = (auth_id, request_id)
+                if request_key in requests:
                     raise ValueError("duplicate_request")
-                requests.add(request_id)
+                requests.add(request_key)
                 expected_ordinal = counts.get(auth_id, 0) + 1
                 if ordinal != expected_ordinal or ordinal > budget:
                     raise ValueError("ordinal_or_budget")
@@ -184,9 +185,10 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
                     )
                     if contract != (event_digest, event_budget):
                         raise ValueError("authorization contract changed")
-                    if event_request in authorization_requests:
+                    request_key = (event_auth_id, event_request)
+                    if request_key in authorization_requests:
                         raise ValueError("duplicate request")
-                    authorization_requests.add(event_request)
+                    authorization_requests.add(request_key)
                     expected_ordinal = authorization_counts.get(event_auth_id, 0) + 1
                     if event_ordinal != expected_ordinal or event_ordinal > event_budget:
                         raise ValueError("invalid ordinal")
