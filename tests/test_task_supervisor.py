@@ -160,6 +160,66 @@ class TaskSupervisorTests(unittest.TestCase):
         self.assertEqual(result["supervision"]["max_attempts"], 1)
 
 
+    def test_verification_required_blocks_without_independent_verifier(self):
+        executor = FakeExecutor([{"status": "completed", "exit_code": 0, "artifact": "good"}])
+        step = dict(self.task()["plan"][0], verification={
+            "required": True, "min_independent_sources": 2
+        })
+        result = SupervisedStepExecutor(executor).execute(self.task(), step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "independent_verifier_not_configured")
+
+    def test_verification_required_passes_only_with_verified_report(self):
+        class Verifier:
+            min_independent_sources = 2
+            def verify(self, result):
+                return {"status": "verified", "verifier_id": "test-verifier"}
+        executor = FakeExecutor([{"status": "completed", "exit_code": 0, "artifact": "good"}])
+        step = dict(self.task()["plan"][0], verification={
+            "required": True, "min_independent_sources": 2
+        })
+        result = SupervisedStepExecutor(
+            executor, evidence_verifier=Verifier()
+        ).execute(self.task(), step)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["verification"]["status"], "verified")
+        self.assertEqual(result["supervision"]["verification"]["status"], "verified")
+
+    def test_verification_indeterminate_never_completes(self):
+        class Verifier:
+            min_independent_sources = 2
+            def verify(self, result):
+                return {"status": "indeterminate"}
+        executor = FakeExecutor([
+            {"status": "completed", "exit_code": 0, "artifact": "good"},
+            {"status": "completed", "exit_code": 0, "artifact": "good"},
+        ])
+        step = dict(self.task()["plan"][0], verification={
+            "required": True, "min_independent_sources": 2
+        })
+        result = SupervisedStepExecutor(
+            executor, max_attempts=2, evidence_verifier=Verifier()
+        ).execute(self.task(), step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "supervisor_attempt_budget_exhausted")
+        self.assertEqual(result["supervision"]["attempts"][-1]["verification"]["status"],
+                         "indeterminate")
+
+    def test_verifier_below_step_source_threshold_is_blocked(self):
+        class WeakVerifier:
+            min_independent_sources = 1
+            def verify(self, result):
+                return {"status": "verified"}
+        executor = FakeExecutor([{"status": "completed", "exit_code": 0, "artifact": "good"}])
+        step = dict(self.task()["plan"][0], verification={
+            "required": True, "min_independent_sources": 2
+        })
+        result = SupervisedStepExecutor(
+            executor, evidence_verifier=WeakVerifier()
+        ).execute(self.task(), step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "independent_verifier_policy_too_weak")
+
 
 if __name__ == "__main__":
     unittest.main()
