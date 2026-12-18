@@ -445,6 +445,32 @@ os._exit(24)
         self.assertEqual(before, after)
         self.assertEqual(first["operations"], 2)
 
+    def test_external_anchor_ahead_of_sqlite_blocks_recovery_and_new_operations(self):
+        self.anchor.append(1, "a" * 64)
+        audit = self.ledger.verify_authorization_history()
+        self.assertFalse(audit["valid"])
+        self.assertEqual(audit["reason"], "external_anchor_mismatch")
+        with self.assertRaisesRegex(LabAdapterError, "External ledger anchor"):
+            self.run_operation("fixture.inventory", {}, operation_id="anchor-ahead-denied")
+
+    def test_sqlite_rollback_against_newer_external_anchor_is_detected(self):
+        import shutil
+        import sqlite3
+        backup_path = Path(self.tmp.name) / "empty-ledger-backup.sqlite3"
+        with sqlite3.connect(self.ledger_path) as source, sqlite3.connect(backup_path) as backup:
+            source.backup(backup)
+        self.run_operation("fixture.inventory", {}, operation_id="anchor-rollback-test")
+        with self.ledger.connect() as db:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        Path(f"{self.ledger_path}-wal").unlink(missing_ok=True)
+        Path(f"{self.ledger_path}-shm").unlink(missing_ok=True)
+        shutil.copy2(backup_path, self.ledger_path)
+        audit = self.ledger.verify_authorization_history()
+        self.assertFalse(audit["valid"])
+        self.assertEqual(audit["reason"], "external_anchor_mismatch")
+        with self.assertRaisesRegex(LabAdapterError, "External ledger anchor"):
+            self.run_operation("fixture.inventory", {}, operation_id="after-sqlite-rollback")
+
     def test_fixture_store_is_copied_and_return_values_do_not_mutate_it(self):
         source = {"synthetic-app-01": {"metadata": {"fixture": True}}}
         adapter = SyntheticLabAdapter(source, trusted_issuer, self.ledger)
