@@ -18,6 +18,13 @@ PROMOTION_CHECKS = (
 )
 
 
+def _manifest_path(root, catalog_path):
+    relative = Path(catalog_path)
+    if relative.parts[:2] == ("skills", "audit-team-a"):
+        relative = Path(*relative.parts[2:])
+    return root / relative
+
+
 class DummyGateway:
     provider = "test"
     model = "dummy"
@@ -52,7 +59,7 @@ class AuditSkillRegistryTests(unittest.TestCase):
             entry["lifecycle"] = "active"
             entry["approved"] = True
             entry["validation"] = {key: True for key in PROMOTION_CHECKS}
-            manifest_path = target / entry["manifest"]
+            manifest_path = _manifest_path(target, entry["manifest"])
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["lifecycle"] = "active"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -74,7 +81,7 @@ class AuditSkillRegistryTests(unittest.TestCase):
             entry = next(item for item in catalog["skills"] if item["id"] == "AUDIT_SCOPE")
             entry.update({"lifecycle": "active", "approved": True,
                           "validation": {key: True for key in PROMOTION_CHECKS if key != "operator_approved"}})
-            manifest_path = target / entry["manifest"]
+            manifest_path = _manifest_path(target, entry["manifest"])
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["lifecycle"] = "active"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")

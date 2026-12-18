@@ -13,16 +13,15 @@ from typing import Any
 from skill_contract import SkillContractError, validate_skill_spec
 
 _REQUIRED_ACTIVATION_CHECKS = (
-    "cold_tests_passed", "regression_tests_passed", "independent_review_passed",
-    "security_review_passed", "documentation_complete", "provenance_recorded",
+    "cold_tests_passed",
+    "regression_tests_passed",
+    "independent_review_passed",
+    "security_review_passed",
+    "documentation_complete",
+    "provenance_recorded",
     "operator_approved",
 )
 _ALLOWED_LIFECYCLES = {"draft", "validated", "approved", "active", "deprecated"}
-_MANIFEST_FIELDS = {
-    "schema", "schema_version", "id", "version", "name", "description", "objective",
-    "inputs", "steps", "outputs", "acceptance", "allowed_tools", "safety_constraints",
-}
-_CATALOG_PREFIX = Path("skills") / "audit-team-a"
 
 
 class AuditSkillRegistryError(ValueError):
@@ -66,27 +65,23 @@ class AuditSkillRegistry:
             skill_doc = self._read_package_file(entry.get("path"), "SKILL.md")
             if not isinstance(skill_doc, str) or not skill_doc.strip():
                 raise AuditSkillRegistryError(f"Audit skill {identifier} has an empty SKILL.md.")
-            if not isinstance(manifest, dict):
-                raise AuditSkillRegistryError(f"Audit skill {identifier} manifest must be an object.")
             try:
-                checked = validate_skill_spec(
-                    {key: value for key, value in manifest.items() if key in _MANIFEST_FIELDS}
-                )
+                checked = validate_skill_spec(manifest)
             except SkillContractError as error:
                 raise AuditSkillRegistryError(f"Invalid manifest for {identifier}.") from error
             if checked["id"] != identifier or manifest.get("lifecycle") != lifecycle:
                 raise AuditSkillRegistryError(f"Catalog and manifest disagree for {identifier}.")
             if identifier not in skill_doc:
                 raise AuditSkillRegistryError(f"SKILL.md identity mismatch for {identifier}.")
-            self._entries[identifier] = {"entry": copy.deepcopy(entry), "manifest": checked}
+            self._entries[identifier] = {
+                "entry": copy.deepcopy(entry),
+                "manifest": checked,
+            }
 
     def _read_package_file(self, relative: Any, label: str) -> Any:
         if not isinstance(relative, str) or not relative.strip():
             raise AuditSkillRegistryError(f"Audit skill {label} path is missing.")
-        relative_path = Path(relative)
-        if relative_path.parts[:2] == _CATALOG_PREFIX.parts:
-            relative_path = Path(*relative_path.parts[2:])
-        candidate = (self.root / relative_path).resolve()
+        candidate = (self.root / relative).resolve()
         if candidate == self.root or self.root not in candidate.parents:
             raise AuditSkillRegistryError(f"Audit skill {label} path escapes its root.")
         try:
@@ -98,17 +93,17 @@ class AuditSkillRegistry:
 
     def list_candidates(self) -> list[dict[str, Any]]:
         """Return validated package metadata, including inactive drafts, as non-selectable."""
-        active_ids = set(self.as_active_catalog())
         result = []
         for identifier, package in sorted(self._entries.items()):
             manifest = package["manifest"]
             entry = package["entry"]
             result.append({
-                "id": identifier, "name": manifest["name"],
+                "id": identifier,
+                "name": manifest["name"],
                 "role": entry.get("role", "unassigned"),
                 "description": manifest["description"],
                 "lifecycle": entry["lifecycle"],
-                "selectable": identifier in active_ids,
+                "selectable": identifier in self.as_active_catalog(),
                 "grants_permissions": False,
             })
         return result
@@ -127,18 +122,27 @@ class AuditSkillRegistry:
                     or any(validation.get(check) is not True for check in _REQUIRED_ACTIVATION_CHECKS)):
                 continue
             active[identifier] = {
-                "id": identifier, "name": manifest["name"],
-                "goal": manifest["objective"], "steps": list(manifest["steps"]),
+                "id": identifier,
+                "name": manifest["name"],
+                "goal": manifest["objective"],
+                "steps": list(manifest["steps"]),
                 "acceptance": list(manifest["acceptance"]),
                 "allowed_tools": list(manifest["allowed_tools"]),
-                "lifecycle": "active", "grants_permissions": False,
+                "lifecycle": "active",
+                "grants_permissions": False,
             }
         return copy.deepcopy(active)
 
 
 def load_audit_skill_candidates(root: str | Path | None = None) -> list[dict[str, Any]]:
     """Load candidate metadata for planner awareness; candidates are not selectable."""
-    return AuditSkillRegistry(root).list_candidates()
+    try:
+        return AuditSkillRegistry(root).list_candidates()
+    except AuditSkillRegistryError:
+        raise
 
 
-__all__ = ["AuditSkillRegistry", "AuditSkillRegistryError", "load_audit_skill_candidates"]
+__all__ = [
+    "AuditSkillRegistry", "AuditSkillRegistryError",
+    "load_audit_skill_candidates",
+]
