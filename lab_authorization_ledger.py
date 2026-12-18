@@ -35,6 +35,10 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
             )
         self.anchor = anchor
         super().__init__(path, initialize=initialize)
+        if anchor.path.parent == self.path.parent or anchor.path == self.path:
+            raise AuthorizationConsumptionError(
+                "External anchor must be stored outside the SQLite ledger directory."
+            )
 
     def verify_authorization_history(self) -> dict:
         """Verify SQLite, the global hash chain, and authorization event semantics."""
