@@ -92,7 +92,9 @@ class SignedFileLedgerAnchor:
                         "ledger_hash", "previous_anchor_hash",
                     }:
                         raise LedgerAnchorError("Anchor checkpoint is malformed.")
-                    if (isinstance(payload["version"], bool) or payload["version"] != 1
+                    if (not isinstance(payload["version"], int)
+                            or isinstance(payload["version"], bool) or payload["version"] != 1
+                            or not isinstance(payload["checkpoint_sequence"], int)
                             or isinstance(payload["checkpoint_sequence"], bool)
                             or payload["checkpoint_sequence"] != expected_sequence
                             or isinstance(payload["ledger_sequence"], bool)
