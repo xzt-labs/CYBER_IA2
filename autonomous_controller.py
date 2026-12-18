@@ -152,6 +152,107 @@ class AutonomousTaskController:
             _resume_state=state,
         )
 
+    def reconcile_investigation(self, task_id: str, resolver) -> dict[str, Any]:
+        """Resolve an interrupted investigator call without blind callback replay.
+
+        The resolver is a trusted adapter that binds its proof to the persisted
+        intent ID and input hash. It may confirm a completed result, confirm that
+        the call never started, or report an unknown outcome.
+        """
+        resolver_id = getattr(resolver, "resolver_id", None)
+        if not isinstance(resolver_id, str) or not resolver_id.strip() or not callable(resolver):
+            raise AutonomousControllerError("A callable resolver with a stable resolver_id is required.")
+        try:
+            state = load_controller_checkpoint(task_id, root=self.checkpoint_root)
+        except AutonomousControllerCheckpointError as error:
+            raise AutonomousControllerError("Controller checkpoint is missing or invalid.") from error
+        if state.get("status") != "running" or state.get("phase") != "investigating":
+            raise AutonomousControllerError("Controller is not waiting for investigation reconciliation.")
+        intent = state.get("investigation_intent")
+        if not isinstance(intent, dict):
+            raise AutonomousControllerError("Investigation intent is missing or malformed.")
+        intent_id = intent.get("id")
+        input_data = intent.get("input")
+        input_sha256 = intent.get("input_sha256")
+        if (not isinstance(intent_id, str) or not intent_id
+                or not isinstance(input_data, dict)
+                or _fingerprint(input_data) != input_sha256):
+            raise AutonomousControllerError("Persisted investigation intent cannot be validated.")
+        try:
+            proof = resolver(task_id, copy.deepcopy(intent))
+        except Exception as error:
+            raise AutonomousControllerError(
+                "Investigation resolver failed; the original investigation will not be replayed."
+            ) from error
+        if (not isinstance(proof, dict) or proof.get("verified") is not True
+                or proof.get("intent_id") != intent_id
+                or proof.get("input_sha256") != input_sha256
+                or proof.get("resolver_id") != resolver_id
+                or proof.get("outcome") not in {
+                    "confirmed_completed", "confirmed_not_started", "unknown"
+                }
+                or not isinstance(proof.get("evidence"), dict)
+                or not proof["evidence"]):
+            raise AutonomousControllerError("Investigation reconciliation proof is invalid or unbound.")
+
+        outcome = proof["outcome"]
+        if outcome == "unknown":
+            state["status"] = "blocked"
+            state["phase"] = "terminal"
+            state["stop_reason"] = "investigation_outcome_unknown"
+            state["investigation_intent"]["status"] = "reconciliation_unknown"
+            state["investigation_intent"]["reconciliation"] = {
+                "resolver_id": resolver_id, "evidence": copy.deepcopy(proof["evidence"]),
+            }
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            return state
+
+        if outcome == "confirmed_completed":
+            findings = proof.get("findings")
+            if not isinstance(findings, (dict, list)) or not findings:
+                raise AutonomousControllerError(
+                    "A completed investigation proof must contain non-empty findings."
+                )
+            investigation = {
+                "findings": copy.deepcopy(findings),
+                "reconciled": True, "intent_id": intent_id,
+                "resolver_id": resolver_id, "evidence": copy.deepcopy(proof["evidence"]),
+            }
+        else:
+            # A trusted resolver proved that the previous call never began.
+            # Persist the same correlation ID before safely invoking it now.
+            state["investigation_intent"]["status"] = "started"
+            state["investigation_intent"]["reconciled_not_started_by"] = resolver_id
+            state["investigation_intent"]["reconciliation_evidence"] = copy.deepcopy(proof["evidence"])
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            try:
+                investigation = self.investigator(copy.deepcopy(input_data))
+            except Exception as error:
+                raise AutonomousControllerError(
+                    "Investigator failed after confirmed-not-started reconciliation; resolve the same intent again."
+                ) from error
+            if not isinstance(investigation, dict) or not investigation.get("findings"):
+                state["status"] = "blocked"
+                state["phase"] = "terminal"
+                state["stop_reason"] = "investigation_produced_no_findings"
+                save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+                return state
+
+        state["investigations"].append(investigation)
+        previous_context = dict(state.get("previous_context", {}))
+        previous_context["latest_investigation"] = investigation
+        if state.get("iterations"):
+            previous_context["latest_failure"] = state["iterations"][-1]
+        state["previous_context"] = previous_context
+        state["investigation_intent"] = None
+        state["phase"] = "ready"
+        save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+        return self.run(
+            task_id, state["objective"], scope=state.get("scope"),
+            constraints=state.get("constraints"), context=state.get("base_context"),
+            _resume_state=state,
+        )
+
     def _resume_executing_iteration(self, task_id: str, state: dict[str, Any]) -> dict[str, Any]:
         """Resume a child only at a durable boundary between supervisor attempts."""
         child_id = state.get("active_task_id")
@@ -672,6 +773,7 @@ class AutonomousTaskController:
                 "iteration": iteration_number,
                 "child_task_id": iteration_task_id,
                 "input_sha256": _fingerprint(investigation_input),
+                "input": copy.deepcopy(investigation_input),
                 "status": "started",
             }
             # Commit intent before invoking a callback that may perform external
