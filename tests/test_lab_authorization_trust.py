@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from lab_authorization_contract import AUTHORIZATION_SCHEMA, authorization_digest
+from trusted_time_test_utils import trusted_clock
 from operator_registry_trust import (
     AuthenticatedOperatorRegistryProvider, OPERATOR_REGISTRY_SNAPSHOT_SCHEMA,
     OperatorRegistryTrustError, operator_registry_snapshot_bytes,
@@ -116,7 +117,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         self.verifier = LabAuthorizationTrustVerifier(
             issuer_verifier, registry_provider, attestation_provider,
             lambda: copy.deepcopy(self.attestor_state),
-            clock=lambda: NOW,
+            clock=trusted_clock(lambda: NOW),
         )
 
     def attestation(self, **overrides):
@@ -348,7 +349,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         times = iter((NOW, NOW + timedelta(hours=2)))
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), self.attestation_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: next(times)),
         )
         with self.assertRaises(LabAuthorizationTrustError):
             verifier(self.auth)
