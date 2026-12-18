@@ -12,6 +12,7 @@ import binascii
 import hashlib
 import json
 import math
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -30,6 +31,7 @@ _GENESIS_DOMAIN = b"CYBER_IA2_TRUSTED_TIME_GENESIS_V1\\x00"
 TRUSTED_TIME_GENESIS_FINGERPRINT = hashlib.sha256(_GENESIS_DOMAIN).hexdigest()
 _MAX_SAMPLE_VALIDITY_MS = 10_000
 _MAX_UNCERTAINTY_MS = 5_000
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class TrustedTimeError(ValueError):
@@ -191,7 +193,7 @@ class TrustedTimeVerifier:
             previous_time_raw = previous["utc_time"]
             if (isinstance(previous_sequence, bool) or not isinstance(previous_sequence, int)
                     or previous_sequence < 0 or not isinstance(previous_fingerprint, str)
-                    or len(previous_fingerprint) != 64):
+                    or not _SHA256.fullmatch(previous_fingerprint)):
                 raise TrustedTimeError("Trusted time sequence checkpoint values are invalid.")
             if previous_sequence == 0:
                 if previous_time_raw is not None or previous_fingerprint != TRUSTED_TIME_GENESIS_FINGERPRINT:
@@ -222,8 +224,15 @@ class TrustedTimeVerifier:
                     or committed.get("fingerprint") != fingerprint):
                 raise TrustedTimeError("Trusted time sequence checkpoint read-after-write mismatch.")
 
+            completed = self._monotonic()
+            if not isinstance(completed, (int, float)) or not math.isfinite(completed):
+                raise TrustedTimeError("Monotonic clock returned an invalid value.")
+            total_elapsed = completed - started
+            if (total_elapsed < 0 or total_elapsed > self._max_elapsed
+                    or total_elapsed * 1000 > valid_for):
+                raise TrustedTimeError("Trusted time sample expired during checkpoint verification.")
             conservative_now = utc_time + timedelta(
-                milliseconds=uncertainty + elapsed * 1000
+                milliseconds=uncertainty + total_elapsed * 1000
             )
             return conservative_now
         except TrustedTimeError:
