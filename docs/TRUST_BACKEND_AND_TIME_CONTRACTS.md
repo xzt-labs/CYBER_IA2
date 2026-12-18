@@ -82,3 +82,57 @@ El doble usa lock y CAS atómico en memoria. No acredita persistencia, seguridad
 - No activar Equipo A ni autorizar objetivos reales hasta demostrar todas las garantías requeridas.
 
 **Dictamen:** contratos de software y pruebas sintéticas disponibles para revisión. No existe todavía un checkpoint externo ni una fuente temporal confiable conectados; por tanto no se declara cerrada la brecha de producción.
+
+
+## E. Integración obligatoria del tiempo en la cadena de autorización (A-12)
+
+Se añade `trusted_time_integration.py` para evitar que la composición de autorización mezcle relojes. `TrustedTimeClock` delega cada llamada a `TrustedTimeVerifier.now()`: no almacena una hora, no consulta `datetime.now()` y propaga cualquier fallo de la autoridad o del checkpoint. Cada lectura obtiene una muestra firmada y un nonce nuevos.
+
+La composición debe construir los tres proveedores temporales con **la misma instancia** de `TrustedTimeClock`:
+
+- `AuthenticatedIssuerKeyringProvider(..., clock=trusted_clock)`: vigencia del snapshot de claves emisoras.
+- `AuthenticatedOperatorRegistryProvider(..., clock=trusted_clock)`: vigencia del registro de operadores.
+- `AuthenticatedAttestorTrustProvider(..., clock=trusted_clock)`: vigencia del registro de attestors.
+- `build_trusted_time_lab_authorization_verifier(..., clock=trusted_clock)`: vigencia de la autorización y comprobación final después de todas las consultas.
+
+El constructor de composición comprueba identidad de objeto, no solo igualdad de valores: rechaza proveedores creados con otro reloj y rechaza un `LiveEd25519KeyringVerifier` que no esté respaldado por el proveedor de claves emisoras validado. Así evita que una ruta temporal de la cadena vuelva silenciosamente al reloj civil del host.
+
+Ejemplo de composición (los proveedores y checkpoints concretos se aprovisionan por separado):
+
+```python
+trusted_clock = TrustedTimeClock(trusted_time_verifier)
+
+issuer_provider = AuthenticatedIssuerKeyringProvider(
+    issuer_snapshot_provider, trusted_key_id=issuer_root_id,
+    trusted_public_key=issuer_root_public_key,
+    checkpoint_store=issuer_checkpoint, clock=trusted_clock,
+)
+live_issuer = LiveEd25519KeyringVerifier(issuer_provider)
+
+operator_provider = AuthenticatedOperatorRegistryProvider(
+    operator_snapshot_provider, trusted_key_id=operator_root_id,
+    trusted_public_key=operator_root_public_key,
+    checkpoint_store=operator_checkpoint, clock=trusted_clock,
+)
+attestor_provider = AuthenticatedAttestorTrustProvider(
+    attestor_snapshot_provider, trusted_key_id=attestor_root_id,
+    trusted_public_key=attestor_root_public_key,
+    checkpoint_store=attestor_checkpoint, clock=trusted_clock,
+)
+
+authorization_verifier = build_trusted_time_lab_authorization_verifier(
+    clock=trusted_clock,
+    issuer_keyring_provider=issuer_provider,
+    live_issuer_keyring_verifier=live_issuer,
+    signature_envelope=authorization_signature,
+    operator_registry_provider=operator_provider,
+    environment_attestation_provider=environment_attestation_provider,
+    attestor_trust_provider=attestor_provider,
+)
+```
+
+La composición hace varias consultas de tiempo por autorización (incluidas las comprobaciones posteriores al I/O de los checkpoints). El presupuesto total del verificador debe cubrirlas y cada transporte/checkpoint debe imponer su propio timeout. Un fallo, muestra expirada, secuencia repetida, reloj no válido o checkpoint ambiguo rechaza la operación; no hay fallback a la hora local.
+
+### Alcance de la corrección
+
+La integración de software y su composición comprobable quedan implementadas en esta PR. **No queda demostrada una fuente temporal operativa**: siguen pendientes una autoridad temporal real, su clave pública fijada mediante procedimiento seguro, un almacén de secuencia durable/linealizable/anti-rollback y pruebas de conformidad sobre esos servicios. Los dobles en memoria solo validan el comportamiento del consumidor. Por tanto A-12 queda mitigado en la ruta de composición, pero la cadena continúa **NO APTO para operaciones en laboratorio real** y Equipo A permanece desactivado.
