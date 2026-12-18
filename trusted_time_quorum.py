@@ -7,6 +7,7 @@ administrative/database failure domain into independent witnesses.
 from __future__ import annotations
 import re
 import threading
+from datetime import datetime
 from collections import Counter
 from typing import Any, Mapping, Sequence
 
@@ -42,8 +43,15 @@ def _validate_checkpoint(value: Any) -> tuple[int, str | None, str]:
     if sequence == 0:
         if utc_time is not None or fingerprint != TRUSTED_TIME_GENESIS_FINGERPRINT:
             raise QuorumCheckpointError("Replica genesis checkpoint is invalid.")
-    elif utc_time is None:
-        raise QuorumCheckpointError("Non-genesis checkpoint must contain UTC time.")
+    else:
+        if utc_time is None:
+            raise QuorumCheckpointError("Non-genesis checkpoint must contain UTC time.")
+        try:
+            parsed = datetime.fromisoformat(utc_time.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise QuorumCheckpointError("Replica checkpoint UTC value is malformed.") from error
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise QuorumCheckpointError("Replica checkpoint UTC value must include a timezone.")
     return sequence, utc_time, fingerprint
 
 
@@ -129,6 +137,12 @@ class QuorumTrustedTimeSequenceStore:
             or not isinstance(fingerprint, str) or not _SHA256.fullmatch(fingerprint)
         ):
             raise QuorumCheckpointError("Quorum CAS arguments are malformed.")
+        try:
+            parsed_utc = datetime.fromisoformat(utc_time.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise QuorumCheckpointError("Quorum CAS UTC value is malformed.") from error
+        if parsed_utc.tzinfo is None or parsed_utc.utcoffset() is None:
+            raise QuorumCheckpointError("Quorum CAS UTC value must include a timezone.")
         target = (new_sequence, utc_time, fingerprint)
         with self._lock:
             current = self._quorum_value(self._read_all())
