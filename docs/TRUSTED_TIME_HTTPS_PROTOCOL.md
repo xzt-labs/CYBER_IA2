@@ -227,3 +227,38 @@ time_verifier = TrustedTimeVerifier(
 This is a wiring example only. The three URLs, TLS/mTLS identities, pinned
 signing key and genesis values must be provisioned out of band. Do not point
 the three entries at aliases of one database or one administrative plane.
+
+
+## Time authority implementation requirements
+
+The existing Ed25519 envelope is the intended evidence format for this verifier.
+An RFC 3161 TSA token is not a drop-in replacement: its serial number is unique
+under the TSA policy but is not guaranteed to be a globally increasing sequence,
+and its CMS signature/policy validation is a different verification path. Do not
+copy a TSA serial number into the current signed-sample sequence field and assume
+it is monotonic.
+
+A future time-authority service should be isolated from CYBER_IA2 and should:
+
+- Discipline its UTC estimate from multiple independent upstream sources.
+  NTS (RFC 8915) can authenticate NTP exchanges and protect against packet
+  spoofing/replay; it does not prove that a source is accurate and does not
+  itself produce the Ed25519 sample required by this protocol.
+- Require multiple healthy sources from independent operators/networks, bound
+  source disagreement and estimated uncertainty, and stop signing when source
+  quality falls outside policy.
+- Define holdover limits, leap-second handling, clock-step policy, monitoring,
+  and conservative upper-bound calculation. Never use an unqualified host wall
+  clock as the sole root of time.
+- Protect the Ed25519 signing key outside the CYBER_IA2 process. A signing HSM
+  protects key material but does not establish clock accuracy or sequence
+  monotonicity.
+- Allocate the signed sample sequence durably across authority restarts and
+  failover. A rollback in the authority's own sequence state must cause signing
+  to stop, not issue an old sequence.
+- Keep its signing/audit administration separate from the checkpoint witness
+  administration. A single operator must not be able to roll back both trust
+  domains unnoticed.
+
+Reference: RFC 8915, Network Time Security (NTS):
+https://www.rfc-editor.org/rfc/rfc8915.html
