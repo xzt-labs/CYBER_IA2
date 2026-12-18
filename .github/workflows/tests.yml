@@ -66,3 +66,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_autonomous_controller.py' -v
       - name: Modular skill system tests
         run: python -m unittest discover -s tests -p 'test_skill_system.py' -v
+      - name: Audit finding and report contract tests
+        run: python -m unittest discover -s tests -p 'test_audit_finding_contract.py' -v
+      - name: Team A synthetic end-to-end evidence tests
+        run: python -m unittest discover -s tests -p 'test_audit_team_a_e2e.py' -v
