@@ -124,11 +124,15 @@ class AuthenticatedOperatorRegistryProvider:
     """Verify each signed registry snapshot and advance an external monotonic checkpoint.
 
     checkpoint_store must implement:
-      read() -> None | {"revision": int, "fingerprint": str}
+      read() -> {"revision": int, "fingerprint": str}
       compare_and_set(expected_revision: int, new_revision: int, fingerprint: str) -> bool
 
-    compare_and_set must be atomic/linearizable and durable across process and
-    host restarts. read-after-write must return the exact committed checkpoint.
+    The checkpoint MUST be provisioned out of band before this verifier is enabled;
+    None is always rejected and never treated as a fresh installation. compare_and_set
+    must be atomic/linearizable and durable across process and host restarts.
+    Only literal True confirms CAS; False or an exception is ambiguous/fail-closed.
+    read-after-write must return the exact committed checkpoint. A retry after an
+    ambiguous commit safely reconciles by reading the already-committed revision.
     """
 
     def __init__(
