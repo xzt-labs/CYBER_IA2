@@ -191,3 +191,25 @@ El resolver debe consultar una fuente de estado fiable del proveedor o un
 registro correlacionado por intent ID. Un simple booleano local no es prueba
 suficiente. Si el proveedor no ofrece consulta por ID ni idempotency keys, la
 reconciliación puede quedar bloqueada y requerir decisión del operador.
+
+## Reconciliación de una tarea terminal fallida
+
+Una tarea `failed` sin paso en vuelo puede reabrirse únicamente mediante
+`reconcile_terminal_task()`, que exige un verificador con identidad estable y
+una prueba ligada al ID de tarea, paso pendiente y hash exacto del checkpoint.
+La prueba debe resolver el efecto como `confirmed_not_applied`,
+`confirmed_applied` o `unknown`.
+
+- `confirmed_not_applied`: la tarea pasa a `blocked` con una decisión durable
+  y un intento fallido sintético; `resume_task()` puede continuar desde el
+  siguiente intento supervisado.
+- `confirmed_applied`: el resultado recuperado debe pasar de nuevo los
+  criterios de aceptación y, si corresponde, incluir verificación independiente
+  suficiente. Se registra como paso completado sin repetir el efecto.
+- `unknown`: se registra la evidencia de reconciliación, pero la tarea
+  permanece terminal y no puede reanudarse.
+
+Las tareas `blocked` por aprobación, falta de adaptador o evidencia
+indeterminada no se desbloquean con este mecanismo. Requieren resolver primero
+la precondición que originó el bloqueo; una prueba de que no hubo efecto no
+concede autorización.
