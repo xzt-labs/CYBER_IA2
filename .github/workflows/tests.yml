@@ -52,3 +52,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_autonomous_goal_loop.py' -v
       - name: Goal loop runtime adapter tests
         run: python -m unittest discover -s tests -p 'test_goal_loop_runtime.py' -v
+      - name: Wi-Fi host tools tests
+        run: python -m unittest discover -s tests -p 'test_wifi_tools.py' -v
+      - name: Wi-Fi goal loop composition tests
+        run: python -m unittest discover -s tests -p 'test_wifi_goal_loop*.py' -v
