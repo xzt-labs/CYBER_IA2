@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "title": "Equipo A — Skills de auditoría",
+  "lifecycle": "draft",
+  "activation": "none",
+  "principle": "Procedimientos candidatos; no ejecutan código, no conceden permisos ni autorizan pruebas.",
+  "skills": [
+    {
+      "id": "AUDIT_SCOPE",
+      "version": "0.1.0",
+      "name": "Alcance de auditoría",
+      "role": "NEXO",
+      "manifest": "skills/audit-team-a/audit_scope/manifest.json",
+      "path": "skills/audit-team-a/audit_scope/SKILL.md",
+      "lifecycle": "draft",
+      "executable": false,
+      "permissions_granted": false
+    },
+    {
+      "id": "ASSET_INVENTORY",
+      "version": "0.1.0",
+      "name": "Inventario de activos",
+      "role": "FARO",
+      "manifest": "skills/audit-team-a/asset_inventory/manifest.json",
+      "path": "skills/audit-team-a/asset_inventory/SKILL.md",
+      "lifecycle": "draft",
+      "executable": false,
+      "permissions_granted": false
+    },
+    {
+      "id": "WEB_APP_REVIEW",
+      "version": "0.1.0",
+      "name": "Revisión web",
+      "role": "INVESTIGADOR",
+      "manifest": "skills/audit-team-a/web_app_review/manifest.json",
+      "path": "skills/audit-team-a/web_app_review/SKILL.md",
+      "lifecycle": "draft",
+      "executable": false,
+      "permissions_granted": false
+    },
+    {
+      "id": "API_SECURITY_REVIEW",
+      "version": "0.1.0",
+      "name": "Revisión de APIs",
+      "role": "INVESTIGADOR",
+      "manifest": "skills/audit-team-a/api_security_review/manifest.json",
+      "path": "skills/audit-team-a/api_security_review/SKILL.md",
+      "lifecycle": "draft",
+      "executable": false,
+      "permissions_granted": false
+    },
+    {
+      "id": "NETWORK_CONFIG_REVIEW",
+      "version": "0.1.0",
+      "name": "Revisión de red",
+      "role": "FARO",
+      "manifest": "skills/audit-team-a/network_config_review/manifest.json",
+      "path": "skills/audit-team-a/network_config_review/SKILL.md",
+      "lifecycle": "draft",
+      "executable": false,
+      "permissions_granted": false
+    },
+    {
+      "id": "VULN_TRIAGE",
+      "version": "0.1.0",
+      "name": "Priorización de vulnerabilidades",
+      "role": "ANALISTA",
+      "manifest": "skills/audit-team-a/vuln_triage/manifest.json",
+      "path": "skills/audit-team-a/vuln_triage/SKILL.md",
+      "lifecycle": "draft",
+      "executable": false,
+      "permissions_granted": false
+    },
+    {
+      "id": "CONTROLLED_VALIDATION",
+      "version": "0.1.0",
+      "name": "Validación controlada",
+      "role": "FORJA",
+      "manifest": "skills/audit-team-a/controlled_validation/manifest.json",
+      "path": "skills/audit-team-a/controlled_validation/SKILL.md",
+      "lifecycle": "draft",
+      "executable": false,
+      "permissions_granted": false
+    },
+    {
+      "id": "EVIDENCE_REPORTING",
+      "version": "0.1.0",
+      "name": "Evidencias e informes",
+      "role": "ECO + REPORTERO",
+      "manifest": "skills/audit-team-a/evidence_reporting/manifest.json",
+      "path": "skills/audit-team-a/evidence_reporting/SKILL.md",
+      "lifecycle": "draft",
+      "executable": false,
+      "permissions_granted": false
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "cyber-ia2-skill-v1",
+  "schema_version": 1,
+  "id": "EVIDENCE_REPORTING",
+  "version": "0.1.0",
+  "name": "Evidencias e informes",
+  "description": "Preservar evidencias y generar informes técnicos y ejecutivos trazables.",
+  "objective": "Preservar evidencias y generar informes técnicos y ejecutivos trazables.",
+  "inputs": [
+    "alcance",
+    "inventario",
+    "hallazgos y revisión VERITAS",
+    "logs, capturas y hashes",
+    "metodología"
+  ],
+  "steps": [
+    "Asignar ID estable a evidencia y hallazgo.",
+    "Registrar origen, fecha, entorno, activo, versión y alcance.",
+    "Calcular hashes y proteger originales.",
+    "Redactar secretos y datos personales innecesarios.",
+    "Vincular afirmaciones a evidencia primaria y revisión independiente.",
+    "Separar hechos, inferencias, hipótesis e impactos demostrado/potencial.",
+    "Generar resumen, metodología, alcance, hallazgos y recomendaciones.",
+    "Incluir áreas no evaluadas y riesgos residuales.",
+    "Comprobar coherencia entre resumen y fichas."
+  ],
+  "outputs": [
+    "registro de evidencias",
+    "informe técnico",
+    "resumen ejecutivo",
+    "matriz de prioridades",
+    "limitaciones"
+  ],
+  "acceptance": [
+    "Afirmaciones tienen evidencia o etiqueta de hipótesis.",
+    "Originales íntegros y datos sensibles minimizados.",
+    "Impacto demostrado separado del potencial.",
+    "Hallazgos rechazados y áreas no evaluadas documentados."
+  ],
+  "allowed_tools": [
+    "workspace.read_text",
+    "workspace.write_text"
+  ],
+  "safety_constraints": [
+    "No incluir credenciales ni datos innecesarios.",
+    "No alterar ni fabricar evidencias.",
+    "No confirmar hallazgos rechazados por VERITAS.",
+    "Restringir acceso al expediente."
+  ],
+  "lifecycle": "draft",
+  "executable": false,
+  "permissions_granted": false
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "cyber-ia2-skill-v1",
+  "schema_version": 1,
+  "id": "NETWORK_CONFIG_REVIEW",
+  "version": "0.1.0",
+  "name": "Revisión de red",
+  "description": "Revisar diagramas, configuraciones y diagnósticos permitidos sin escanear redes externas por defecto.",
+  "objective": "Revisar diagramas, configuraciones y diagnósticos permitidos sin escanear redes externas por defecto.",
+  "inputs": [
+    "alcance de red",
+    "diagramas y reglas",
+    "configuraciones y salidas",
+    "inventario de servicios",
+    "políticas"
+  ],
+  "steps": [
+    "Comprobar segmentos y servicios en alcance.",
+    "Construir mapa desde diagramas y salidas verificables.",
+    "Revisar segmentación, rutas, reglas amplias y servicios innecesarios.",
+    "Examinar DNS, TLS, VPN y administración remota con datos disponibles.",
+    "Separar configuración observada, declarada e inferida.",
+    "Priorizar dependencias para revisión adicional.",
+    "Validar activamente solo con autorización, ventana y límites.",
+    "Registrar fuentes y áreas no visibles."
+  ],
+  "outputs": [
+    "mapa lógico",
+    "matriz segmento-servicio-control",
+    "observaciones y evidencias",
+    "brechas"
+  ],
+  "acceptance": [
+    "Observación ligada a configuración concreta.",
+    "No afirmar exposición externa por una ruta local.",
+    "Hechos e inferencias separados.",
+    "No escaneo sin permiso específico."
+  ],
+  "allowed_tools": [
+    "workspace.read_text",
+    "network.snapshot",
+    "network.routes",
+    "network.dns"
+  ],
+  "safety_constraints": [
+    "Diagnóstico local no autoriza pruebas remotas.",
+    "No modificar rutas, DNS, firewall o interfaces.",
+    "No escanear puertos ni rangos.",
+    "Detener ante riesgo de conectividad."
+  ],
+  "lifecycle": "draft",
+  "executable": false,
+  "permissions_granted": false
+}

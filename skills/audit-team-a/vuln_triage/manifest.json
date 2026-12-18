@@ -1,0 +1,52 @@
+{
+  "schema": "cyber-ia2-skill-v1",
+  "schema_version": 1,
+  "id": "VULN_TRIAGE",
+  "version": "0.1.0",
+  "name": "Priorización de vulnerabilidades",
+  "description": "Correlacionar observaciones con advisories y estándares, estimar severidad y reducir falsos positivos.",
+  "objective": "Correlacionar observaciones con advisories y estándares, estimar severidad y reducir falsos positivos.",
+  "inputs": [
+    "observaciones y evidencias",
+    "inventario y criticidad",
+    "versiones exactas",
+    "advisories",
+    "contexto y controles"
+  ],
+  "steps": [
+    "Normalizar observaciones y agrupar duplicados conservando fuentes.",
+    "Verificar componente, versión y condiciones afectadas.",
+    "Clasificar CVE aplicable, probable, no aplicable o indeterminado.",
+    "Relacionar CWE/OWASP solo con sustento.",
+    "Estimar CVSS con versión y entradas registradas.",
+    "Separar riesgo empresarial e impacto demostrado.",
+    "Clasificar confirmado, probable, no reproducible, falso positivo o indeterminado.",
+    "Priorizar con justificación y evidencia faltante."
+  ],
+  "outputs": [
+    "hallazgos normalizados",
+    "matriz CVE/CWE",
+    "severidad y riesgo",
+    "confianza y brechas",
+    "prioridad"
+  ],
+  "acceptance": [
+    "No asignar CVE por similitud superficial.",
+    "Registrar versión y entradas CVSS.",
+    "Separar severidad técnica y riesgo empresarial.",
+    "Datos ausentes producen indeterminado."
+  ],
+  "allowed_tools": [
+    "workspace.read_text",
+    "workspace.search_text"
+  ],
+  "safety_constraints": [
+    "No afirmar explotación sin evidencia.",
+    "No inventar puntuaciones o versiones.",
+    "Preferir advisories primarios.",
+    "No exponer secretos."
+  ],
+  "lifecycle": "draft",
+  "executable": false,
+  "permissions_granted": false
+}

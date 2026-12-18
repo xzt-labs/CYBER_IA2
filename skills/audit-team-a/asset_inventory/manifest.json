@@ -1,0 +1,50 @@
+{
+  "schema": "cyber-ia2-skill-v1",
+  "schema_version": 1,
+  "id": "ASSET_INVENTORY",
+  "version": "0.1.0",
+  "name": "Inventario de activos",
+  "description": "Consolidar inventarios de activos autorizados manteniendo procedencia y confianza.",
+  "objective": "Consolidar inventarios de activos autorizados manteniendo procedencia y confianza.",
+  "inputs": [
+    "alcance aprobado",
+    "inventarios del propietario",
+    "resultados autorizados",
+    "tipos y criticidad"
+  ],
+  "steps": [
+    "Cargar versión del alcance.",
+    "Normalizar identificadores conservando valor y fuente.",
+    "Clasificar aplicaciones, APIs, dominios, redes, repositorios y entornos.",
+    "Asociar propietario, criticidad, dependencias y procedencia.",
+    "Distinguir confirmado, candidato, excluido, tercero y no verificable.",
+    "Identificar duplicados e inconsistencias.",
+    "Usar herramientas solo sobre el conjunto positivo.",
+    "Emitir inventario versionado sin añadir activos fuera de alcance."
+  ],
+  "outputs": [
+    "inventario normalizado",
+    "relaciones y dependencias",
+    "estado de alcance y confianza",
+    "inconsistencias"
+  ],
+  "acceptance": [
+    "Cada activo tiene fuente y estado de alcance.",
+    "Candidatos no se presentan como confirmados.",
+    "Duplicados conservan referencias.",
+    "No se sondean activos no incluidos."
+  ],
+  "allowed_tools": [
+    "workspace.read_text",
+    "network.snapshot"
+  ],
+  "safety_constraints": [
+    "network.snapshot no autoriza diagnóstico remoto.",
+    "No enumerar activamente con esta skill.",
+    "No inferir titularidad por DNS, certificados o ASN.",
+    "Proteger datos."
+  ],
+  "lifecycle": "draft",
+  "executable": false,
+  "permissions_granted": false
+}
