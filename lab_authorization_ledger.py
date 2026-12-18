@@ -301,7 +301,10 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
             # writes leaves an anchor-ahead mismatch and intentionally blocks
             # future operations; it is never repaired automatically.
             try:
-                self.anchor.append(sequence, event_hash, operation_id=operation_id)
+                if isinstance(self.anchor, RemoteMonotonicLedgerAnchor):
+                    self.anchor.append(sequence, event_hash, operation_id=operation_id)
+                else:
+                    self.anchor.append(sequence, event_hash)
             except LedgerAnchorError as error:
                 raise AuthorizationConsumptionError(
                     "External ledger anchor could not be committed; operation denied."
