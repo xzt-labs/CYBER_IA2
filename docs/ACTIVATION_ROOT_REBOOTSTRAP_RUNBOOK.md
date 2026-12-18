@@ -59,7 +59,7 @@ If any precondition is absent, record **NO-GO** and leave activation disabled.
 2. Through the independent deployment trust channel, update the pinned three-key public authority set and its generation/fingerprint as one reviewed deployment change.
 3. Advance the independent monotonic root-generation witness using authenticated CAS from the exact prior generation to the new generation. Require read-after-write confirmation.
 4. If the witness update is ambiguous, stop and reconcile using authenticated read-only evidence. Do not retry with a new generation or restore the previous generation.
-5. Require deployment to reject any configuration whose generation is lower than the independent witness, or whose same generation has a different fingerprint.
+5. Require deployment generation and fingerprint to equal the independent witness exactly. Reject both lower and higher generations, and reject any fingerprint mismatch. A configuration ahead of the witness is an uncommitted transition, not an acceptable newer state.
 
 This step is outside the current Python keyring bundle protocol. The repository does not implement the root-generation witness or atomic deployment pinning.
 
