@@ -312,7 +312,7 @@ class AutonomousTaskController:
             if iteration_number >= self.max_iterations:
                 state.update(status="exhausted", stop_reason="iteration_limit")
                 return finish()
-            if time.monotonic() - started >= self.max_wall_seconds:
+            if float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started >= self.max_wall_seconds:
                 state.update(status="exhausted", stop_reason="wall_time_limit")
                 return finish()
 
