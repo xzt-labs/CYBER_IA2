@@ -13,7 +13,7 @@ Para cada operación del adaptador sintético, el verificador compuesto realiza 
 4. Obtiene una atestación externa ligada al digest SHA-256 de la autorización y al entorno exacto.
 5. Verifica la firma Ed25519 de un attestor independiente, el estado actual de confianza/revocación, la vigencia, la lista de activos y las propiedades de aislamiento declaradas.
 
-El verificador se puede pasar como argumento `authorization_verifier` al constructor de `SyntheticLabAdapter`. No se cambia el contrato de autorización existente ni se añaden capacidades de red.
+El proveedor de atestación recibe `(environment_id, authorization_digest, challenge)` y debe devolver el sobre firmado que incluya ese desafío. El verificador se puede pasar como argumento `authorization_verifier` al constructor de `SyntheticLabAdapter`. No se cambia el contrato de autorización existente ni se añaden capacidades de red.
 
 ## Registro de operadores
 
@@ -33,7 +33,7 @@ No se admiten comodines ni permisos implícitos. La revisión y el estado se vue
 
 ## Atestación del entorno
 
-La atestación firmada contiene:
+Cada operación genera un desafío aleatorio de 256 bits que el attestor debe incluir en la declaración firmada; una atestación capturada anteriormente no sirve para una llamada posterior. La atestación firmada contiene:
 - esquema y un ID único de atestación;
 - identidad del attestor y del entorno;
 - digest de autorización;
