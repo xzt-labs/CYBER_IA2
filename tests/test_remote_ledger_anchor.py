@@ -1,7 +1,10 @@
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 from lab_authorization_anchor import LedgerAnchorError
+from lab_authorization_ledger import AuthorizationConsumptionLedger
 from remote_ledger_anchor import RemoteMonotonicLedgerAnchor
 
 
@@ -130,6 +133,27 @@ class RemoteMonotonicLedgerAnchorTests(unittest.TestCase):
         }
         with self.assertRaises(LedgerAnchorError):
             self.anchor.verify_matches(0, _GENESIS)
+
+    def test_authorization_ledger_consumes_against_remote_monotonic_anchor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = AuthorizationConsumptionLedger(
+                Path(directory) / "ledger.sqlite3", anchor=self.anchor,
+            )
+            result = ledger.consume_authorization_operation(
+                authorization_id="AUTH-REMOTE-SYNTHETIC",
+                authorization_digest="1" * 64,
+                max_operations=2,
+                operation_id="remote-ledger-operation-1",
+                asset_id="synthetic-asset-1",
+                operation="fixture.inventory",
+            )
+            self.assertEqual(result["remaining"], 1)
+            audit = ledger.verify_authorization_history()
+            self.assertTrue(audit["valid"], audit)
+            self.assertEqual(audit["operations"], 1)
+            self.assertTrue(self.anchor.verify_matches(
+                result["sequence"], result["event_hash"],
+            )["valid"])
 
     def test_missing_operation_id_is_rejected(self):
         with self.assertRaises(LedgerAnchorError):
