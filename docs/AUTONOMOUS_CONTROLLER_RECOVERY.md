@@ -156,3 +156,18 @@ carrera de deduplicación entre procesos concurrentes.
 Esta garantía cubre el ledger SQLite local. No convierte el almacenamiento
 local en un anclaje externo anti-rollback ni garantiza idempotencia del
 proveedor que ejecuta efectos externos.
+
+## Excepción durante un intento supervisado
+
+Si el especialista lanza una excepción después de que el supervisor haya
+persistido `active_attempt`, el orquestador ya no convierte esa situación en
+un fallo ordinario con el paso pendiente desbloqueado. Conserva `inflight_step`,
+marca la tarea como `blocked` y registra el evento como `interrupted`. Una
+excepción no demuestra que el proveedor no haya aplicado un efecto externo.
+
+La reconciliación `confirmed_not_applied` cierra el intento incierto como un
+intento fallido y permite al supervisor avanzar al siguiente intento. La
+reconciliación `confirmed_applied` solo adopta el resultado si vuelve a pasar
+el contrato de aceptación y, cuando la política lo exige, incluye una
+verificación independiente con identidad y umbral suficientes. En ambos casos
+se conserva la decisión y la evidencia vinculadas al hash del checkpoint.
