@@ -79,6 +79,7 @@ class AutonomousTaskController:
         ledger=None, checkpoint_root=None,
         max_iterations: int = 3, max_actions: int = 24,
         max_wall_seconds: float = 1800, max_attempts: int = 2,
+        max_planner_calls: int = 10, max_investigation_calls: int = 8,
     ):
         if not callable(getattr(planner, "create_plan", None)) or not callable(
             getattr(planner, "to_task_steps", None)
@@ -97,6 +98,8 @@ class AutonomousTaskController:
             ("max_iterations", max_iterations, 10),
             ("max_actions", max_actions, 256),
             ("max_attempts", max_attempts, 8),
+            ("max_planner_calls", max_planner_calls, 64),
+            ("max_investigation_calls", max_investigation_calls, 64),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= upper:
                 raise AutonomousControllerError(f"{name} must be between 1 and {upper}.")
@@ -114,6 +117,8 @@ class AutonomousTaskController:
         self.max_actions = max_actions
         self.max_wall_seconds = float(max_wall_seconds)
         self.max_attempts = max_attempts
+        self.max_planner_calls = max_planner_calls
+        self.max_investigation_calls = max_investigation_calls
 
     def resume(self, task_id: str) -> dict[str, Any]:
         """Resume from a verified iteration boundary without replaying uncertain work."""
@@ -145,6 +150,8 @@ class AutonomousTaskController:
             "max_actions": self.max_actions,
             "max_wall_seconds": self.max_wall_seconds,
             "max_attempts": self.max_attempts,
+            "max_planner_calls": self.max_planner_calls,
+            "max_investigation_calls": self.max_investigation_calls,
         }
         if _resume_state is None:
             state = {
@@ -153,6 +160,7 @@ class AutonomousTaskController:
                 "status": "running", "phase": "ready", "iteration": 0,
                 "action_count": 0, "executor_attempt_count": 0,
                 "action_count_unit": "executor_invocations",
+                "planner_call_count": 0, "investigation_call_count": 0,
                 "task_ids": [], "iterations": [], "investigations": [],
                 "seen_plan_fingerprints": [], "stop_reason": None,
                 "base_context": dict(context or {}),
@@ -205,7 +213,11 @@ class AutonomousTaskController:
                 state.update(status="exhausted", stop_reason="action_limit")
                 return finish()
 
+            if state["planner_call_count"] >= self.max_planner_calls:
+                state.update(status="exhausted", stop_reason="planner_call_limit")
+                return finish()
             iteration_number = state["iteration"] + 1
+            state["planner_call_count"] += 1
             persist("planning")
             plan = self.planner.create_plan(
                 objective.strip(),
@@ -322,6 +334,11 @@ class AutonomousTaskController:
                 "prior_investigations": state["investigations"],
                 "remaining_actions": self.max_actions - state["action_count"],
             }
+            if state["investigation_call_count"] >= self.max_investigation_calls:
+                state.update(status="exhausted", stop_reason="investigation_call_limit")
+                return finish()
+            state["investigation_call_count"] += 1
+            persist()
             investigation = self.investigator(investigation_input)
             if not isinstance(investigation, dict) or not investigation.get("findings"):
                 state.update(status="blocked", stop_reason="investigation_produced_no_findings")
