@@ -22,6 +22,9 @@ class LabAdapterError(RuntimeError):
     """A lab operation is outside the adapter's fixed safe interface."""
 
 
+MAX_ARGUMENT_BYTES = 65536
+
+
 _OPERATION_POLICY = {
     "fixture.read": ("fixture_review", {"record_id"}),
     "fixture.compare": ("synthetic_validation", {"record_id", "expected"}),
@@ -35,6 +38,30 @@ def _canonical(value: Any) -> str:
                           separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError) as error:
         raise LabAdapterError("Value must be finite JSON data.") from error
+
+def _bounded_canonical(value: Any) -> str:
+    """Serialize finite JSON input while stopping once its size exceeds policy."""
+    encoder = json.JSONEncoder(
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    )
+    character_count = 0
+    try:
+        for chunk in encoder.iterencode(value):
+            character_count += len(chunk)
+            # UTF-8 bytes are never fewer than Unicode code points. This
+            # early bound avoids building an unbounded serialized copy.
+            if character_count > MAX_ARGUMENT_BYTES:
+                raise LabAdapterError(
+                    f"Operation arguments exceed the {MAX_ARGUMENT_BYTES}-byte safety limit."
+                )
+    except (TypeError, ValueError, RecursionError) as error:
+        raise LabAdapterError("Operation arguments must be finite JSON data.") from error
+    encoded = _canonical(value)
+    if len(encoded.encode("utf-8")) > MAX_ARGUMENT_BYTES:
+        raise LabAdapterError(
+            f"Operation arguments exceed the {MAX_ARGUMENT_BYTES}-byte safety limit."
+        )
+    return encoded
 
 
 class SyntheticLabAdapter:
@@ -97,6 +124,7 @@ class SyntheticLabAdapter:
             raise LabAdapterError("Technique is not explicitly authorized.")
         if not isinstance(arguments, dict) or set(arguments) != required_arguments:
             raise LabAdapterError("Operation arguments do not match the exact operation contract.")
+        _bounded_canonical(arguments)
 
         records = self._fixtures[asset_id]
         if operation == "fixture.inventory":
