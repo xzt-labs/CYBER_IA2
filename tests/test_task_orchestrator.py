@@ -8,7 +8,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from execution_ledger import ExecutionLedger
-from task_contract import create_task
+from task_contract import TaskContractError, create_task
 from task_orchestrator import (
     OrchestrationError, TaskExecutionError, reconcile_inflight_step,
     reconcile_terminal_task, resume_task, run_task,
@@ -184,12 +184,11 @@ run_task(task, CrashExecutor(), checkpoint_root=sys.argv[1])
         with self.assertRaises(OrchestrationError):
             run_task(self.make_task(), executor, checkpoint_root=self.root)
 
-    def test_rejects_duplicate_plan_ids_before_execution(self):
-        task = create_task("orchestrated-002", "Reject duplicate plan",
-                           plan=[{"id": "same"}, {"id": "same"}])
+    def test_rejects_duplicate_plan_ids_before_checkpoint_or_execution(self):
         executor = FakeExecutor([])
-        with self.assertRaises(OrchestrationError):
-            run_task(task, executor, checkpoint_root=self.root)
+        with self.assertRaises(TaskContractError):
+            create_task("orchestrated-002", "Reject duplicate plan",
+                        plan=[{"id": "same"}, {"id": "same"}])
         self.assertEqual(executor.calls, [])
 
     def test_rejects_resume_of_terminal_task(self):
