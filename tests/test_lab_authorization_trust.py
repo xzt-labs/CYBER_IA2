@@ -335,6 +335,16 @@ class LabAuthorizationTrustTests(unittest.TestCase):
 
 
 
+    def test_operator_registry_expiry_is_rechecked_after_attestation_provider(self):
+        times = iter((NOW, NOW + timedelta(seconds=40)))
+        verifier = LabAuthorizationTrustVerifier(
+            lambda _: True, lambda: registry(), self.attestation_provider,
+            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
+        )
+        with self.assertRaisesRegex(LabAuthorizationTrustError, "registry snapshot expired"):
+            verifier(self.auth)
+
+
 class MemoryRegistryCheckpoint:
     def __init__(self):
         self.value = None
@@ -470,14 +480,6 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(OperatorRegistryTrustError, "failed closed"):
             provider()
-\n\n    def test_operator_registry_expiry_is_rechecked_after_attestation_provider(self):
-        times = iter((NOW, NOW + timedelta(seconds=40)))
-        verifier = LabAuthorizationTrustVerifier(
-            lambda _: True, lambda: registry(), self.attestation_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
-        )
-        with self.assertRaisesRegex(LabAuthorizationTrustError, "registry snapshot expired"):
-            verifier(self.auth)
 
 if __name__ == "__main__":
     unittest.main()
