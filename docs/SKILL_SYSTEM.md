@@ -7,9 +7,9 @@ El sistema combina plantillas del catálogo histórico con paquetes declarativos
 ## Separación de responsabilidades
 
 - `task_planner.py` propone subtareas y referencias a Skills disponibles; también informa al modelo de candidatos draft que no puede seleccionar.
-- `plan_validator.py` valida referencias contra el catálogo seleccionable, verifica allowlists reales y exige que las herramientas declaradas por una Skill seleccionada aparezcan en la allowlist de la subtarea.
+- `plan_validator.py` valida referencias contra el catálogo seleccionable, verifica allowlists reales y exige que las herramientas declaradas por una Skill seleccionada aparezcan en la allowlist de la subtarea. También exige que el rol de cada subtarea coincida con el especialista declarado por la Skill; las Skills multirrol solo admiten las alternativas enumeradas.
 - `skill_registry.py` ofrece lectura sobre `task_playbooks/catalog.json`.
-- `audit_skill_registry.py` valida manifiestos del Equipo A, contiene rutas dentro de la raíz del catálogo y separa candidatos de Skills activas.
+- `audit_skill_registry.py` valida manifiestos del Equipo A, contiene rutas dentro de la raíz del catálogo, conserva la asignación de especialistas y separa candidatos de Skills activas.
 - `agent_executor.py` vuelve a resolver las Skills activas antes de ejecutar cada paso, incorpora sus restricciones de seguridad al contexto y bloquea la ejecución si faltan herramientas declaradas en la allowlist del paso.
 - `skill_contract.py` valida definiciones declarativas versionadas.
 - `skill_builder.py` genera paquetes candidatos para revisión.
@@ -34,7 +34,7 @@ La lectura de catálogos no activa Skills. La promoción sigue siendo una operac
 - La entrada declara `approved: true`.
 - Cada control `cold_tests_passed`, `regression_tests_passed`, `independent_review_passed`, `security_review_passed`, `documentation_complete`, `provenance_recorded` y `operator_approved` es explícitamente `true`.
 
-Los valores ausentes, falsos o malformados no activan la Skill. Las dependencias de herramientas siguen siendo requisitos, no permisos. El ejecutor repite la comprobación para impedir que una tarea construida directamente omita el validador del plan. El validador exige que las herramientas declaradas por las Skills seleccionadas estén en la allowlist de la subtarea y que esa allowlist esté dentro de las herramientas reales del agente.
+El rol de especialista se conserva desde el catálogo. La validación determinista impide que el planificador asigne una Skill activa a un agente distinto del declarado; para una Skill multirrol, el rol debe ser una de las alternativas explícitas. El rol nunca concede herramientas: las allowlists del paso y del runtime siguen siendo obligatorias.
 
 Actualmente las ocho Skills de Equipo A permanecen en `draft`, por lo que NEXO puede conocer su existencia, pero no asignarlas como capacidades activas.
 
@@ -51,4 +51,4 @@ Actualmente las ocho Skills de Equipo A permanecen en `draft`, por lo que NEXO p
 
 CI ejecuta el contrato y constructor de Skills, pruebas del registro de auditoría, validación del planificador y regresión del planificador. Estas pruebas verifican el comportamiento del software; no demuestran que un modelo ya domine auditorías reales.
 
-La siguiente etapa, separada, es la integración de asignación por especialista, ejecución supervisada y verificación independiente de hallazgos en un laboratorio vulnerable.
+La siguiente etapa separada será la prueba integral en un laboratorio deliberadamente vulnerable, con herramientas de lectura y validación de alcance limitadas, verificación independiente y reporte reproducible.

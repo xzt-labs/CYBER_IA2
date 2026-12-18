@@ -44,6 +44,37 @@ class AuditSkillRegistryTests(unittest.TestCase):
         self.assertTrue(all(item["grants_permissions"] is False for item in candidates))
         self.assertEqual(registry.as_active_catalog(), {})
 
+    def test_specialist_role_metadata_is_preserved_for_active_skills(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "audit-team-a"
+            shutil.copytree(AUDIT_ROOT, target)
+            catalog_path = target / "catalog.json"
+            catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+            catalog["activation"] = "approved"
+            entry = next(item for item in catalog["skills"] if item["id"] == "EVIDENCE_REPORTING")
+            entry["lifecycle"] = "active"
+            entry["approved"] = True
+            entry["validation"] = {key: True for key in PROMOTION_CHECKS}
+            manifest_path = _manifest_path(target, entry["manifest"])
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["lifecycle"] = "active"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+            active = AuditSkillRegistry(target).as_active_catalog()
+            self.assertEqual(active["EVIDENCE_REPORTING"]["role"], "ECO + REPORTERO")
+            self.assertEqual(active["EVIDENCE_REPORTING"]["roles"], ["ECO", "REPORTERO"])
+
+    def test_rejects_malformed_specialist_role(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "audit-team-a"
+            shutil.copytree(AUDIT_ROOT, target)
+            catalog_path = target / "catalog.json"
+            catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+            catalog["skills"][0]["role"] = "FARO + "
+            catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+            with self.assertRaises(AuditSkillRegistryError):
+                AuditSkillRegistry(target)
+
     def test_planner_catalog_contains_playbooks_but_not_draft_audit_skills(self):
         catalog = load_skill_catalog(audit_skill_root=AUDIT_ROOT)
         self.assertIn("WEB-RESEARCH", catalog)
@@ -109,7 +140,7 @@ class AuditSkillRegistryTests(unittest.TestCase):
 
 
 class AuditSkillPlanValidationTests(unittest.TestCase):
-    def _plan(self):
+    def _plan(self, role="NEXO"):
         return {
             "schema": "cyber-ia2-plan-v1", "schema_version": 1,
             "plan_id": "audit-skill-test", "objective": "Review an authorized lab",
@@ -120,7 +151,7 @@ class AuditSkillPlanValidationTests(unittest.TestCase):
                 "id": "scope", "objective": "Validate lab scope",
                 "description": "Check the explicit written authorization.",
                 "depends_on": [], "skill_ids": ["AUDIT_SCOPE"],
-                "agent_role": "NEXO", "required_capabilities": ["scope_validation"],
+                "agent_role": role, "required_capabilities": ["scope_validation"],
                 "allowed_tools": [], "expected_evidence": ["approved scope contract"],
                 "acceptance": {"checks": [
                     {"path": "status", "operator": "equals", "value": "completed"},
@@ -132,27 +163,51 @@ class AuditSkillPlanValidationTests(unittest.TestCase):
             }],
         }
 
-    def test_draft_skill_cannot_be_selected_by_plan(self):
-        plan = self._plan()
-        with self.assertRaises(PlanValidationError):
-            validate_plan(plan, available_tools={"workspace.read_text"})
-
-    def test_active_skill_requires_its_declared_tools_in_step_allowlist(self):
-        plan = self._plan()
-        active = {"AUDIT_SCOPE": {
-            "id": "AUDIT_SCOPE", "name": "Audit scope",
+    def _active_scope(self):
+        return {"AUDIT_SCOPE": {
+            "id": "AUDIT_SCOPE", "name": "Audit scope", "role": "NEXO",
             "goal": "Check authorization.", "steps": ["Check scope."],
             "acceptance": ["Permission is current."],
             "allowed_tools": ["workspace.read_text"],
             "lifecycle": "active", "grants_permissions": False,
         }}
+
+    def test_plan_must_assign_skill_to_declared_specialist(self):
+        plan = self._plan(role="FARO")
+        with self.assertRaisesRegex(PlanValidationError, "required specialist role: NEXO"):
+            validate_plan(plan, available_tools={"workspace.read_text"}, skill_catalog=self._active_scope())
+
+    def test_plan_accepts_matching_specialist_role(self):
+        plan = self._plan(role="NEXO")
+        plan["subtasks"][0]["allowed_tools"] = ["workspace.read_text"]
+        checked = validate_plan(
+            plan, available_tools={"workspace.read_text"}, skill_catalog=self._active_scope()
+        )
+        self.assertEqual(checked["subtasks"][0]["agent_role"], "NEXO")
+
+    def test_multi_role_skill_accepts_either_declared_specialist(self):
+        plan = self._plan(role="REPORTERO")
+        plan["knowledge_assessment"]["available_skills"] = ["EVIDENCE_REPORTING"]
+        plan["subtasks"][0]["skill_ids"] = ["EVIDENCE_REPORTING"]
+        catalog = {"EVIDENCE_REPORTING": {
+            "id": "EVIDENCE_REPORTING", "role": "ECO + REPORTERO",
+            "roles": ["ECO", "REPORTERO"], "allowed_tools": [],
+        }}
+        checked = validate_plan(plan, skill_catalog=catalog)
+        self.assertEqual(checked["subtasks"][0]["agent_role"], "REPORTERO")
+
+    def test_draft_skill_cannot_be_selected_by_plan(self):
+        with self.assertRaises(PlanValidationError):
+            validate_plan(self._plan(), available_tools={"workspace.read_text"})
+
+    def test_active_skill_requires_its_declared_tools_in_step_allowlist(self):
+        plan = self._plan()
+        active = self._active_scope()
         with self.assertRaisesRegex(PlanValidationError, "omits tools declared"):
             validate_plan(plan, available_tools={"workspace.read_text"}, skill_catalog=active)
         plan["subtasks"][0]["allowed_tools"] = ["workspace.read_text"]
         checked = validate_plan(plan, available_tools={"workspace.read_text"}, skill_catalog=active)
         self.assertEqual(checked["subtasks"][0]["skill_ids"], ["AUDIT_SCOPE"])
-
-
 
 
 class DraftSkillExecutionBoundaryTests(unittest.TestCase):
@@ -164,10 +219,9 @@ class DraftSkillExecutionBoundaryTests(unittest.TestCase):
         class Runtime:
             registry = Registry()
 
-        class Gateway(DummyGateway):
-            pass
-
-        executor = ToolEnabledAgentExecutor("audit-worker", Gateway(), Runtime())
+        executor = ToolEnabledAgentExecutor(
+            "audit-worker", DummyGateway(), Runtime()
+        )
         result = executor.execute(
             {"objective": "Review a lab", "scope": {}, "constraints": []},
             {"id": "review", "description": "Review scope",
