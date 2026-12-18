@@ -10,7 +10,11 @@ import time
 from typing import Any, Callable, Mapping
 
 from lab_authorization_trust import LabAuthorizationTrustVerifier
-from trusted_time import TrustedTimeClock, TrustedTimeVerifier, TrustedTimeError
+from trusted_time import TrustedTimeClock
+
+
+class TrustedTimeIntegrationError(RuntimeError):
+    """The authorization chain is not consistently bound to trusted time."""
 
 
 def build_trusted_time_lab_authorization_verifier(
