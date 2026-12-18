@@ -89,3 +89,6 @@ El CAS solo se considera confirmado cuando devuelve el booleano literal True. Un
 Los snapshots están limitados a 256 KiB, 4.096 operadores, profundidad JSON 32 y 20.000 nodos; se rechazan claves no textuales y objetos Python que no sean valores JSON simples. Después de serializar y verificar la firma, el verificador reconstruye una copia JSON separada para que mutaciones posteriores del objeto controlado por el proveedor no alteren los datos que se validan/retornan.
 
 Estas pruebas usan un checkpoint en memoria con bloqueo y barreras para simular concurrencia y resultados ambiguos. No demuestran durabilidad ni linealizabilidad de un backend real. La pérdida, restauración o rollback de un checkpoint no nulo solo puede impedirse si el backend externo cumple y demuestra esas propiedades.
+
+
+**Supuesto de tiempo pendiente:** la frescura depende del reloj UTC del host. La monotonic clock solo mide duración dentro del proceso y no protege frente a un retroceso del reloj civil durante un reinicio. Antes de producción se necesita una fuente de tiempo confiable/monitorizada o una atestación temporal independiente; una hora local manipulable no basta para demostrar expiración real.
