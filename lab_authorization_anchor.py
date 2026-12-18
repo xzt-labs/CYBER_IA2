@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -61,9 +62,10 @@ class SignedFileLedgerAnchor:
         self.trusted_public_key = trusted_public_key
 
     def _read_verified(self) -> tuple[list[dict], str]:
-        if not self.path.exists():
+        try:
+            info = self.path.lstat()
+        except FileNotFoundError:
             return [], _GENESIS
-        info = self.path.lstat()
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             raise LedgerAnchorError("Anchor must be a regular, non-symlink file.")
         if os.name != "nt":
@@ -90,7 +92,7 @@ class SignedFileLedgerAnchor:
                         "ledger_hash", "previous_anchor_hash",
                     }:
                         raise LedgerAnchorError("Anchor checkpoint is malformed.")
-                    if (payload["version"] != 1
+                    if (isinstance(payload["version"], bool) or payload["version"] != 1
                             or isinstance(payload["checkpoint_sequence"], bool)
                             or payload["checkpoint_sequence"] != expected_sequence
                             or isinstance(payload["ledger_sequence"], bool)
@@ -98,7 +100,7 @@ class SignedFileLedgerAnchor:
                             or payload["ledger_sequence"] < 1
                             or (records and payload["ledger_sequence"] <= records[-1]["payload"]["ledger_sequence"])
                             or not isinstance(payload["ledger_hash"], str)
-                            or not __import__("re").fullmatch(r"[0-9a-f]{64}", payload["ledger_hash"])
+                            or not re.fullmatch(r"[0-9a-f]{64}", payload["ledger_hash"])
                             or payload["previous_anchor_hash"] != previous):
                         raise LedgerAnchorError("Anchor sequence or chain is invalid.")
                     try:
@@ -131,9 +133,16 @@ class SignedFileLedgerAnchor:
     def append(self, sequence: int, ledger_hash: str) -> dict:
         if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
             raise LedgerAnchorError("Ledger sequence is invalid.")
-        if not isinstance(ledger_hash, str) or not __import__("re").fullmatch(r"[0-9a-f]{64}", ledger_hash):
+        if not isinstance(ledger_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", ledger_hash):
             raise LedgerAnchorError("Checkpoint ledger hash is invalid.")
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        parent = self.path.parent.lstat()
+        if stat.S_ISLNK(parent.st_mode) or not stat.S_ISDIR(parent.st_mode):
+            raise LedgerAnchorError("Anchor directory must be a real directory.")
+        if os.name != "nt" and (
+            parent.st_uid != os.geteuid() or stat.S_IMODE(parent.st_mode) & 0o077
+        ):
+            raise LedgerAnchorError("Anchor directory must be owned by the process user and private (0700).")
         flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(self.path, flags, 0o600)
         try:
