@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from typing import Callable
-from trusted_time import TrustedTimeClock
+from trusted_time import TrustedTimeClock, TrustedTimeVerifier
 
 
-class _TestTimeVerifier:
+class _TestTimeVerifier(TrustedTimeVerifier):
     def __init__(self, source: Callable):
         self._source = source
 
