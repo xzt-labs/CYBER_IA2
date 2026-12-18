@@ -204,7 +204,10 @@ class AutonomousTaskController:
             verification = supervision.get("verification") if isinstance(supervision, dict) else None
             policy = step.get("verification", {})
             minimum_sources = policy.get("min_independent_sources", 2) if isinstance(policy, dict) else None
-            attempt_limit = step.get("budget", {}).get("max_attempts", self.max_attempts)
+            step_budget = step.get("budget", {})
+            if not isinstance(step_budget, dict):
+                raise AutonomousControllerError(f"Step {step_id} has a malformed attempt budget.")
+            attempt_limit = step_budget.get("max_attempts", self.max_attempts)
             if (not isinstance(step_result, dict) or step_result.get("status") != "completed"
                     or supervision.get("status") != "passed"
                     or not isinstance(attempts, list) or not attempts
