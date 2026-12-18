@@ -7,35 +7,10 @@ or host-local clocks before an authorization verifier can be assembled.
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from lab_authorization_trust import LabAuthorizationTrustVerifier
-from trusted_time import TrustedTimeVerifier
-
-
-class TrustedTimeIntegrationError(RuntimeError):
-    """The authorization chain is not consistently bound to trusted time."""
-
-
-class TrustedTimeClock:
-    """Callable clock adapter that never falls back to the host wall clock."""
-
-    def __init__(self, verifier: TrustedTimeVerifier):
-        now = getattr(verifier, "now", None)
-        if not callable(now):
-            raise TrustedTimeIntegrationError(
-                "A TrustedTimeVerifier with a callable now() method is required."
-            )
-        self._now = now
-
-    def __call__(self) -> datetime:
-        value = self._now()
-        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
-            raise TrustedTimeIntegrationError(
-                "Trusted time verifier returned a non-aware datetime."
-            )
-        return value.astimezone(timezone.utc)
+from trusted_time import TrustedTimeClock, TrustedTimeVerifier, TrustedTimeError
 
 
 def build_trusted_time_lab_authorization_verifier(
