@@ -112,7 +112,7 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
         replacements = (
             {"issuer_keyring_provider": ClockBoundProvider(lambda: NOW, "clock", "cp")},
             {"operator_registry_provider": ClockBoundProvider(lambda: NOW, "_clock", "_checkpoint")},
-            {"attestor_trust_provider": ClockBoundProvider(lambda: NOW, "_clock")},
+            {"attestor_trust_provider": ClockBoundProvider(lambda: NOW, "_clock", "_checkpoint")},
         )
         for replacement in replacements:
             with self.subTest(replacement=tuple(replacement)):
@@ -120,7 +120,7 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
                     self.build(**replacement)
 
     def test_builder_rejects_live_keyring_not_backed_by_the_same_issuer_provider(self):
-        other = ClockBoundProvider(self.clock, "clock")
+        other = ClockBoundProvider(self.clock, "clock", "cp")
         with self.assertRaisesRegex(TrustedTimeIntegrationError, "not backed"):
             self.build(live_issuer_keyring_verifier=FakeLiveIssuerVerifier(other))
 
