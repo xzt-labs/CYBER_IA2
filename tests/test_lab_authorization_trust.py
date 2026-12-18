@@ -207,6 +207,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         self.registry_state = registry(active=False)
         with self.assertRaisesRegex(LabAuthorizationTrustError, "inactive"):
             self.verifier(self.auth)
+        # Keep the signed-snapshot metadata complete to isolate revision validation.
         self.registry_state = {
             "schema": AUTHORITY_REGISTRY_SCHEMA, "revision": True,
             "issued_at": "2026-12-18T14:59:30Z",
