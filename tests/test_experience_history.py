@@ -18,7 +18,11 @@ class ExperienceHistoryTests(unittest.TestCase):
 
     def test_playbook_catalog_has_complete_examples(self):
         catalog = experience_history.load_playbooks()
-        self.assertGreaterEqual(len(catalog["playbooks"]), 10)
+        self.assertGreaterEqual(len(catalog["playbooks"]), 11)
+        self.assertIn(
+            "NETWORK-DHCP-DIAGNOSTICS",
+            {item["id"] for item in catalog["playbooks"]},
+        )
         for item in catalog["playbooks"]:
             self.assertTrue(item["steps"])
             self.assertTrue(item["acceptance"])

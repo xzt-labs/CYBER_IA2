@@ -12,6 +12,7 @@ import selectors
 import shutil
 import subprocess
 import time
+import uuid
 from typing import Callable, Iterable
 
 from tool_runtime import ToolRegistry, ToolSpec
@@ -21,6 +22,11 @@ DEFAULT_TIMEOUT = 8
 SAFE_PATH_DIRS = ("/usr/sbin", "/usr/bin", "/sbin", "/bin")
 SAFE_PATH = ":".join(SAFE_PATH_DIRS)
 GATEWAY_PATTERN = re.compile(r"(?m)^default\s+via\s+(\S+)(?:\s|$)")
+CONNECTION_IPV4_POLICY_FIELDS = (
+    "connection.id,ipv4.method,ipv4.never-default,"
+    "ipv4.ignore-auto-routes,ipv4.ignore-auto-dns"
+)
+MAX_ACTIVE_PROFILE_POLICIES = 4
 
 SNAPSHOT_COMMANDS = {
     "interfaces": ["ip", "-brief", "link"],
@@ -30,8 +36,9 @@ SNAPSHOT_COMMANDS = {
     "wireless": ["iw", "dev"],
     "dns": ["resolvectl", "status"],
     "active_connections": [
-        "nmcli", "-t", "-f", "NAME,TYPE,DEVICE,STATE", "connection", "show", "--active"
+        "nmcli", "-t", "-f", "UUID,NAME,TYPE,DEVICE,STATE", "connection", "show", "--active"
     ],
+    "dhcp4_options": ["nmcli", "-f", "DHCP4.OPTION", "device", "show"],
 }
 
 
@@ -158,14 +165,55 @@ def _run_command(runner: Callable | None, argv: list[str], *, timeout: int) -> d
     }
 
 
+def _active_connection_uuids(output: str) -> list[str]:
+    """Extract canonical UUIDs from nmcli terse output, never model-supplied text."""
+    found = []
+    for line in output.splitlines():
+        candidate = line.split(":", 1)[0].strip()
+        try:
+            canonical = str(uuid.UUID(candidate))
+        except (ValueError, AttributeError):
+            continue
+        if canonical not in found:
+            found.append(canonical)
+        if len(found) >= MAX_ACTIVE_PROFILE_POLICIES:
+            break
+    return found
+
+
 def _snapshot(runner: Callable | None) -> dict:
-    return {
-        "checks": {
-            name: _run_command(runner, argv, timeout=DEFAULT_TIMEOUT)
-            for name, argv in SNAPSHOT_COMMANDS.items()
-        },
-        "scope": "local_read_only",
+    checks = {
+        name: _run_command(runner, argv, timeout=DEFAULT_TIMEOUT)
+        for name, argv in SNAPSHOT_COMMANDS.items()
     }
+    active = checks["active_connections"]
+    active_uuids = (
+        _active_connection_uuids(active.get("stdout", ""))
+        if active.get("status") == "ok" else []
+    )
+    if not active_uuids:
+        checks["connection_ipv4_policy"] = {
+            "status": "skipped",
+            "reason": "no_active_connection_uuid_available",
+            "profiles": [],
+        }
+    else:
+        profiles = []
+        for profile_uuid in active_uuids:
+            argv = [
+                "nmcli", "-f", CONNECTION_IPV4_POLICY_FIELDS,
+                "connection", "show", "uuid", profile_uuid,
+            ]
+            profiles.append({
+                "uuid": profile_uuid,
+                "result": _run_command(runner, argv, timeout=DEFAULT_TIMEOUT),
+            })
+        checks["connection_ipv4_policy"] = {
+            "status": "ok" if all(item["result"].get("status") == "ok" for item in profiles)
+            else "partial",
+            "profiles": profiles,
+        }
+    return {"checks": checks, "scope": "local_read_only"}
 
 
 def _connectivity(runner: Callable | None) -> dict:
@@ -228,7 +276,8 @@ def register_network_diagnostic_tools(
         name="network.snapshot",
         description=(
             "Read local network interfaces, addresses, routes, wireless state, "
-            "DNS configuration, and active NetworkManager connections."
+            "DNS configuration, active NetworkManager connections, DHCPv4 options, "
+            "and active-profile IPv4 route/DNS policy flags."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         output_schema={"type": "object", "required": ["checks", "scope"]},

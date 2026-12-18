@@ -8,6 +8,7 @@ from agent_executor import ToolEnabledAgentExecutor
 from model_gateway import ModelResponse, ToolCall
 
 from network_diagnostics import (
+    CONNECTION_IPV4_POLICY_FIELDS,
     MAX_OUTPUT_CHARS,
     _bounded_process,
     SNAPSHOT_COMMANDS,
@@ -37,12 +38,65 @@ class NetworkDiagnosticTests(unittest.TestCase):
         result = ToolRuntime(registry).invoke("network-auditor", "network.snapshot", {})
 
         self.assertEqual(result["scope"], "local_read_only")
-        self.assertEqual(set(result["checks"]), set(SNAPSHOT_COMMANDS))
+        self.assertEqual(
+            set(result["checks"]),
+            set(SNAPSHOT_COMMANDS) | {"connection_ipv4_policy"},
+        )
         self.assertEqual([call[0] for call in calls], list(SNAPSHOT_COMMANDS.values()))
         for _argv, kwargs in calls:
             self.assertIs(kwargs["shell"], False)
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             self.assertEqual(kwargs["timeout"], 8)
+
+    def test_snapshot_includes_dhcp_and_networkmanager_ipv4_policy(self):
+        self.assertEqual(
+            SNAPSHOT_COMMANDS["dhcp4_options"],
+            ["nmcli", "-f", "DHCP4.OPTION", "device", "show"],
+        )
+        self.assertEqual(
+            SNAPSHOT_COMMANDS["active_connections"][3],
+            "UUID,NAME,TYPE,DEVICE,STATE",
+        )
+        self.assertEqual(
+            CONNECTION_IPV4_POLICY_FIELDS,
+            "connection.id,ipv4.method,ipv4.never-default,"
+            "ipv4.ignore-auto-routes,ipv4.ignore-auto-dns",
+        )
+
+    def test_snapshot_reads_policy_only_for_valid_active_profile_uuids(self):
+        profile_uuid = "0df9957f-24b6-41ef-88ba-1b1ad334e4cd"
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            if argv == SNAPSHOT_COMMANDS["active_connections"]:
+                return FakeCompleted(
+                    argv,
+                    stdout=f"{profile_uuid}:Adri:802-11-wireless:wlp4s0:activated\\n",
+                )
+            expected_policy_argv = [
+                "nmcli", "-f", CONNECTION_IPV4_POLICY_FIELDS,
+                "connection", "show", "uuid", profile_uuid,
+            ]
+            if argv == expected_policy_argv:
+                return FakeCompleted(argv, stdout="ipv4.ignore-auto-routes: yes")
+            return FakeCompleted(argv, stdout="fixture")
+
+        registry = ToolRegistry()
+        register_network_diagnostic_tools(registry, {"network-auditor"}, runner=runner)
+        result = ToolRuntime(registry).invoke("network-auditor", "network.snapshot", {})
+
+        policy = result["checks"]["connection_ipv4_policy"]
+        self.assertEqual(policy["status"], "ok")
+        self.assertEqual(policy["profiles"][0]["uuid"], profile_uuid)
+        self.assertIn(
+            [
+                "nmcli", "-f", CONNECTION_IPV4_POLICY_FIELDS,
+                "connection", "show", "uuid", profile_uuid,
+            ],
+            calls,
+        )
+        self.assertFalse(any("password" in str(argv).lower() for argv in calls))
 
     def test_snapshot_reports_missing_commands_and_timeouts_explicitly(self):
         outcomes = iter([FileNotFoundError(), subprocess.TimeoutExpired("ip", 8)])
@@ -57,7 +111,9 @@ class NetworkDiagnosticTests(unittest.TestCase):
         registry = ToolRegistry()
         register_network_diagnostic_tools(registry, {"network-auditor"}, runner=runner)
         result = ToolRuntime(registry).invoke("network-auditor", "network.snapshot", {})
-        statuses = [item["status"] for item in result["checks"].values()]
+        statuses = [
+            result["checks"][name]["status"] for name in SNAPSHOT_COMMANDS
+        ]
         self.assertEqual(statuses[:2], ["unavailable", "timeout"])
         self.assertTrue(all(status == "ok" for status in statuses[2:]))
 

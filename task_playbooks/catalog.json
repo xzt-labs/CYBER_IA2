@@ -442,6 +442,58 @@
         "cause": "Sobreajuste o contaminación.",
         "recovery": "Rechazar checkpoint, revisar particiones y repetir con baseline limpio."
       }
+    },
+    {
+      "id": "NETWORK-DHCP-DIAGNOSTICS",
+      "name": "Diagnóstico DHCP, rutas y DNS en Linux",
+      "task_type": "network_diagnostics",
+      "goal": "Identificar mediante evidencia local discrepancias entre DHCP, políticas de NetworkManager, rutas efectivas y DNS, y proponer una recuperación controlada.",
+      "input_example": {
+        "interface": "interfaz de red detectada localmente",
+        "scope": "diagnóstico local de conectividad IPv4/DHCP/DNS",
+        "constraints": [
+          "solo lectura durante diagnóstico",
+          "sin sondeos externos por defecto",
+          "cambios requieren aprobación explícita"
+        ]
+      },
+      "steps": [
+        "Identificar la interfaz, SSID, perfil activo y estado de asociación sin asumir nombres de interfaz.",
+        "Ejecutar network.snapshot y conservar sus resultados y estados de error.",
+        "Comparar la dirección y opciones DHCPv4 con la dirección, gateway, rutas y DNS efectivos.",
+        "Contrastar ipv4.never-default, ipv4.ignore-auto-routes e ipv4.ignore-auto-dns del perfil de NetworkManager.",
+        "Si DHCP anuncia gateway pero no existe ruta predeterminada, investigar primero las políticas locales y rutas alternativas; no atribuir el fallo automáticamente al router.",
+        "Si DHCP anuncia DNS pero no hay DNS activo, revisar la política DNS y el estado del resolvedor.",
+        "Interpretar ping al gateway y a DNS como pruebas ICMP, no como prueba concluyente de acceso a Internet o funcionamiento DNS.",
+        "Usar resolución DNS y HTTP/HTTPS solo cuando la política de la tarea permita pruebas externas; mantenerlas deshabilitadas por defecto.",
+        "Separar hechos confirmados, hipótesis, datos ausentes y conclusiones.",
+        "Proponer el cambio mínimo compatible, explicar sus efectos y esperar aprobación humana antes de modificar NetworkManager.",
+        "Después de una corrección autorizada, repetir las mismas comprobaciones y comparar resultados antes/después.",
+        "Guardar un informe local con fecha, conexión observada, evidencias, cambios y estado final."
+      ],
+      "expected_output": [
+        "informe de interfaz y conexión observadas",
+        "comparación de opciones DHCPv4 y configuración efectiva",
+        "evaluación de políticas NetworkManager para rutas y DNS",
+        "hechos, hipótesis y causa confirmada o estado indeterminado",
+        "corrección mínima propuesta y autorización requerida",
+        "verificación posterior y evidencia antes/después"
+      ],
+      "acceptance": [
+        "La interfaz y el perfil se identifican a partir de evidencia, no de nombres asumidos.",
+        "Los datos de redes distintas nunca se mezclan en un mismo diagnóstico.",
+        "DHCP anunciado y configuración efectiva se comparan por separado.",
+        "La ausencia de respuesta ICMP no se presenta por sí sola como prueba de bloqueo.",
+        "No se atribuye intencionalidad administrativa sin evidencia.",
+        "No se ejecutan sondeos externos ni cambios de configuración durante la fase de solo lectura.",
+        "Cualquier cambio de NetworkManager requiere aprobación explícita.",
+        "La recuperación solo se declara cuando las pruebas posteriores satisfacen los criterios definidos."
+      ],
+      "failure_example": {
+        "symptom": "DHCP anuncia gateway y DNS, pero el sistema no instala ruta predeterminada ni activa DNS.",
+        "cause": "El perfil NetworkManager puede tener activados ipv4.ignore-auto-routes o ipv4.ignore-auto-dns; también deben descartarse ipv4.never-default y conflictos de rutas.",
+        "recovery": "Inspeccionar primero las políticas del perfil. Si la causa local queda confirmada, proponer cambiar únicamente las opciones implicadas, solicitar aprobación y verificar de nuevo."
+      }
     }
   ]
 }
