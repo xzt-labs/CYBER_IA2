@@ -26,6 +26,14 @@ _OPERATION_POLICY = {
 }
 
 
+def _canonical(value: Any) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise LabAdapterError("Value must be finite JSON data.") from error
+
+
 class SyntheticLabAdapter:
     """Serve immutable in-memory fixture records under a verified authorization.
 
@@ -76,7 +84,7 @@ class SyntheticLabAdapter:
             raise LabAdapterError("Asset is not explicitly included in the authorization.")
         if asset_id not in self._fixtures:
             raise LabAdapterError("Authorized asset has no preloaded synthetic fixture.")
-        if operation not in _OPERATION_POLICY:
+        if not isinstance(operation, str) or operation not in _OPERATION_POLICY:
             raise LabAdapterError("Operation is not part of the fixed read-only adapter.")
         technique, required_arguments = _OPERATION_POLICY[operation]
         if technique not in checked["techniques"]:
@@ -101,22 +109,13 @@ class SyntheticLabAdapter:
                 result = {"asset_id": asset_id, "record_id": record_id, "record": record}
             else:
                 expected = arguments["expected"]
-                try:
-                    json.dumps(expected, ensure_ascii=False, allow_nan=False)
-                except (TypeError, ValueError) as error:
-                    raise LabAdapterError("Expected value must be finite JSON data.") from error
+                _canonical(expected)
                 result = {
                     "asset_id": asset_id, "record_id": record_id,
-                    "matches": record == expected,
+                    "matches": _canonical(record) == _canonical(expected),
                 }
 
-        try:
-            result_size = len(json.dumps(
-                result, ensure_ascii=False, allow_nan=False,
-                separators=(",", ":"),
-            ).encode("utf-8"))
-        except (TypeError, ValueError) as error:
-            raise LabAdapterError("Adapter result is not finite JSON data.") from error
+        result_size = len(_canonical(result).encode("utf-8"))
         if result_size > checked["limits"]["max_result_bytes"]:
             raise LabAdapterError("Adapter result exceeds the authorized result-size limit.")
         self._usage[digest] = used + 1
