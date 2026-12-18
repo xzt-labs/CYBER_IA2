@@ -5,6 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from trusted_time import TrustedTimeVerifier
 from trusted_time_integration import (
     TrustedTimeClock,
     TrustedTimeIntegrationError,
@@ -14,7 +15,7 @@ from trusted_time_integration import (
 NOW = datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc)
 
 
-class FakeTimeVerifier:
+class FakeTimeVerifier(TrustedTimeVerifier):
     def __init__(self):
         self.calls = 0
         self.failure = None
