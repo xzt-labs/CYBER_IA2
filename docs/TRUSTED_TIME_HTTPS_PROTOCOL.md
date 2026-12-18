@@ -199,3 +199,31 @@ linearizable.
 
 **Production status remains NO APTO** until the actual three services and their
 administrative separation pass the external conformance and recovery review.
+
+
+### Consumer wiring
+
+The existing TrustedTimeVerifier consumes one TrustedTimeSequenceStore. The
+quorum wrapper can be supplied without changing that verifier:
+
+```python
+from trusted_time import TrustedTimeVerifier
+from trusted_time_https import HTTPSignedTimeSampleProvider, HTTPSignedTimeSequenceStore
+from trusted_time_quorum import QuorumTrustedTimeSequenceStore
+
+sequence_store = QuorumTrustedTimeSequenceStore([
+    HTTPSignedTimeSequenceStore(replica_a_url, namespace="cyber-ia2-time"),
+    HTTPSignedTimeSequenceStore(replica_b_url, namespace="cyber-ia2-time"),
+    HTTPSignedTimeSequenceStore(replica_c_url, namespace="cyber-ia2-time"),
+])
+time_verifier = TrustedTimeVerifier(
+    HTTPSignedTimeSampleProvider(time_authority_url, namespace="cyber-ia2-time"),
+    trusted_source_id=pinned_source_id,
+    trusted_public_key=pinned_ed25519_public_key,
+    sequence_store=sequence_store,
+)
+```
+
+This is a wiring example only. The three URLs, TLS/mTLS identities, pinned
+signing key and genesis values must be provisioned out of band. Do not point
+the three entries at aliases of one database or one administrative plane.
