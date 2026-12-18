@@ -125,6 +125,8 @@ class AutonomousTaskController:
         state = {
             "task_id": task_id, "objective": objective.strip(),
             "status": "running", "iteration": 0, "action_count": 0,
+            "executor_attempt_count": 0,
+            "action_count_unit": "executor_invocations",
             "task_ids": [], "iterations": [], "investigations": [],
             "stop_reason": None,
         }
@@ -194,6 +196,7 @@ class AutonomousTaskController:
             # Count every executor invocation, including failed attempts and
             # supervisor retries, rather than only successfully completed steps.
             state["action_count"] = budgeted_executor.attempts
+            state["executor_attempt_count"] = budgeted_executor.attempts
             iteration_record = {
                 "iteration": iteration_number, "task_id": iteration_task_id,
                 "status": result["status"],
