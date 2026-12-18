@@ -67,3 +67,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_independent_verifier.py' -v
       - name: Trusted evidence source adapter tests
         run: python -m unittest discover -s tests -p 'test_evidence_sources.py' -v
+      - name: Semantic assessor benchmark tests
+        run: python -m unittest discover -s tests -p 'test_semantic_benchmark.py' -v
