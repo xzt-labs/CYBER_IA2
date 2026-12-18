@@ -30,6 +30,7 @@ class MemoryTimeSequenceStore:
         }
         self.lock = threading.Lock()
         self.fail_cas = False
+        self.truthy_cas = False
         self.raise_after_commit = False
         self.corrupt_after_write = False
 
@@ -52,6 +53,8 @@ class MemoryTimeSequenceStore:
                 self.value["sequence"] = float(new_sequence)
             if self.raise_after_commit:
                 raise TimeoutError("commit may have succeeded before response was lost")
+            if self.truthy_cas:
+                return 1
             return True
 
 
@@ -222,6 +225,11 @@ class TrustedTimeVerifierTests(unittest.TestCase):
         self.sequence = 2
         self.source_time += timedelta(seconds=1)
         self.assertGreater(self.verifier.now(), self.source_time)
+
+    def test_non_boolean_truthy_cas_result_is_not_confirmation(self):
+        self.store.truthy_cas = True
+        with self.assertRaisesRegex(TrustedTimeError, "CAS failed"):
+            self.verifier.now()
 
     def test_read_after_write_mismatch_fails_closed(self):
         self.store.corrupt_after_write = True
