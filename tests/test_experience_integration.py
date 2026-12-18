@@ -25,7 +25,10 @@ class ExperienceIntegrationTests(unittest.TestCase):
                         "supervision": {
                             "status": "passed",
                             "acceptance": {"status": "passed", "checks": [{"passed": True}]},
-                            "verification": {"status": "verified"},
+                            "verification": {
+                                "status": "verified", "verifier_id": "fixture-independent-verifier",
+                                "report_sha256": "b" * 64,
+                            },
                             "attempts": [{"executor_status": "completed"}],
                         },
                     },
