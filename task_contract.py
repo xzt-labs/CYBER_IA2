@@ -115,6 +115,31 @@ def transition_task(task: dict[str, Any], new_status: str, *, reason=None) -> di
     return updated
 
 
+def reopen_reconciled_task(task: dict[str, Any], *, reconciliation_id: str,
+                            verifier_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
+    """Reopen a failed task only after a checkpoint-bound explicit reconciliation."""
+    validate_task(task)
+    if task["status"] != "failed":
+        raise TaskContractError("Only a failed task can be reopened by terminal reconciliation.")
+    if (not isinstance(reconciliation_id, str) or not reconciliation_id
+            or not isinstance(verifier_id, str) or not verifier_id
+            or not isinstance(evidence, dict) or not evidence):
+        raise TaskContractError("Terminal reconciliation identity and evidence are required.")
+    updated = copy.deepcopy(task)
+    updated["status"] = "blocked"
+    updated["revision"] += 1
+    updated["updated_at"] = _now()
+    updated["decisions"].append({
+        "type": "terminal_task_reconciliation",
+        "reconciliation_id": reconciliation_id,
+        "verifier_id": verifier_id,
+        "evidence": copy.deepcopy(evidence),
+        "recorded_at": updated["updated_at"],
+    })
+    validate_task(updated)
+    return updated
+
+
 def update_task(task: dict[str, Any], **changes) -> dict[str, Any]:
     """Apply a controlled revision without permitting identity/schema/status mutation."""
     validate_task(task)
@@ -195,6 +220,6 @@ def load_task_checkpoint(task_id: str, *, root=None) -> dict[str, Any]:
 
 __all__ = [
     "SCHEMA", "STATUSES", "TERMINAL", "TaskContractError", "create_task",
-    "validate_task", "transition_task", "update_task", "to_checkpoint_payload",
+    "validate_task", "transition_task", "reopen_reconciled_task", "update_task", "to_checkpoint_payload",
     "from_checkpoint_payload", "save_task_checkpoint", "load_task_checkpoint",
 ]
