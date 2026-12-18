@@ -70,7 +70,7 @@ Este cambio no habilita actividad de red, no valida hallazgos en aplicaciones de
 
 ## Anclaje externo del ledger
 
-El consumo de autorizaciones requiere ahora un `SignedFileLedgerAnchor` separado de SQLite:
+El consumo de autorizaciones requiere un anclaje separado de SQLite. La implementación local disponible es `SignedFileLedgerAnchor`; el contrato remoto opcional se describe más abajo:
 - Cada operación prepara el evento SQLite dentro de `BEGIN IMMEDIATE`, verifica que el checkpoint externo coincide con el último evento de autorización y añade un checkpoint Ed25519 con secuencia de checkpoint y secuencia/hash del evento de autorización.
 - El checkpoint se escribe en un archivo append-only distinto, con bloqueo exclusivo, permisos privados, `fsync` del archivo y del directorio. La clave privada se entrega desde fuera del módulo; no se genera ni se guarda en el repositorio o en SQLite.
 - El anclaje se confirma antes del commit SQLite. Si el proceso cae entre ambas escrituras, el anclaje queda por delante y el sistema falla cerrado. Si SQLite ya contiene eventos de autorización y falta el anclaje, también se bloquea. No hay reconciliación ni bootstrap automático.
@@ -78,3 +78,32 @@ El consumo de autorizaciones requiere ahora un `SignedFileLedgerAnchor` separado
 - El archivo de anclaje debe residir fuera del directorio SQLite y protegerse con permisos de usuario. Las pruebas usan claves efímeras y archivos temporales.
 
 **Límite de seguridad:** la firma impide fabricar checkpoints sin la clave privada y el checkpoint separado detecta la sustitución o rollback de SQLite mientras el anclaje más reciente permanezca intacto. No evita que un administrador/root o un atacante con control del host sustituya simultáneamente SQLite y el archivo de anclaje por copias antiguas válidamente firmadas, ni protege si roba la clave privada. Para resistencia real frente a rollback del propio anclaje, el siguiente nivel requiere un almacén remoto o HSM con secuencia monotónica y actualización compare-and-swap; un segundo archivo local no equivale a ese servicio.
+
+## Anclaje remoto monotónico (contrato de proveedor)
+
+`remote_ledger_anchor.py` añade `RemoteMonotonicLedgerAnchor`, una interfaz independiente del proveedor. `AuthorizationConsumptionLedger` puede recibir este backend en lugar del archivo firmado local.
+
+### Contrato obligatorio del backend
+
+El proveedor remoto o adaptador HSM debe implementar:
+
+- `read_checkpoint(anchor_id)`: lectura autoritativa del estado persistido.
+- `compare_and_swap(anchor_id, expected_version, expected_sequence, expected_hash, new_checkpoint)`: operación **linealizable y atómica**. Solo confirma si versión, secuencia y hash actuales coinciden exactamente con los valores esperados; el checkpoint nuevo debe quedar durable antes de responder éxito.
+- El estado de cada `anchor_id` incluye versión monotónica del proveedor, secuencia del checkpoint, secuencia/hash del ledger y el último `operation_id`.
+- La identidad del anclaje debe estar provisionada con un estado génesis conocido (`version=0`, `checkpoint_sequence=0`, secuencia 0 y hash génesis). El cliente no crea silenciosamente un anclaje vacío en producción.
+- La autenticación, autorización por anclaje, TLS/mTLS, protección contra repetición, auditoría del proveedor, alta disponibilidad y custodia de credenciales son responsabilidad del adaptador/servicio.
+
+La actualización usa CAS contra el estado observado. Una respuesta perdida se resuelve leyendo el estado autoritativo: solo se acepta como confirmada si secuencia, hash y `operation_id` coinciden exactamente con la operación solicitada. Si no puede comprobarse, se deniega la operación. Dos escritores que compitan por el mismo estado no pueden confirmar ambos la misma transición.
+
+### Orden de persistencia y recuperación
+
+El ledger local mantiene su transacción `BEGIN IMMEDIATE`, prepara el evento y solicita primero el CAS remoto; solo después confirma SQLite. Una caída después del CAS y antes del commit local puede dejar el anclaje remoto por delante. En ese caso el sistema falla cerrado: no reejecuta, no reduce la secuencia remota ni modifica el checkpoint. La reconciliación requiere una operación administrativa explícita y evidencia externa; no forma parte de esta implementación.
+
+### Lo que esta PR no afirma
+
+- No implementa ni conecta un proveedor real, endpoint HTTP, cuenta cloud, KMS, HSM, ni almacén remoto.
+- El backend en memoria de las pruebas solo simula atomicidad para validar el contrato; **no** es un anclaje de producción ni protege frente a rollback.
+- Un HSM que solo firma datos, pero no conserva estado monotónico o no coordina CAS atómico, no satisface este contrato.
+- La seguridad real depende de que el proveedor cumpla la linealizabilidad y no permita a un administrador restaurar una versión anterior del estado sin dejar evidencia.
+
+Antes de conectar un proveedor concreto hay que seleccionar el servicio/HSM, verificar sus garantías documentadas, definir identidad y permisos mínimos, y probar pérdida de conectividad, respuesta ambigua, failover, concurrencia y restauración. Hasta entonces el adaptador remoto es una frontera de integración, no una garantía desplegada.
