@@ -223,6 +223,7 @@ class SyntheticLabAdapterTests(unittest.TestCase):
     def test_budget_survives_adapter_and_process_object_recreation(self):
         self.run_operation("fixture.inventory", {})
         self.run_operation("fixture.inventory", {})
+        self.run_operation("fixture.inventory", {})
         restarted_ledger = AuthorizationConsumptionLedger(self.ledger_path)
         restarted_adapter = self.make_adapter(ledger=restarted_ledger)
         with self.assertRaisesRegex(LabAdapterError, "budget exhausted"):
