@@ -37,11 +37,11 @@ Nuevo módulo: `trusted_time.py`. Interfaz: proveedor que recibe un desafío ale
 - `source_id`: identidad fijada de la autoridad temporal
 - `sequence`: entero positivo estrictamente creciente
 - `challenge`: nonce recibido en esa llamada
-- `utc_time`: instante UTC con zona horaria
+- `utc_time`: límite superior conservador de UTC con zona horaria, ya ajustado por la autoridad para incluir su incertidumbre declarada
 - `uncertainty_ms`: incertidumbre declarada
 - `valid_for_ms`: vigencia de la muestra, máximo 10 segundos
 
-El verificador comprueba firma, identidad, esquema, nonce, tipos, incertidumbre (por defecto máximo 1.000 ms), vigencia, tiempo transcurrido con reloj monotónico y secuencia persistente. Calcula un tiempo conservador: UTC firmado + incertidumbre + todo el tiempo monotónico consumido, incluido el acceso al checkpoint.
+El verificador comprueba firma, identidad, esquema, nonce, tipos, incertidumbre (por defecto máximo 1.000 ms), vigencia, tiempo transcurrido con reloj monotónico y secuencia persistente. La autoridad firma `utc_time` como límite superior conservador que ya incorpora su incertidumbre declarada; `uncertainty_ms` se valida como cota de calidad y no se suma de nuevo. El verificador añade todo el tiempo monotónico consumido, incluido el acceso al checkpoint. Se exige que los límites superiores firmados nunca retrocedan.
 
 ### Anti-replay y anti-rollback temporal
 
