@@ -42,3 +42,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_lab_authorization_anchor.py' -v
       - name: Remote monotonic authorization anchor tests
         run: python -m unittest discover -s tests -p 'test_remote_ledger_anchor.py' -v
+      - name: Trusted time authority contract tests
+        run: python -m unittest discover -s tests -p 'test_trusted_time.py' -v
+      - name: Trusted-time authorization integration tests
+        run: python -m unittest discover -s tests -p 'test_trusted_time_integration.py' -v
