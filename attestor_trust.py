@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from trusted_time import TrustedTimeClock
 
 ATTESTOR_TRUST_SNAPSHOT_SCHEMA = "cyber-ia2-attestor-trust-snapshot-v1"
-_DOMAIN = b"CYBER_IA2_ATTESTOR_TRUST_SNAPSHOT_V1\\x00"
+_DOMAIN = b"CYBER_IA2_ATTESTOR_TRUST_SNAPSHOT_V1\x00"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _MAX_BYTES = 256 * 1024

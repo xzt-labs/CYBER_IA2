@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from pathlib import Path
 from datetime import datetime, timezone
 
 from execution_ledger import (
@@ -36,12 +37,26 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
             )
         self.anchor = anchor
         super().__init__(path, initialize=initialize)
-        if isinstance(anchor, SignedFileLedgerAnchor) and (
-            anchor.path.parent == self.path.parent or anchor.path == self.path
-        ):
-            raise AuthorizationConsumptionError(
-                "External anchor must be stored outside the SQLite ledger directory."
-            )
+        if isinstance(anchor, SignedFileLedgerAnchor):
+            # Compare resolved paths, not only immediate parents: an anchor in
+            # any descendant directory is still inside the SQLite trust domain.
+            try:
+                ledger_path = self.path.resolve(strict=False)
+                ledger_directory = ledger_path.parent
+                anchor_path = Path(anchor.path).resolve(strict=False)
+                try:
+                    anchor_path.relative_to(ledger_directory)
+                    inside_ledger_directory = True
+                except ValueError:
+                    inside_ledger_directory = False
+            except (OSError, RuntimeError, ValueError) as error:
+                raise AuthorizationConsumptionError(
+                    "Could not establish separation between ledger and anchor paths."
+                ) from error
+            if anchor_path == ledger_path or inside_ledger_directory:
+                raise AuthorizationConsumptionError(
+                    "External anchor must be outside the entire SQLite ledger directory tree."
+                )
 
     def verify_authorization_history(self) -> dict:
         """Verify SQLite, the global hash chain, and authorization event semantics."""

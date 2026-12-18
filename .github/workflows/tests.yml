@@ -74,6 +74,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_audit_team_a_e2e.py' -v
       - name: Lab authorization and synthetic adapter tests
         run: python -m unittest discover -s tests -p 'test_lab_authorization_and_adapter.py' -v
+      - name: Protected synthetic adapter composition tests
+        run: python -m unittest discover -s tests -p 'test_protected_synthetic_adapter.py' -v
       - name: Ed25519 authorization cryptography tests
         run: python -m unittest discover -s tests -p 'test_lab_authorization_crypto.py' -v
       - name: Operator authority and environment attestation tests
@@ -92,3 +94,9 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_trusted_time_https.py' -v
       - name: Trusted-time quorum anti-rollback tests
         run: python -m unittest discover -s tests -p 'test_trusted_time_quorum.py' -v
+      - name: Shared authorization checkpoint quorum tests
+        run: python -m unittest discover -s tests -p 'test_quorum_checkpoint.py' -v
+      - name: Issuer keyring trust tests
+        run: python -m unittest discover -s tests -p 'test_issuer_keyring_trust.py' -v
+      - name: Structural authorization consolidation regressions
+        run: python -m unittest discover -s tests -p 'test_structural_consolidation.py' -v

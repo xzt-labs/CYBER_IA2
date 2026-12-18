@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -18,6 +19,53 @@ _REQUIRED_STOP_CONDITIONS = frozenset({
     "scope_mismatch", "unexpected_effect", "budget_exhausted", "authorization_expired",
 })
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_MAX_AUTHORIZATION_BYTES = 16 * 1024
+_MAX_AUTHORIZATION_DEPTH = 16
+_MAX_AUTHORIZATION_NODES = 2048
+_MAX_STOP_CONDITIONS = 32
+
+
+def _bounded_authorization_bytes(value: Any) -> bytes:
+    """Bound untrusted object complexity before canonical JSON serialization."""
+    stack = [(value, 0)]
+    nodes = 0
+    while stack:
+        item, depth = stack.pop()
+        nodes += 1
+        if nodes > _MAX_AUTHORIZATION_NODES:
+            raise LabAuthorizationError("Authorization exceeds the maximum structural node count.")
+        if depth > _MAX_AUTHORIZATION_DEPTH:
+            raise LabAuthorizationError("Authorization exceeds the maximum nesting depth.")
+        if item is None or isinstance(item, (bool, int)):
+            continue
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise LabAuthorizationError("Authorization contains a non-finite number.")
+            continue
+        if isinstance(item, str):
+            if len(item) > 4096:
+                raise LabAuthorizationError("Authorization contains an oversized string.")
+            continue
+        if isinstance(item, list):
+            stack.extend((child, depth + 1) for child in item)
+            continue
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if not isinstance(key, str) or len(key) > 128:
+                    raise LabAuthorizationError("Authorization object keys must be bounded strings.")
+                stack.append((child, depth + 1))
+            continue
+        raise LabAuthorizationError("Authorization contains a non-JSON value.")
+    try:
+        encoded = json.dumps(
+            value, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError, RecursionError) as error:
+        raise LabAuthorizationError("Authorization must contain finite JSON data.") from error
+    if len(encoded) > _MAX_AUTHORIZATION_BYTES:
+        raise LabAuthorizationError("Authorization exceeds the 16 KiB document limit.")
+    return encoded
 
 
 class LabAuthorizationError(ValueError):
@@ -44,14 +92,24 @@ def _timestamp(value: Any, field: str) -> datetime:
 
 def authorization_digest(authorization: dict[str, Any]) -> str:
     """Return a canonical digest; this is integrity metadata, not a signature."""
-    try:
-        encoded = json.dumps(
-            authorization, sort_keys=True, ensure_ascii=False,
-            separators=(",", ":"), allow_nan=False,
-        ).encode("utf-8")
-    except (TypeError, ValueError) as error:
-        raise LabAuthorizationError("Authorization must contain finite JSON data.") from error
+    encoded = _bounded_authorization_bytes(authorization)
     return hashlib.sha256(encoded).hexdigest()
+
+
+def snapshot_authorization(
+    authorization: Any, *, now: datetime | None = None,
+) -> dict[str, Any]:
+    """Capture bounded canonical JSON once and validate the detached snapshot.
+
+    This prevents callers or signature-verifier callbacks from changing the
+    policy object between validation, signature verification and attestation.
+    """
+    encoded = _bounded_authorization_bytes(authorization)
+    try:
+        detached = json.loads(encoded.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise LabAuthorizationError("Authorization snapshot is not canonical UTF-8 JSON.") from error
+    return validate_authorization(detached, now=now)
 
 
 def validate_authorization(
@@ -60,6 +118,7 @@ def validate_authorization(
     """Validate exact scope, time bounds, isolation claims and resource limits."""
     if not isinstance(authorization, dict):
         raise LabAuthorizationError("Authorization must be an object.")
+    _bounded_authorization_bytes(authorization)
     required = {
         "schema", "schema_version", "authorization_id", "issuer_id", "authorized_by",
         "issued_at", "expires_at", "environment_id", "assets", "techniques",
@@ -117,7 +176,7 @@ def validate_authorization(
             raise LabAuthorizationError(f"limits.{key} must be between 1 and {maximum}.")
 
     stop_conditions = authorization["stop_conditions"]
-    if (not isinstance(stop_conditions, list)
+    if (not isinstance(stop_conditions, list) or len(stop_conditions) > _MAX_STOP_CONDITIONS
             or any(not isinstance(item, str) or not item.strip() for item in stop_conditions)
             or not _REQUIRED_STOP_CONDITIONS.issubset(set(stop_conditions))):
         raise LabAuthorizationError("Mandatory stop conditions are missing or malformed.")
@@ -151,5 +210,5 @@ def authenticate_authorization(
 
 __all__ = [
     "AUTHORIZATION_SCHEMA", "TECHNIQUES", "LabAuthorizationError",
-    "authorization_digest", "validate_authorization", "authenticate_authorization",
+    "authorization_digest", "snapshot_authorization", "validate_authorization", "authenticate_authorization",
 ]

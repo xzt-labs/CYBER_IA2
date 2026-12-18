@@ -5,11 +5,16 @@ catalog. Only explicitly approved, validated, active packages are selectable.
 """
 from __future__ import annotations
 
+import base64
 import copy
+import hashlib
 import json
 import re
 from pathlib import Path
 from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from skill_contract import SkillContractError, validate_skill_spec
 
@@ -24,6 +29,7 @@ _MANIFEST_FIELDS = {
     "inputs", "steps", "outputs", "acceptance", "allowed_tools", "safety_constraints",
 }
 _CATALOG_PREFIX = ("skills", "audit-team-a")
+_ACTIVATION_DOMAIN = b"CYBER_IA2_AUDIT_SKILL_ACTIVATION_V1\x00"
 _ROLE_TOKEN = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 
@@ -45,12 +51,15 @@ def parse_skill_roles(value: Any) -> tuple[str, ...]:
 class AuditSkillRegistry:
     """Read audit skill metadata without executing packages or granting tools."""
 
-    def __init__(self, root: str | Path | None = None):
+    def __init__(self, root: str | Path | None = None, *, activation_public_key: bytes | None = None):
         self.root = (Path(root) if root is not None else
                      Path(__file__).resolve().parent / "skills" / "audit-team-a")
         self.root = self.root.expanduser().resolve()
         self._catalog: dict[str, Any] = {}
         self._entries: dict[str, dict[str, Any]] = {}
+        self._activation_verified = False
+        if activation_public_key is not None and (not isinstance(activation_public_key, bytes) or len(activation_public_key) != 32):
+            raise AuditSkillRegistryError("Activation trust root must be a 32-byte Ed25519 public key.")
         if not self.root.exists():
             return
         if not self.root.is_dir():
@@ -64,6 +73,7 @@ class AuditSkillRegistry:
                 or not isinstance(catalog.get("skills"), list)):
             raise AuditSkillRegistryError("Audit skill catalog schema is invalid.")
         self._catalog = catalog
+        self._activation_verified = self._verify_activation(catalog, activation_public_key)
         for entry in catalog["skills"]:
             if not isinstance(entry, dict):
                 raise AuditSkillRegistryError("Audit catalog entries must be objects.")
@@ -95,6 +105,61 @@ class AuditSkillRegistry:
             self._entries[identifier] = {
                 "entry": copy.deepcopy(entry), "manifest": checked, "roles": roles,
             }
+        self._activation_verified = (
+            self._activation_verified and self._verify_package_digests(catalog)
+        )
+
+    def _verify_package_digests(self, catalog: dict[str, Any]) -> bool:
+        """Bind signed approval to the exact manifest and procedure bytes."""
+        declared = catalog.get("package_digests")
+        if not isinstance(declared, dict) or set(declared) != set(self._entries):
+            return False
+        for identifier, package in self._entries.items():
+            entry = package["entry"]
+            values = declared.get(identifier)
+            if not isinstance(values, dict) or set(values) != {"manifest_sha256", "skill_sha256"}:
+                return False
+            paths = (entry.get("manifest"), entry.get("path"))
+            actual = []
+            for relative in paths:
+                if not isinstance(relative, str) or not relative.strip():
+                    return False
+                parts = Path(relative).parts
+                if parts[:2] == _CATALOG_PREFIX:
+                    parts = parts[2:]
+                candidate = (self.root / Path(*parts)).resolve()
+                if candidate == self.root or self.root not in candidate.parents:
+                    return False
+                try:
+                    actual.append(hashlib.sha256(candidate.read_bytes()).hexdigest())
+                except OSError:
+                    return False
+            if values != {"manifest_sha256": actual[0], "skill_sha256": actual[1]}:
+                return False
+        return True
+
+    @staticmethod
+    def _verify_activation(catalog: dict[str, Any], public_key: bytes | None) -> bool:
+        """Verify operator promotion approval against an externally pinned Ed25519 root."""
+        if public_key is None or catalog.get("activation") != "approved":
+            return False
+        signature_text = catalog.get("activation_signature")
+        if not isinstance(signature_text, str) or not signature_text:
+            return False
+        signed = {key: value for key, value in catalog.items() if key != "activation_signature"}
+        try:
+            signature = base64.b64decode(signature_text, validate=True)
+            if len(signature) != 64:
+                return False
+            Ed25519PublicKey.from_public_bytes(public_key).verify(
+                signature,
+                _ACTIVATION_DOMAIN
+                + json.dumps(signed, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8"),
+            )
+            return True
+        except (ValueError, TypeError, InvalidSignature):
+            return False
 
     def _read_package_file(self, relative: Any, label: str) -> Any:
         if not isinstance(relative, str) or not relative.strip():
@@ -131,7 +196,7 @@ class AuditSkillRegistry:
 
     def as_active_catalog(self) -> dict[str, dict[str, Any]]:
         """Expose only active packages with complete validation and operator approval."""
-        if self._catalog.get("activation") != "approved":
+        if self._catalog.get("activation") != "approved" or not self._activation_verified:
             return {}
         active: dict[str, dict[str, Any]] = {}
         for identifier, package in self._entries.items():

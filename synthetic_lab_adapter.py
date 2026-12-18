@@ -112,8 +112,8 @@ def _bounded_canonical(value: Any) -> str:
     return encoded
 
 
-class SyntheticLabAdapter:
-    """Serve immutable in-memory fixture records under a verified authorization.
+class SyntheticFixtureAdapter:
+    """Test-only fixture adapter accepting an injected verifier.
 
     fixtures is an operator-supplied mapping:
       {asset_id: {record_id: JSON-compatible record}}
@@ -214,4 +214,22 @@ class SyntheticLabAdapter:
         return result
 
 
-__all__ = ["LabAdapterError", "SyntheticLabAdapter"]
+class SyntheticLabAdapter(SyntheticFixtureAdapter):
+    """Protected adapter requiring the sealed trusted-time composition result."""
+
+    def __init__(self, fixtures, authorization_verifier, consumption_ledger):
+        from lab_authorization_trust import LabAuthorizationTrustVerifier
+
+        if (type(authorization_verifier) is not LabAuthorizationTrustVerifier
+                or getattr(authorization_verifier, "_trusted_composition_seal", None)
+                is not _TRUSTED_COMPOSITION_SEAL):
+            raise LabAdapterError(
+                "SyntheticLabAdapter requires the verifier returned by the trusted-time composition root."
+            )
+        super().__init__(fixtures, authorization_verifier, consumption_ledger)
+
+
+_TRUSTED_COMPOSITION_SEAL = object()
+
+
+__all__ = ["LabAdapterError", "SyntheticLabAdapter", "SyntheticFixtureAdapter"]
