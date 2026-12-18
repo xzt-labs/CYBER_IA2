@@ -115,5 +115,51 @@ class SystemCompositionTests(unittest.TestCase):
 
 
 
+    def test_auto_derives_global_allowlist_from_specialist_runtime_registry(self):
+        from tool_runtime import ToolRegistry, ToolRuntime, ToolSpec
+        registry = ToolRegistry()
+        registry.register(ToolSpec(
+            name="workspace.read_text", description="Read approved workspace text.",
+            input_schema={"type": "object"}, handler=lambda args: {"text": "ok"},
+            allowed_agents=frozenset({"coder"}),
+        ))
+        class RuntimeExecutor(FakeExecutor):
+            def __init__(self):
+                super().__init__()
+                self.agent_id = "coder"
+                self.runtime = ToolRuntime(registry)
+        controller = build_autonomous_controller(
+            planner_gateway=FakeGateway(),
+            executors_by_role={"coder": RuntimeExecutor()},
+            evidence_verifier=FakeVerifier(),
+            investigator=lambda data: {"findings": ["fixture"]},
+        )
+        self.assertEqual(controller.planner.available_tools, ("workspace.read_text",))
+        self.assertEqual(
+            controller.planner.allowed_tools_by_role["coder"],
+            ("workspace.read_text",),
+        )
+
+    def test_explicit_global_allowlist_is_a_hard_ceiling(self):
+        from tool_runtime import ToolRegistry, ToolRuntime, ToolSpec
+        registry = ToolRegistry()
+        registry.register(ToolSpec(
+            name="workspace.read_text", description="Read.",
+            input_schema={"type": "object"}, handler=lambda args: {},
+            allowed_agents=frozenset({"coder"}),
+        ))
+        class RuntimeExecutor(FakeExecutor):
+            agent_id = "coder"
+            runtime = ToolRuntime(registry)
+        with self.assertRaisesRegex(ValueError, "outside the global"):
+            build_autonomous_controller(
+                planner_gateway=FakeGateway(),
+                executors_by_role={"coder": RuntimeExecutor()},
+                evidence_verifier=FakeVerifier(),
+                investigator=lambda data: {"findings": ["fixture"]},
+                available_tools=("notes.search",),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

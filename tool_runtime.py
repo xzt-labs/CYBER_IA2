@@ -133,14 +133,30 @@ class ToolRegistry:
     def __init__(self):
         self._tools: dict[str, ToolSpec] = {}
 
+    @staticmethod
+    def _snapshot(spec: ToolSpec) -> ToolSpec:
+        # Registry owns a detached policy snapshot; callers cannot mutate the
+        # live schema/agent set through their original ToolSpec or get().
+        return ToolSpec(
+            name=spec.name, description=spec.description,
+            input_schema=copy.deepcopy(spec.input_schema),
+            output_schema=copy.deepcopy(spec.output_schema),
+            handler=spec.handler,
+            allowed_agents=frozenset(spec.allowed_agents),
+            enabled=spec.enabled, approval_required=spec.approval_required,
+            approval_reason=spec.approval_reason, risk=spec.risk, source=spec.source,
+        )
+
     def register(self, spec: ToolSpec) -> None:
+        if not isinstance(spec, ToolSpec):
+            raise ValueError("Only validated ToolSpec instances may be registered.")
         if spec.name in self._tools:
             raise ValueError(f"Tool already registered: {spec.name}")
-        self._tools[spec.name] = spec
+        self._tools[spec.name] = self._snapshot(spec)
 
     def get(self, name: str) -> ToolSpec:
         try:
-            return self._tools[name]
+            return self._snapshot(self._tools[name])
         except KeyError as error:
             raise ToolNotFoundError(f"Tool is not registered: {name}") from error
 
@@ -173,6 +189,8 @@ class ToolRuntime:
                approval_granted: bool = False) -> Any:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ToolPermissionError("A designated agent_id is required.")
+        if not isinstance(approval_granted, bool):
+            raise ToolPermissionError("approval_granted must be an explicit boolean.")
         spec = self.registry.get(name)
         if not spec.enabled:
             raise ToolPermissionError(f"Tool is disabled: {name}")

@@ -183,13 +183,8 @@ class TaskPlanner:
             )
         except PlanValidationError as error:
             raise TaskPlanningError(f"Plan rejected: {error}") from error
-        if self.allowed_tools_by_role is not None:
-            for step in checked["subtasks"]:
-                role = step["agent_role"]
-                if role not in self.allowed_tools_by_role:
-                    raise TaskPlanningError(f"{step['id']} uses unconfigured agent role {role}.")
-                if not set(step["allowed_tools"]).issubset(set(self.allowed_tools_by_role[role])):
-                    raise TaskPlanningError(f"{step['id']} requests tools unavailable to role {role}.")
+        self._validate_role_tool_assignments(checked)
+
         if len(checked["subtasks"]) > self.max_subtasks:
             raise TaskPlanningError("Plan exceeds configured max_subtasks.")
         for step in checked["subtasks"]:
@@ -217,6 +212,16 @@ class TaskPlanner:
                 )
         return checked
 
+    def _validate_role_tool_assignments(self, checked: dict) -> None:
+        if self.allowed_tools_by_role is None:
+            return
+        for step in checked["subtasks"]:
+            role = step["agent_role"]
+            if role not in self.allowed_tools_by_role:
+                raise TaskPlanningError(f"{step['id']} uses unconfigured agent role {role}.")
+            if not set(step["allowed_tools"]).issubset(set(self.allowed_tools_by_role[role])):
+                raise TaskPlanningError(f"{step['id']} requests tools unavailable to role {role}.")
+
     def to_task_steps(self, plan: dict) -> list[dict]:
         """Revalidate and convert a proposal using this planner's actual capability allowlists."""
         try:
@@ -226,6 +231,7 @@ class TaskPlanner:
             )
         except PlanValidationError as error:
             raise TaskPlanningError(f"Plan rejected before task creation: {error}") from error
+        self._validate_role_tool_assignments(checked)
         for step in checked["subtasks"]:
             for budget_name, ceiling in self.execution_limits.items():
                 if step["budget"][budget_name] > ceiling:
