@@ -231,9 +231,14 @@ class LabAuthorizationTrustVerifier:
 
         trust = self._attestor_trust_provider()
         if not isinstance(trust, Mapping) or set(trust) != {
-            "trusted_public_keys", "revoked_attestor_ids",
+            "trusted_public_keys", "revoked_attestor_ids", "revision", "fingerprint",
         }:
             raise LabAuthorizationTrustError("Attestor trust provider returned malformed state.")
+        revision = trust["revision"]
+        fingerprint = trust["fingerprint"]
+        if (isinstance(revision, bool) or not isinstance(revision, int) or revision < 1
+                or not isinstance(fingerprint, str) or not _SHA256.fullmatch(fingerprint)):
+            raise LabAuthorizationTrustError("Attestor trust revision or fingerprint is malformed.")
         keys = trust["trusted_public_keys"]
         revoked = trust["revoked_attestor_ids"]
         if not isinstance(keys, Mapping) or not isinstance(revoked, (set, frozenset, list, tuple)):

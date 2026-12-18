@@ -85,6 +85,8 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         self.attestor_state = {
             "trusted_public_keys": {"lab-attestor-01": self.attestor_public},
             "revoked_attestor_ids": set(),
+            "revision": 1,
+            "fingerprint": "a" * 64,
         }
         self.registry_calls = 0
         self.attestation_calls = 0
