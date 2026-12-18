@@ -141,3 +141,107 @@ del checkpoint hijo antes de reanudarlo. Si la continuación termina en estado
 fallido o bloqueado, el controlador queda bloqueado y exige reconciliación;
 no inventa una investigación ni inicia una nueva planificación desde un estado
 hijo terminal.
+
+## Idempotencia transaccional del ledger
+
+Los eventos que reciben un `event_id` explícito ahora son idempotentes dentro
+de una transacción SQLite `BEGIN IMMEDIATE`: una repetición con el mismo
+identificador y el mismo payload devuelve el evento ya guardado; reutilizar
+el identificador con un payload distinto se rechaza. La experiencia autónoma
+deriva IDs estables del namespace y del ID de tarea de experiencia. La
+reconciliación de pasos usa también un ID determinista. Esto elimina la
+dependencia de consultar una ventana de los últimos 1000 eventos y evita la
+carrera de deduplicación entre procesos concurrentes.
+
+Esta garantía cubre el ledger SQLite local. No convierte el almacenamiento
+local en un anclaje externo anti-rollback ni garantiza idempotencia del
+proveedor que ejecuta efectos externos.
+
+## Excepción durante un intento supervisado
+
+Si el especialista lanza una excepción después de que el supervisor haya
+persistido `active_attempt`, el orquestador ya no convierte esa situación en
+un fallo ordinario con el paso pendiente desbloqueado. Conserva `inflight_step`,
+marca la tarea como `blocked` y registra el evento como `interrupted`. Una
+excepción no demuestra que el proveedor no haya aplicado un efecto externo.
+
+La reconciliación `confirmed_not_applied` cierra el intento incierto como un
+intento fallido y permite al supervisor avanzar al siguiente intento. La
+reconciliación `confirmed_applied` solo adopta el resultado si vuelve a pasar
+el contrato de aceptación y, cuando la política lo exige, incluye una
+verificación independiente con identidad y umbral suficientes. En ambos casos
+se conserva la decisión y la evidencia vinculadas al hash del checkpoint.
+
+## Reconciliación explícita de investigaciones
+
+El intent record conserva ahora el input de investigación (sujeto a redacción),
+su hash y un ID determinista. `reconcile_investigation(task_id, resolver)`
+permite continuar solo cuando un resolver confiable aporta evidencia vinculada
+al ID y al hash exactos. Puede confirmar que el resultado ya existe, confirmar
+que la llamada nunca comenzó o declarar el resultado desconocido.
+
+- `confirmed_completed`: adopta los findings devueltos por el resolver sin
+  volver a invocar al investigador.
+- `confirmed_not_started`: persiste nuevamente la intención y permite invocar
+  al investigador una vez, porque el resolver acreditó que la operación previa
+  no comenzó.
+- `unknown`: bloquea definitivamente ese controlador; no se repite la llamada.
+
+El resolver debe consultar una fuente de estado fiable del proveedor o un
+registro correlacionado por intent ID. Un simple booleano local no es prueba
+suficiente. Si el proveedor no ofrece consulta por ID ni idempotency keys, la
+reconciliación puede quedar bloqueada y requerir decisión del operador.
+
+## Reconciliación de una tarea terminal fallida
+
+Una tarea `failed` sin paso en vuelo puede reabrirse únicamente mediante
+`reconcile_terminal_task()`, que exige un verificador con identidad estable y
+una prueba ligada al ID de tarea, paso pendiente y hash exacto del checkpoint.
+La prueba debe resolver el efecto como `confirmed_not_applied`,
+`confirmed_applied` o `unknown`.
+
+- `confirmed_not_applied`: la tarea pasa a `blocked` con una decisión durable
+  y un intento fallido sintético; `resume_task()` puede continuar desde el
+  siguiente intento supervisado.
+- `confirmed_applied`: el resultado recuperado debe pasar de nuevo los
+  criterios de aceptación y, si corresponde, incluir verificación independiente
+  suficiente. Se registra como paso completado sin repetir el efecto.
+- `unknown`: se registra la evidencia de reconciliación, pero la tarea
+  permanece terminal y no puede reanudarse.
+
+Las tareas `blocked` por aprobación, falta de adaptador o evidencia
+indeterminada no se desbloquean con este mecanismo. Requieren resolver primero
+la precondición que originó el bloqueo; una prueba de que no hubo efecto no
+concede autorización.
+
+## Límites temporales y presupuestos
+
+El deadline restante del controlador se transmite al planificador cuando su
+método acepta `timeout_seconds`. Los especialistas transmiten el tiempo
+restante del paso a gateways que implementan `generate_with_timeout()`;
+`OllamaGateway` aplica el menor entre su timeout configurado y el deadline
+recibido. Los gateways de terceros que no implementen ese contrato solo reciben
+una comprobación cooperativa entre llamadas. Los handlers de herramientas
+personalizados también deben aplicar sus propios timeouts; el runtime no puede
+interrumpir de forma segura una función Python arbitraria.
+
+Los presupuestos continúan midiendo unidades distintas: planner calls,
+investigator calls, invocaciones del ejecutor, model turns y tool calls. Los
+turnos y llamadas de herramientas están limitados por especialista/paso, pero
+todavía no existe un medidor global persistente de turnos, tool calls y tokens
+compartido por planner, investigadores y todos los especialistas. No se deben
+interpretar los contadores actuales como un presupuesto unificado de tokens.
+
+## Validación semántica del checkpoint y experiencia
+
+`validate_task()` comprueba ahora la estructura anidada relevante: IDs únicos
+de pasos, dependencias ordenadas, partición entre pasos completados y pendientes,
+paso en vuelo, referencias de resultados, estructuras de supervisión, decisiones,
+fallos, mensajes y timestamps ISO con zona horaria. Una tarea marcada completed
+debe tener todo el plan completado y ningún paso pendiente.
+
+El resumen de experiencia solo clasifica una ejecución como éxito validado si
+el ledger conserva, dentro del registro de experiencia, aceptación pasada,
+estado de verificación `verified`, identidad del verificador y hash del informe
+de verificación. El hash del ledger protege la integridad del registro; no
+sustituye la validación criptográfica de la fuente externa.

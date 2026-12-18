@@ -85,8 +85,15 @@ class SupervisedStepExecutor:
         prior = task.get("results", {}).get(step_id, {})
         prior_supervision = prior.get("supervision", {}) if isinstance(prior, dict) else {}
         history = copy.deepcopy(prior_supervision.get("attempts", []))
-        if not isinstance(history, list):
+        if (not isinstance(history, list)
+                or any(not isinstance(item, dict) for item in history)):
             raise TaskSupervisorError("Persisted supervision attempts are malformed.")
+        for index, item in enumerate(history, start=1):
+            if (isinstance(item.get("attempt"), bool)
+                    or item.get("attempt") != index
+                    or item.get("executor_status") not in {"completed", "failed", "blocked"}
+                    or not isinstance(item.get("comparison"), dict)):
+                raise TaskSupervisorError("Persisted supervision attempt history is inconsistent.")
         if history and history[-1].get("terminal_success") is True:
             recovered = history[-1].get("result")
             if not isinstance(recovered, dict) or recovered.get("status") != "completed":
@@ -99,6 +106,17 @@ class SupervisedStepExecutor:
                     "acceptance": copy.deepcopy(history[-1]["comparison"]),
                     **({"verification": copy.deepcopy(history[-1]["verification"])}
                        if isinstance(history[-1].get("verification"), dict) else {}),
+                },
+            }
+        if history and history[-1].get("supervisor_terminal") is True:
+            reason = history[-1].get("block_reason", "supervisor_policy_blocked")
+            recovered = history[-1].get("result", {})
+            return {
+                **(copy.deepcopy(recovered) if isinstance(recovered, dict) else {}),
+                "status": "blocked", "reason": reason,
+                "supervision": {
+                    "status": "blocked", "attempts": history,
+                    "max_attempts": attempt_budget,
                 },
             }
         if len(history) >= attempt_budget:
@@ -139,6 +157,8 @@ class SupervisedStepExecutor:
                     "comparison": {"status": "blocked", "checks": [],
                                    "reason": result.get("reason", "executor_blocked")},
                     "result": copy.deepcopy(result), "terminal_success": False,
+                    "supervisor_terminal": True,
+                    "block_reason": result.get("reason", "executor_blocked"),
                 }
                 history.append(attempt_record)
                 if on_attempt_finished is not None:
@@ -175,6 +195,8 @@ class SupervisedStepExecutor:
                         "comparison": comparison,
                         "verification": {"status": "indeterminate", "reason": "verifier_not_configured"},
                         "result": copy.deepcopy(result), "terminal_success": False,
+                        "supervisor_terminal": True,
+                        "block_reason": "independent_verifier_not_configured",
                     }
                     history.append(attempt_record)
                     if on_attempt_finished is not None:
@@ -198,6 +220,8 @@ class SupervisedStepExecutor:
                         "comparison": comparison,
                         "verification": {"status": "indeterminate", "reason": "verifier_policy_too_weak"},
                         "result": copy.deepcopy(result), "terminal_success": False,
+                        "supervisor_terminal": True,
+                        "block_reason": "independent_verifier_policy_too_weak",
                     }
                     history.append(attempt_record)
                     if on_attempt_finished is not None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import urllib.error
 import urllib.request
 from typing import Any
@@ -22,8 +23,9 @@ class OllamaGateway:
             raise ValueError("An Ollama model name is required.")
         if not isinstance(base_url, str) or not base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must be an HTTP(S) URL.")
-        if timeout <= 0:
-            raise ValueError("timeout must be positive.")
+        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                or not math.isfinite(timeout) or timeout <= 0):
+            raise ValueError("timeout must be a positive finite number.")
         self.model = model.strip()
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -32,6 +34,19 @@ class OllamaGateway:
     def generate(self, messages: list[dict[str, Any]], *,
                  tools: list[dict[str, Any]] | None = None,
                  options: dict[str, Any] | None = None) -> ModelResponse:
+        return self.generate_with_timeout(
+            messages, tools=tools, options=options, timeout_seconds=self.timeout,
+        )
+
+    def generate_with_timeout(self, messages: list[dict[str, Any]], *,
+                              tools: list[dict[str, Any]] | None = None,
+                              options: dict[str, Any] | None = None,
+                              timeout_seconds: float) -> ModelResponse:
+        if (isinstance(timeout_seconds, bool)
+                or not isinstance(timeout_seconds, (int, float))
+                or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
+            raise ValueError("timeout_seconds must be a positive finite number.")
+        effective_timeout = min(self.timeout, float(timeout_seconds))
         if not isinstance(messages, list) or not messages:
             raise ValueError("messages must be a non-empty list.")
         payload = {"model": self.model, "messages": messages, "stream": False}
@@ -46,7 +61,7 @@ class OllamaGateway:
             method="POST",
         )
         try:
-            with self._opener(request, timeout=self.timeout) as response:
+            with self._opener(request, timeout=effective_timeout) as response:
                 body = response.read(8_000_001)
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise ModelGatewayError(f"Ollama request failed: {type(error).__name__}") from error

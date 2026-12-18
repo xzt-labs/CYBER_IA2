@@ -55,6 +55,32 @@ class ApprovalGateway:
 
 
 class AgentExecutorTests(unittest.TestCase):
+
+    def test_step_deadline_is_passed_to_timeout_aware_gateway(self):
+        class TimedGateway:
+            provider = "fake"
+            model = "timed"
+            def __init__(self):
+                self.timeouts = []
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(content="completed", provider=self.provider, model=self.model)
+            def generate_with_timeout(self, messages, *, tools=None, options=None, timeout_seconds):
+                self.timeouts.append(timeout_seconds)
+                return self.generate(messages, tools=tools, options=options)
+        gateway = TimedGateway()
+        executor = ToolEnabledAgentExecutor(
+            "researcher", gateway, ToolRuntime(ToolRegistry()),
+        )
+        result = executor.execute(
+            {"objective": "Deadline test", "scope": {}, "constraints": []},
+            {"id": "timed-step", "description": "Return a final answer",
+             "budget": {"time_limit_seconds": 5}},
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(gateway.timeouts), 1)
+        self.assertGreater(gateway.timeouts[0], 0)
+        self.assertLessEqual(gateway.timeouts[0], 5)
+
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(

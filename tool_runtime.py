@@ -6,9 +6,12 @@ code, invokes a shell, or grants ambient filesystem/network access.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
+import threading
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 _TOOL_NAME = re.compile(r"^[a-z][a-z0-9_.-]{1,127}$")
@@ -42,6 +45,37 @@ class ToolExecutionError(ToolError):
 
 
 @dataclass(frozen=True)
+class ToolApprovalGrant:
+    """One-use, argument-bound approval issued by a trusted operator service."""
+    grant_id: str
+    issuer_id: str
+    agent_id: str
+    tool_name: str
+    arguments_sha256: str
+    expires_at: str
+    signature: str
+
+    def __post_init__(self):
+        for name in ("grant_id", "issuer_id", "agent_id", "tool_name", "signature"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} is required on an approval grant.")
+        if (not isinstance(self.arguments_sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", self.arguments_sha256)):
+            raise ValueError("Approval grant arguments_sha256 must be lowercase SHA-256.")
+        if not isinstance(self.expires_at, str):
+            raise ValueError("Approval grant expires_at must be an aware ISO timestamp.")
+        try:
+            expires = datetime.fromisoformat(self.expires_at.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ValueError("Approval grant expires_at must be an aware ISO timestamp.") from error
+        if expires.tzinfo is None or expires.utcoffset() is None:
+            raise ValueError("Approval grant expires_at must include a timezone.")
+        if expires <= datetime.now(timezone.utc):
+            raise ValueError("Approval grant is expired.")
+
+
+@dataclass(frozen=True)
 class ToolSpec:
     name: str
     description: str
@@ -64,8 +98,18 @@ class ToolSpec:
             raise ValueError("Tool handler must be callable.")
         if self.risk not in {"low", "medium", "high", "critical"}:
             raise ValueError("Unsupported risk level.")
-        if not isinstance(self.input_schema, dict):
+        if not isinstance(self.input_schema, dict) or self.input_schema.get("type") != "object":
             raise ValueError("input_schema must be an object schema.")
+        if self.output_schema is not None and not isinstance(self.output_schema, dict):
+            raise ValueError("output_schema must be an object schema.")
+        if not isinstance(self.allowed_agents, (set, frozenset, tuple, list)):
+            raise ValueError("allowed_agents must be a collection of agent IDs.")
+        if any(not isinstance(agent, str) or not agent.strip() for agent in self.allowed_agents):
+            raise ValueError("allowed_agents must contain non-empty agent IDs.")
+        if not isinstance(self.enabled, bool) or not isinstance(self.approval_required, bool):
+            raise ValueError("enabled and approval_required must be booleans.")
+        if not isinstance(self.approval_reason, str) or not isinstance(self.source, str):
+            raise ValueError("approval_reason and source must be strings.")
 
 
 def _matches_type(value: Any, expected: str) -> bool:
@@ -179,25 +223,60 @@ class ToolRegistry:
 class ToolRuntime:
     """Policy enforcement and handler dispatch for a single tool registry."""
 
-    def __init__(self, registry: ToolRegistry, *, max_result_bytes: int = 1_000_000):
-        if max_result_bytes < 1:
-            raise ValueError("max_result_bytes must be positive.")
+    def __init__(self, registry: ToolRegistry, *, max_result_bytes: int = 1_000_000,
+                 approval_verifier: Callable[[ToolApprovalGrant], bool] | None = None):
+        if (isinstance(max_result_bytes, bool) or not isinstance(max_result_bytes, int)
+                or max_result_bytes < 1):
+            raise ValueError("max_result_bytes must be a positive integer.")
+        if approval_verifier is not None and not callable(approval_verifier):
+            raise ValueError("approval_verifier must be callable.")
         self.registry = registry
         self.max_result_bytes = max_result_bytes
+        self.approval_verifier = approval_verifier
+        self._used_approval_grants: set[str] = set()
+        self._approval_lock = threading.Lock()
 
     def invoke(self, agent_id: str, name: str, arguments: dict[str, Any], *,
-               approval_granted: bool = False) -> Any:
+               approval_grant: ToolApprovalGrant | None = None) -> Any:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ToolPermissionError("A designated agent_id is required.")
-        if not isinstance(approval_granted, bool):
-            raise ToolPermissionError("approval_granted must be an explicit boolean.")
         spec = self.registry.get(name)
         if not spec.enabled:
             raise ToolPermissionError(f"Tool is disabled: {name}")
         if spec.allowed_agents and agent_id not in spec.allowed_agents:
             raise ToolPermissionError(f"Agent {agent_id} is not authorized for {name}.")
-        if spec.approval_required and not approval_granted:
-            raise ToolApprovalRequired(name, spec.approval_reason or "policy requires approval")
+        if spec.approval_required:
+            if not isinstance(approval_grant, ToolApprovalGrant):
+                raise ToolApprovalRequired(name, spec.approval_reason or "signed operator approval required")
+            try:
+                canonical_arguments = json.dumps(
+                    arguments, sort_keys=True, ensure_ascii=False,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")
+            except (TypeError, ValueError) as error:
+                raise ToolInputError("Tool arguments must be finite JSON data.") from error
+            expected_hash = hashlib.sha256(canonical_arguments).hexdigest()
+            if (approval_grant.agent_id != agent_id
+                    or approval_grant.tool_name != name
+                    or approval_grant.arguments_sha256 != expected_hash):
+                raise ToolPermissionError("Approval grant is not bound to this agent, tool and arguments.")
+            expires = datetime.fromisoformat(approval_grant.expires_at.replace("Z", "+00:00"))
+            if expires <= datetime.now(timezone.utc):
+                raise ToolPermissionError("Approval grant expired before execution.")
+            if self.approval_verifier is None:
+                raise ToolApprovalRequired(name, "no trusted approval verifier is configured")
+            with self._approval_lock:
+                if approval_grant.grant_id in self._used_approval_grants:
+                    raise ToolPermissionError("Approval grant has already been consumed in this runtime.")
+                try:
+                    verified = self.approval_verifier(approval_grant)
+                except Exception as error:
+                    raise ToolPermissionError("Approval grant verification failed.") from error
+                if verified is not True:
+                    raise ToolPermissionError("Approval grant signature, expiry, revocation or replay check failed.")
+                self._used_approval_grants.add(approval_grant.grant_id)
+        elif approval_grant is not None:
+            raise ToolPermissionError("An approval grant was supplied for a tool that does not require it.")
         validate_json_schema(arguments, spec.input_schema)
         try:
             result = spec.handler(copy.deepcopy(arguments))
@@ -215,6 +294,6 @@ class ToolRuntime:
 
 __all__ = [
     "ToolSpec", "ToolRegistry", "ToolRuntime", "ToolError", "ToolNotFoundError",
-    "ToolPermissionError", "ToolApprovalRequired", "ToolInputError",
+    "ToolPermissionError", "ToolApprovalRequired", "ToolApprovalGrant", "ToolInputError",
     "ToolExecutionError", "validate_json_schema",
 ]

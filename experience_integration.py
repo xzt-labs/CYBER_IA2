@@ -79,6 +79,10 @@ def record_iteration_experience(*, ledger, task, steps, result, iteration: int) 
                 {"passed": check.get("passed") is True, "check": check}
                 for check in checks if isinstance(check, dict)
             ],
+            "acceptance_status": acceptance.get("status"),
+            "verification_status": verification.get("status"),
+            "verifier_id": verification.get("verifier_id"),
+            "verification_report_sha256": verification.get("report_sha256"),
             "failure_class": str(reason or "not_verified"),
             "iteration": iteration,
         }
@@ -93,6 +97,8 @@ def record_iteration_experience(*, ledger, task, steps, result, iteration: int) 
                 "supervision_status": supervision.get("status"),
                 "verification_status": verification.get("status"),
                 "acceptance_status": acceptance.get("status"),
+                "verifier_id": verification.get("verifier_id"),
+                "verification_report_sha256": verification.get("report_sha256"),
             },
             duration_ms=0,
             model=str(step_result.get("model", "unknown")),

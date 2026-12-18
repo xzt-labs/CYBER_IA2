@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import json
 import math
 import time
@@ -152,6 +153,245 @@ class AutonomousTaskController:
             _resume_state=state,
         )
 
+    def reconcile_investigation(self, task_id: str, resolver) -> dict[str, Any]:
+        """Resolve an interrupted investigator call without blind callback replay.
+
+        The resolver is a trusted adapter that binds its proof to the persisted
+        intent ID and input hash. It may confirm a completed result, confirm that
+        the call never started, or report an unknown outcome.
+        """
+        resolver_id = getattr(resolver, "resolver_id", None)
+        if not isinstance(resolver_id, str) or not resolver_id.strip() or not callable(resolver):
+            raise AutonomousControllerError("A callable resolver with a stable resolver_id is required.")
+        try:
+            state = load_controller_checkpoint(task_id, root=self.checkpoint_root)
+        except AutonomousControllerCheckpointError as error:
+            raise AutonomousControllerError("Controller checkpoint is missing or invalid.") from error
+        if state.get("status") != "running" or state.get("phase") != "investigating":
+            raise AutonomousControllerError("Controller is not waiting for investigation reconciliation.")
+        intent = state.get("investigation_intent")
+        if not isinstance(intent, dict):
+            raise AutonomousControllerError("Investigation intent is missing or malformed.")
+        intent_id = intent.get("id")
+        input_data = intent.get("input")
+        input_sha256 = intent.get("input_sha256")
+        if (not isinstance(intent_id, str) or not intent_id
+                or not isinstance(input_data, dict)
+                or _fingerprint(input_data) != input_sha256):
+            raise AutonomousControllerError("Persisted investigation intent cannot be validated.")
+        try:
+            proof = resolver(task_id, copy.deepcopy(intent))
+        except Exception as error:
+            raise AutonomousControllerError(
+                "Investigation resolver failed; the original investigation will not be replayed."
+            ) from error
+        if (not isinstance(proof, dict) or proof.get("verified") is not True
+                or proof.get("intent_id") != intent_id
+                or proof.get("input_sha256") != input_sha256
+                or proof.get("resolver_id") != resolver_id
+                or proof.get("outcome") not in {
+                    "confirmed_completed", "confirmed_not_started", "unknown"
+                }
+                or not isinstance(proof.get("evidence"), dict)
+                or not proof["evidence"]):
+            raise AutonomousControllerError("Investigation reconciliation proof is invalid or unbound.")
+
+        outcome = proof["outcome"]
+        if outcome == "unknown":
+            state["status"] = "blocked"
+            state["phase"] = "terminal"
+            state["stop_reason"] = "investigation_outcome_unknown"
+            state["investigation_intent"]["status"] = "reconciliation_unknown"
+            state["investigation_intent"]["reconciliation"] = {
+                "resolver_id": resolver_id, "evidence": copy.deepcopy(proof["evidence"]),
+            }
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            return state
+
+        if outcome == "confirmed_completed":
+            findings = proof.get("findings")
+            if not isinstance(findings, (dict, list)) or not findings:
+                raise AutonomousControllerError(
+                    "A completed investigation proof must contain non-empty findings."
+                )
+            investigation = {
+                "findings": copy.deepcopy(findings),
+                "reconciled": True, "intent_id": intent_id,
+                "resolver_id": resolver_id, "evidence": copy.deepcopy(proof["evidence"]),
+            }
+        else:
+            # A trusted resolver proved that the previous call never began.
+            # Persist the same correlation ID before safely invoking it now.
+            state["investigation_intent"]["status"] = "started"
+            state["investigation_intent"]["reconciled_not_started_by"] = resolver_id
+            state["investigation_intent"]["reconciliation_evidence"] = copy.deepcopy(proof["evidence"])
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            try:
+                investigation = self.investigator(copy.deepcopy(input_data))
+            except Exception as error:
+                raise AutonomousControllerError(
+                    "Investigator failed after confirmed-not-started reconciliation; resolve the same intent again."
+                ) from error
+            if not isinstance(investigation, dict) or not investigation.get("findings"):
+                state["status"] = "blocked"
+                state["phase"] = "terminal"
+                state["stop_reason"] = "investigation_produced_no_findings"
+                save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+                return state
+
+        state["investigations"].append(investigation)
+        previous_context = dict(state.get("previous_context", {}))
+        previous_context["latest_investigation"] = investigation
+        if state.get("iterations"):
+            previous_context["latest_failure"] = state["iterations"][-1]
+        state["previous_context"] = previous_context
+        state["investigation_intent"] = None
+        state["phase"] = "ready"
+        save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+        return self.run(
+            task_id, state["objective"], scope=state.get("scope"),
+            constraints=state.get("constraints"), context=state.get("base_context"),
+            _resume_state=state,
+        )
+
+    def _recover_retryable_blocked_child(self, task_id: str, state: dict[str, Any],
+                                         task: dict[str, Any]) -> dict[str, Any]:
+        """Continue the outer loop after a fully recorded supervisor retry exhaustion."""
+        child_id = state.get("active_task_id")
+        iteration = state.get("iteration")
+        expected_config = {
+            "max_iterations": self.max_iterations, "max_actions": self.max_actions,
+            "max_wall_seconds": self.max_wall_seconds, "max_attempts": self.max_attempts,
+            "max_planner_calls": self.max_planner_calls,
+            "max_investigation_calls": self.max_investigation_calls,
+        }
+        if (state.get("task_id") != task_id or state.get("config") != expected_config
+                or isinstance(iteration, bool) or not isinstance(iteration, int) or iteration < 1
+                or not isinstance(state.get("task_ids"), list)
+                or state["task_ids"].count(child_id) != 1
+                or not isinstance(state.get("seen_plan_fingerprints"), list)):
+            raise AutonomousControllerError("Outer controller checkpoint bindings are inconsistent.")
+        context = task.get("context", {})
+        if (task.get("inflight_step") is not None
+                or task.get("status") != "blocked"
+                or not _retry_exhaustion_is_investigable(task)
+                or task.get("task_id") != child_id
+                or task.get("objective") != state.get("objective")
+                or task.get("scope") != (state.get("scope") if state.get("scope") is not None else {})
+                or task.get("constraints") != (state.get("constraints") if state.get("constraints") is not None else [])
+                or not isinstance(context, dict)
+                or context.get("autonomous_parent_task_id") != task_id
+                or context.get("autonomous_iteration") != iteration):
+            raise AutonomousControllerError(
+                "Blocked child is not a fully recorded retry-exhaustion boundary; reconcile it explicitly."
+            )
+        plan = task.get("plan")
+        if not isinstance(plan, list) or not plan:
+            raise AutonomousControllerError("Retry-exhausted child has no valid plan.")
+        plan_sha256 = _fingerprint(plan)
+        if (context.get("plan_sha256") != plan_sha256
+                or plan_sha256 not in state.get("seen_plan_fingerprints", [])):
+            raise AutonomousControllerError("Retry-exhausted child plan binding is inconsistent.")
+        attempts_count = 0
+        for result in task.get("results", {}).values():
+            if not isinstance(result, dict):
+                raise AutonomousControllerError("Retry-exhausted child results are malformed.")
+            supervision = result.get("supervision", {})
+            attempts = supervision.get("attempts", []) if isinstance(supervision, dict) else []
+            if (not isinstance(attempts, list)
+                    or any(not isinstance(item, dict) for item in attempts)
+                    or (isinstance(supervision, dict)
+                        and supervision.get("active_attempt") is not None)):
+                raise AutonomousControllerError("Retry-exhausted child has an uncertain attempt.")
+            for index, attempt in enumerate(attempts, start=1):
+                if (isinstance(attempt.get("attempt"), bool)
+                        or attempt.get("attempt") != index
+                        or attempt.get("executor_status") not in {"completed", "failed"}
+                        or not isinstance(attempt.get("comparison"), dict)):
+                    raise AutonomousControllerError("Retry-exhausted child attempt history is inconsistent.")
+            attempts_count += len(attempts)
+        baseline = state.get("action_count")
+        if (isinstance(baseline, bool) or not isinstance(baseline, int)
+                or baseline < 0 or baseline + attempts_count > self.max_actions):
+            raise AutonomousControllerError("Retry-exhausted child exceeds the global attempt budget.")
+        state["action_count"] = baseline + attempts_count
+        state["executor_attempt_count"] = state["action_count"]
+        iteration_record = {
+            "iteration": iteration, "task_id": child_id, "status": task["status"],
+            "completed_steps": list(task.get("completed_steps", [])),
+            "pending_steps": list(task.get("pending_steps", [])),
+            "failures": copy.deepcopy(task.get("failures", [])),
+            "results": copy.deepcopy(task.get("results", {})),
+            "plan_sha256": plan_sha256,
+        }
+        state["iterations"].append(iteration_record)
+        state["active_task_id"] = None
+        if self.ledger is not None:
+            try:
+                record_iteration_experience(
+                    ledger=self.ledger, task=task, steps=plan,
+                    result=task, iteration=iteration,
+                )
+            except Exception as error:
+                raise AutonomousControllerError("Could not persist retry-exhaustion experience.") from error
+        if (state["action_count"] >= self.max_actions
+                or iteration >= self.max_iterations
+                or state.get("investigation_call_count", 0) >= self.max_investigation_calls):
+            state["status"] = "exhausted"
+            state["phase"] = "terminal"
+            state["stop_reason"] = (
+                "action_limit" if state["action_count"] >= self.max_actions
+                else "iteration_limit" if iteration >= self.max_iterations
+                else "investigation_call_limit"
+            )
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            return state
+
+        investigation_input = {
+            "task_id": task_id, "objective": state["objective"],
+            "failed_iteration": iteration_record,
+            "prior_investigations": state["investigations"],
+            "remaining_actions": self.max_actions - state["action_count"],
+        }
+        state["investigation_call_count"] += 1
+        investigation_id = _fingerprint({
+            "task_id": task_id, "iteration": iteration,
+            "child_task_id": child_id, "input": investigation_input,
+        })
+        state["investigation_intent"] = {
+            "id": investigation_id, "iteration": iteration,
+            "child_task_id": child_id,
+            "input_sha256": _fingerprint(investigation_input),
+            "input": copy.deepcopy(investigation_input), "status": "started",
+        }
+        state["phase"] = "investigating"
+        save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+        started = time.monotonic()
+        investigation = self.investigator(copy.deepcopy(investigation_input))
+        if not isinstance(investigation, dict) or not investigation.get("findings"):
+            state["status"] = "blocked"
+            state["phase"] = "terminal"
+            state["stop_reason"] = "investigation_produced_no_findings"
+            state["investigation_intent"]["status"] = "returned_without_findings"
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            return state
+        state["investigations"].append(investigation)
+        previous_context = dict(state.get("previous_context", {}))
+        previous_context.update({
+            "latest_investigation": investigation,
+            "latest_failure": iteration_record,
+        })
+        state["previous_context"] = previous_context
+        state["investigation_intent"] = None
+        state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started
+        state["phase"] = "ready"
+        save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+        return self.run(
+            task_id, state["objective"], scope=state.get("scope"),
+            constraints=state.get("constraints"), context=state.get("base_context"),
+            _resume_state=state,
+        )
+
     def _resume_executing_iteration(self, task_id: str, state: dict[str, Any]) -> dict[str, Any]:
         """Resume a child only at a durable boundary between supervisor attempts."""
         child_id = state.get("active_task_id")
@@ -166,6 +406,10 @@ class AutonomousTaskController:
         child = restored["task"]
         if child.get("status") == "completed":
             return self._adopt_committed_iteration(task_id, state)
+        if (child.get("status") == "blocked"
+                and child.get("inflight_step") is None
+                and _retry_exhaustion_is_investigable(child)):
+            return self._recover_retryable_blocked_child(task_id, state, child)
         if child.get("status") == "failed":
             raise AutonomousControllerError(
                 "Child task is terminal (failed); reconcile its recorded result explicitly."
@@ -173,7 +417,9 @@ class AutonomousTaskController:
         if child.get("status") == "blocked":
             reconciled = any(
                 isinstance(item, dict)
-                and item.get("type") == "inflight_reconciliation"
+                and item.get("type") in {
+                    "inflight_reconciliation", "terminal_task_reconciliation"
+                }
                 and item.get("outcome") in {"confirmed_not_applied", "confirmed_applied"}
                 for item in child.get("decisions", [])
             )
@@ -201,8 +447,15 @@ class AutonomousTaskController:
                 raise AutonomousControllerError("Child result history is malformed.")
             supervision = partial.get("supervision", {})
             attempts = supervision.get("attempts", []) if isinstance(supervision, dict) else []
-            if not isinstance(attempts, list):
+            if (not isinstance(attempts, list)
+                    or any(not isinstance(item, dict) for item in attempts)):
                 raise AutonomousControllerError("Persisted supervisor attempt history is malformed.")
+            for index, attempt in enumerate(attempts, start=1):
+                if (isinstance(attempt.get("attempt"), bool)
+                        or attempt.get("attempt") != index
+                        or attempt.get("executor_status") not in {"completed", "failed", "blocked"}
+                        or not isinstance(attempt.get("comparison"), dict)):
+                    raise AutonomousControllerError("Persisted supervisor attempt history is inconsistent.")
             attempt_count += len(attempts)
         baseline = state.get("action_count")
         if (isinstance(baseline, bool) or not isinstance(baseline, int)
@@ -231,6 +484,9 @@ class AutonomousTaskController:
         if result.get("status") == "completed":
             state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + elapsed
             return self._adopt_committed_iteration(task_id, state)
+        if result.get("status") == "blocked" and _retry_exhaustion_is_investigable(result):
+            state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + elapsed
+            return self._recover_retryable_blocked_child(task_id, state, result)
         state["action_count"] = budgeted.attempts
         state["executor_attempt_count"] = budgeted.attempts
         state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + elapsed
@@ -411,25 +667,14 @@ class AutonomousTaskController:
         # checkpoint cannot duplicate those events on the next adoption attempt.
         if self.ledger is not None:
             try:
-                existing = self.ledger.history(
-                    namespace="cyber_ia2.experience.autonomous", limit=1000,
+                # Deterministic event IDs are enforced transactionally by the
+                # ledger. Re-appending all steps is safe, independent of history
+                # window size and concurrent recovery attempts.
+                record_iteration_experience(
+                    ledger=self.ledger, task=task, steps=plan,
+                    result={"status": "completed", "results": task["results"]},
+                    iteration=iteration,
                 )
-                recorded_ids = {
-                    event.get("metadata", {}).get("experience", {}).get("task_id")
-                    for event in existing
-                    if isinstance(event.get("metadata"), dict)
-                    and isinstance(event.get("metadata", {}).get("experience"), dict)
-                }
-                missing_steps = [
-                    step for step in plan
-                    if f"{child_id}.experience.{step['id']}" not in recorded_ids
-                ]
-                if missing_steps:
-                    record_iteration_experience(
-                        ledger=self.ledger, task=task, steps=missing_steps,
-                        result={"status": "completed", "results": task["results"]},
-                        iteration=iteration,
-                    )
             except Exception as error:
                 raise AutonomousControllerError(
                     "Could not reconcile experience events for the adopted iteration."
@@ -546,20 +791,30 @@ class AutonomousTaskController:
             iteration_number = state["iteration"] + 1
             state["planner_call_count"] += 1
             persist("planning")
-            plan = self.planner.create_plan(
-                objective.strip(),
-                context={
-                    **previous_context,
-                    "autonomous_iteration": iteration_number,
-                    "prior_iterations": state["iterations"],
-                    "investigations": state["investigations"],
-                    "instruction": (
-                        "Treat prior failures as evidence. Reassess knowledge and "
-                        "skills, research missing information only through configured "
-                        "authorized adapters, and propose a materially improved plan."
-                    ),
-                },
-            )
+            planning_context = {
+                **previous_context,
+                "autonomous_iteration": iteration_number,
+                "prior_iterations": state["iterations"],
+                "investigations": state["investigations"],
+                "instruction": (
+                    "Treat prior failures as evidence. Reassess knowledge and "
+                    "skills, research missing information only through configured "
+                    "authorized adapters, and propose a materially improved plan."
+                ),
+            }
+            create_plan = self.planner.create_plan
+            if "timeout_seconds" in inspect.signature(create_plan).parameters:
+                elapsed_now = float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started
+                remaining_wall = self.max_wall_seconds - elapsed_now
+                if remaining_wall <= 0:
+                    state.update(status="exhausted", stop_reason="wall_clock_limit")
+                    return finish()
+                plan = create_plan(
+                    objective.strip(), context=planning_context,
+                    timeout_seconds=remaining_wall,
+                )
+            else:
+                plan = create_plan(objective.strip(), context=planning_context)
             steps = self.planner.to_task_steps(plan)
             if not isinstance(steps, list) or not steps:
                 state.update(status="blocked", stop_reason="planner_returned_no_steps")
@@ -676,6 +931,7 @@ class AutonomousTaskController:
                 "iteration": iteration_number,
                 "child_task_id": iteration_task_id,
                 "input_sha256": _fingerprint(investigation_input),
+                "input": copy.deepcopy(investigation_input),
                 "status": "started",
             }
             # Commit intent before invoking a callback that may perform external

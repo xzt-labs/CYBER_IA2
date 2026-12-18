@@ -2,6 +2,8 @@
 import subprocess
 import sys
 import unittest
+import hashlib
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from agent_executor import ToolEnabledAgentExecutor
@@ -13,7 +15,7 @@ from network_diagnostics import (
     SNAPSHOT_COMMANDS,
     register_network_diagnostic_tools,
 )
-from tool_runtime import ToolApprovalRequired, ToolPermissionError, ToolRegistry, ToolRuntime
+from tool_runtime import ToolApprovalGrant, ToolApprovalRequired, ToolPermissionError, ToolRegistry, ToolRuntime
 
 
 class FakeCompleted:
@@ -22,6 +24,16 @@ class FakeCompleted:
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
+
+
+def _connectivity_grant():
+    return ToolApprovalGrant(
+        grant_id="network-connectivity-fixture", issuer_id="test-operator",
+        agent_id="network-auditor", tool_name="network.connectivity",
+        arguments_sha256=hashlib.sha256(b"{}").hexdigest(),
+        expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+        signature="fixture-signed-approval",
+    )
 
 
 class NetworkDiagnosticTests(unittest.TestCase):
@@ -93,13 +105,13 @@ class NetworkDiagnosticTests(unittest.TestCase):
         register_network_diagnostic_tools(
             registry, {"network-auditor"}, include_external_probes=True, runner=runner
         )
-        runtime = ToolRuntime(registry)
+        runtime = ToolRuntime(registry, approval_verifier=lambda grant: grant.signature == "fixture-signed-approval")
         with self.assertRaises(ToolApprovalRequired):
             runtime.invoke("network-auditor", "network.connectivity", {})
         self.assertEqual(calls, [])
 
         result = runtime.invoke(
-            "network-auditor", "network.connectivity", {}, approval_granted=True
+            "network-auditor", "network.connectivity", {}, approval_grant=_connectivity_grant()
         )
         self.assertEqual(result["scope"], "fixed_external_targets_only")
         self.assertIn(["ping", "-c", "3", "-W", "2", "192.0.2.1"], calls)
@@ -121,8 +133,9 @@ class NetworkDiagnosticTests(unittest.TestCase):
         register_network_diagnostic_tools(
             registry, {"network-auditor"}, include_external_probes=True, runner=runner
         )
-        result = ToolRuntime(registry).invoke(
-            "network-auditor", "network.connectivity", {}, approval_granted=True
+        runtime = ToolRuntime(registry, approval_verifier=lambda grant: grant.signature == "fixture-signed-approval")
+        result = runtime.invoke(
+            "network-auditor", "network.connectivity", {}, approval_grant=_connectivity_grant()
         )
         self.assertEqual(result["checks"]["gateway_ping"]["status"], "skipped")
         self.assertNotIn(["ping", "-c", "3", "-W", "2", "--bad-option"], calls)

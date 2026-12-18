@@ -39,6 +39,35 @@ class ExperienceRecorderTests(unittest.TestCase):
         self.assertEqual(stored["metadata"]["experience"]["playbook_id"], "TEST-DEBUG")
         self.assertEqual(stored["event_id"], event["event_id"])
 
+    def test_repeated_experience_task_id_is_transactionally_idempotent(self):
+        first = record_task_event(
+            namespace="testing", task="Reproducir un fallo", status="completed",
+            tool="pytest", experience=self.experience, evidence={"result": "passed"},
+            duration_ms=10, ledger=self.ledger,
+        )
+        second = record_task_event(
+            namespace="testing", task="Reproducir un fallo", status="completed",
+            tool="pytest", experience=self.experience, evidence={"result": "passed"},
+            duration_ms=10, ledger=self.ledger,
+        )
+        self.assertEqual(first["event_id"], second["event_id"])
+        self.assertEqual(len(self.ledger.history(namespace="testing")), 1)
+
+    def test_repeated_experience_id_with_changed_content_is_rejected(self):
+        record_task_event(
+            namespace="testing", task="Reproducir un fallo", status="completed",
+            tool="pytest", experience=self.experience, evidence={"result": "passed"},
+            duration_ms=10, ledger=self.ledger,
+        )
+        changed = dict(self.experience, goal="Changed meaning for same identity")
+        from execution_ledger import LedgerError
+        with self.assertRaises(LedgerError):
+            record_task_event(
+                namespace="testing", task="Reproducir un fallo", status="completed",
+                tool="pytest", experience=changed, evidence={"result": "passed"},
+                duration_ms=10, ledger=self.ledger,
+            )
+
     def test_rejects_invalid_step_status(self):
         bad = dict(self.experience)
         bad["steps_attempted"] = [{"step": "reproducir", "status": "magic"}]

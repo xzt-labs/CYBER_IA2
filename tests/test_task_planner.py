@@ -69,6 +69,19 @@ class TaskPlannerTests(unittest.TestCase):
         self.assertEqual(steps[0]["budget"]["max_tool_calls"], 5)
         self.assertEqual(steps[0]["verification"], {"required": True, "min_independent_sources": 2})
 
+
+    def test_passes_remaining_wall_deadline_to_timeout_aware_gateway(self):
+        class TimedGateway(FakeGateway):
+            def generate_with_timeout(self, messages, *, tools=None, options=None, timeout_seconds):
+                self.calls.append({"messages": messages, "tools": tools,
+                                   "timeout_seconds": timeout_seconds})
+                return self.response
+        plan = sample_plan()
+        gateway = TimedGateway(ModelResponse(content=json.dumps(plan)))
+        planner = TaskPlanner(gateway, available_tools={"workspace.read_text"})
+        planner.create_plan(plan["objective"], timeout_seconds=3.25)
+        self.assertEqual(gateway.calls[0]["timeout_seconds"], 3.25)
+
     def test_rejects_planner_tool_calls(self):
         gateway = FakeGateway(ModelResponse(
             content=json.dumps(sample_plan()),

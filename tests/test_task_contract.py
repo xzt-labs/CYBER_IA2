@@ -33,7 +33,7 @@ class TaskContractTests(unittest.TestCase):
         task["decisions"] = [{"decision": "Use provider-neutral contract"}]
         task["evidence_refs"] = [{"kind": "test", "id": "ci-run-1"}]
         task["artifacts"] = [{"path": "docs/design.md", "sha256": "a" * 64}]
-        task["results"] = {"last_result": "inspection pending"}
+        task["results"] = {"inspect": {"status": "in_progress", "output": "inspection pending"}}
         return task
 
     def test_create_and_validate_versioned_contract(self):
@@ -55,6 +55,25 @@ class TaskContractTests(unittest.TestCase):
         with self.assertRaises(TaskContractError):
             validate_task(task)
 
+
+    def test_rejects_malformed_nested_checkpoint_state(self):
+        task = self.task()
+        task["results"]["inspect"] = "not-an-object"
+        with self.assertRaises(TaskContractError):
+            validate_task(task)
+        task = self.task()
+        task["pending_steps"] = ["unknown-step"]
+        with self.assertRaises(TaskContractError):
+            validate_task(task)
+        task = self.task()
+        task["messages"] = ["not-a-message-object"]
+        with self.assertRaises(TaskContractError):
+            validate_task(task)
+        task = self.task()
+        task["created_at"] = "not-a-timestamp"
+        with self.assertRaises(TaskContractError):
+            validate_task(task)
+
     def test_task_id_traversal_rejected(self):
         with self.assertRaises(TaskContractError):
             create_task("../escape", "objective")
@@ -64,6 +83,9 @@ class TaskContractTests(unittest.TestCase):
         running = transition_task(task, "running", reason="start")
         blocked = transition_task(running, "blocked", reason="awaiting input")
         resumed = transition_task(blocked, "running")
+        resumed = update_task(
+            resumed, pending_steps=[], completed_steps=["inspect", "test"]
+        )
         completed = transition_task(resumed, "completed")
         self.assertEqual(completed["status"], "completed")
         with self.assertRaises(TaskContractError):
@@ -73,7 +95,7 @@ class TaskContractTests(unittest.TestCase):
 
     def test_update_is_revisioned_and_protects_identity(self):
         task = self.task()
-        updated = update_task(task, pending_steps=["test"])
+        updated = update_task(task, pending_steps=["test"], completed_steps=["inspect"])
         self.assertEqual(updated["revision"], task["revision"] + 1)
         self.assertEqual(updated["pending_steps"], ["test"])
         with self.assertRaises(TaskContractError):
