@@ -54,3 +54,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_network_diagnostics.py' -v
       - name: Deterministic task supervisor tests
         run: python -m unittest discover -s tests -p 'test_task_supervisor.py' -v
+      - name: Task planner contract tests
+        run: python -m unittest discover -s tests -p 'test_task_planner.py' -v
