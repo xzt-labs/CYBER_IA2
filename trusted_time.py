@@ -240,3 +240,34 @@ class TrustedTimeVerifier:
             raise
         except Exception as error:
             raise TrustedTimeError("Trusted time authority or sequence store failed closed.") from error
+
+
+class TrustedTimeClock:
+    """Callable adapter that obtains and validates a fresh trusted-time sample."""
+
+    def __init__(self, verifier: TrustedTimeVerifier):
+        now = getattr(verifier, "now", None)
+        if not callable(now):
+            raise TrustedTimeError(
+                "A TrustedTimeVerifier with a callable now() method is required."
+            )
+        self._now = now
+
+    def __call__(self) -> datetime:
+        value = self._now()
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise TrustedTimeError(
+                "Trusted time verifier returned a non-aware datetime."
+            )
+        return value.astimezone(timezone.utc)
+
+
+__all__ = [
+    "TRUSTED_TIME_SAMPLE_SCHEMA",
+    "TRUSTED_TIME_GENESIS_FINGERPRINT",
+    "TrustedTimeClock",
+    "TrustedTimeError",
+    "TrustedTimeVerifier",
+    "sign_trusted_time_sample",
+    "trusted_time_sample_bytes",
+]
