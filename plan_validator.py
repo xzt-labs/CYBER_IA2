@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
+from audit_skill_registry import AuditSkillRegistry, AuditSkillRegistryError
 from plan_contract import PlanContractError, validate_plan_shape
 from result_comparator import ResultComparisonError, validate_acceptance
 from skill_registry import SkillRegistry, SkillRegistryError
@@ -13,12 +14,19 @@ class PlanValidationError(ValueError):
     """Planner output violates a deterministic policy or catalog constraint."""
 
 
-def load_skill_catalog(path: str | Path | None = None) -> dict[str, dict]:
-    """Read the existing playbook catalog through the unified skill registry."""
+def load_skill_catalog(path: str | Path | None = None, *,
+                      audit_skill_root: str | Path | None = None) -> dict[str, dict]:
+    """Merge existing playbook templates with explicitly activated audit skills."""
     try:
-        return SkillRegistry(path).as_catalog()
-    except SkillRegistryError as error:
+        catalog = SkillRegistry(path).as_catalog()
+        audit_catalog = AuditSkillRegistry(audit_skill_root).as_active_catalog()
+    except (SkillRegistryError, AuditSkillRegistryError) as error:
         raise PlanValidationError("Unable to load the skill catalog.") from error
+    collisions = set(catalog) & set(audit_catalog)
+    if collisions:
+        raise PlanValidationError(f"Duplicate skill identifiers across catalogs: {sorted(collisions)}.")
+    catalog.update(audit_catalog)
+    return catalog
 
 
 def validate_plan(
@@ -45,6 +53,8 @@ def validate_plan(
             raise PlanValidationError("Planner changed the requested objective.")
 
     catalog = skill_catalog if skill_catalog is not None else load_skill_catalog()
+    if not isinstance(catalog, dict):
+        raise PlanValidationError("skill_catalog must be an object.")
     known_skills = set(catalog)
     declared_skills = set(checked["knowledge_assessment"]["available_skills"])
     unknown_declared = declared_skills - known_skills
@@ -56,12 +66,13 @@ def validate_plan(
         raise PlanValidationError("available_tools contains an invalid name.")
 
     for step in checked["subtasks"]:
-        unknown_skills = set(step["skill_ids"]) - known_skills
+        selected = set(step["skill_ids"])
+        unknown_skills = selected - known_skills
         if unknown_skills:
             raise PlanValidationError(
                 f"{step['id']} references unknown skills: {sorted(unknown_skills)}."
             )
-        if not set(step["skill_ids"]).issubset(declared_skills):
+        if not selected.issubset(declared_skills):
             raise PlanValidationError(
                 f"{step['id']} uses skills absent from knowledge_assessment.available_skills."
             )
@@ -71,6 +82,17 @@ def validate_plan(
                 raise PlanValidationError(
                     f"{step['id']} requests tools unavailable to this agent: {sorted(unknown_tools)}."
                 )
+        required_skill_tools = set()
+        for skill_id in selected:
+            skill = catalog[skill_id]
+            if not isinstance(skill, dict):
+                raise PlanValidationError(f"Catalog entry {skill_id} is malformed.")
+            required_skill_tools.update(skill.get("allowed_tools", []))
+        missing_skill_tools = required_skill_tools - set(step["allowed_tools"])
+        if missing_skill_tools:
+            raise PlanValidationError(
+                f"{step['id']} omits tools declared by selected skills: {sorted(missing_skill_tools)}."
+            )
         try:
             validate_acceptance(step["acceptance"])
         except ResultComparisonError as error:
