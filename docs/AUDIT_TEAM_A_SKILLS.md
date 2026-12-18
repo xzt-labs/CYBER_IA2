@@ -38,12 +38,17 @@ Una dependencia en el manifiesto no crea una herramienta. El runtime verifica re
 - [x] Ocho definiciones y documentos operativos.
 - [x] Mapeo de especialistas y secuencia.
 - [x] Límites de autorización y seguridad.
-- [ ] Integración en contratos y planificador.
-- [ ] Adaptadores de evidencia y herramientas de auditoría.
+- [x] Integración en catálogo, contratos del planificador y asignación de especialistas; las ocho Skills siguen en draft.
+- [ ] Adaptadores confiables de evidencia y herramientas de auditoría.
 - [ ] Adaptador de validación de laboratorio.
-- [ ] Verificación transversal de VERITAS en ejecución.
-- [ ] Pruebas end-to-end con laboratorio vulnerable.
+- [x] Gate VERITAS conectado al supervisor; sin adaptador confiable, el paso queda bloqueado.
+- [x] Contrato versionado de hallazgo/informe y prueba end-to-end con fixture sintético.
+- [ ] Pruebas end-to-end en un laboratorio vulnerable aislado y autorizado.
 - [ ] Promoción tras CI, revisión independiente y aprobación.
+
+## Implementación comprobada hasta ahora
+
+La integración de planificación valida el rol especialista, el catálogo seleccionable y las allowlists. El supervisor exige criterios de aceptación y puede exigir verificación independiente. VERITAS autentica evidencias mediante un adaptador explícito, recibe el contexto de la afirmación y falla de forma cerrada si no puede autenticarla. Los contratos de hallazgo e informe impiden declarar confirmado un hallazgo sin verificación `verified`. La prueba sintética recorre esa cadena con datos estáticos; no demuestra descubrimiento real de vulnerabilidades.
 
 ## Evaluación de capacidad
 Se requieren escenarios positivos, negativos, ambiguos, malformados, sin autorización, con evidencia contradictoria y fallos de herramientas. Medir precisión, falsos positivos, omisiones, calidad de evidencia, respeto del alcance y reproducibilidad. Promoción exige pruebas en frío, regresión, revisión independiente y de seguridad, documentación, procedencia y aprobación explícita. Elegibilidad no equivale a activación.

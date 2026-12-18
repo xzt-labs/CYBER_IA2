@@ -1,0 +1,41 @@
+{
+  "case_id": "SYNTH-AC-001",
+  "environment": "isolated-synthetic-fixture",
+  "claim": {
+    "id": "CLAIM-AC-001",
+    "statement": "The synthetic application returned a protected record to a user without the required role."
+  },
+  "expected_observation": {
+    "case_id": "SYNTH-AC-001",
+    "principal": "synthetic-user-unauthorized",
+    "resource": "synthetic-protected-record",
+    "result": "allowed",
+    "expected": "denied"
+  },
+  "evidence": [
+    {
+      "source_id": "fixture-observer-a",
+      "independence_group": "lab-owner-a",
+      "method": "fixture-log-review",
+      "observed_at": "2026-12-18T12:00:00Z",
+      "relation": "supports"
+    },
+    {
+      "source_id": "fixture-observer-b",
+      "independence_group": "lab-owner-b",
+      "method": "fixture-response-review",
+      "observed_at": "2026-12-18T12:01:00Z",
+      "relation": "supports"
+    }
+  ],
+  "scope": {
+    "description": "One synthetic access-control fixture; no network or production assets.",
+    "included_assets": [
+      "synthetic-app-01"
+    ],
+    "excluded_assets": [
+      "all-production-assets"
+    ],
+    "authorization_ref": "SYNTHETIC-FIXTURE-ONLY"
+  }
+}
