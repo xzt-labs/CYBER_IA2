@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable
 
 from execution_attempt_budget import ExecutionAttemptBudget
+from autonomous_controller_checkpoint import AutonomousControllerCheckpointError, load_controller_checkpoint, save_controller_checkpoint
 from experience_integration import record_iteration_experience
 from task_contract import create_task
 from task_orchestrator import run_task
@@ -113,8 +114,24 @@ class AutonomousTaskController:
         self.max_wall_seconds = float(max_wall_seconds)
         self.max_attempts = max_attempts
 
+    def resume(self, task_id: str) -> dict[str, Any]:
+        """Resume from a verified iteration boundary without replaying uncertain work."""
+        try:
+            state = load_controller_checkpoint(task_id, root=self.checkpoint_root)
+        except AutonomousControllerCheckpointError as error:
+            raise AutonomousControllerError("Controller checkpoint is missing or invalid.") from error
+        if state.get("phase") != "ready" or state.get("status") != "running":
+            raise AutonomousControllerError(
+                "Automatic resume is unsafe: reconcile any in-flight task through task_orchestrator first."
+            )
+        return self.run(
+            task_id, state["objective"], scope=state.get("scope"),
+            constraints=state.get("constraints"), context=state.get("base_context"),
+            _resume_state=state,
+        )
+
     def run(self, task_id: str, objective: str, *, scope=None,
-            constraints=None, context=None) -> dict[str, Any]:
+            constraints=None, context=None, _resume_state=None) -> dict[str, Any]:
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 120:
             raise AutonomousControllerError("task_id must be non-empty and at most 120 characters.")
         if not isinstance(objective, str) or not objective.strip():
@@ -122,27 +139,63 @@ class AutonomousTaskController:
         if context is not None and not isinstance(context, dict):
             raise AutonomousControllerError("context must be an object.")
 
-        started = time.monotonic()
-        state = {
-            "task_id": task_id, "objective": objective.strip(),
-            "status": "running", "iteration": 0, "action_count": 0,
-            "executor_attempt_count": 0,
-            "action_count_unit": "executor_invocations",
-            "task_ids": [], "iterations": [], "investigations": [],
-            "stop_reason": None,
+        config = {
+            "max_iterations": self.max_iterations,
+            "max_actions": self.max_actions,
+            "max_wall_seconds": self.max_wall_seconds,
+            "max_attempts": self.max_attempts,
         }
-        seen_plans = set()
-        previous_context = dict(context or {})
-        budgeted_executor = ExecutionAttemptBudget(
-            self.executor, max_attempts=self.max_actions,
-        )
+        if _resume_state is None:
+            state = {
+                "schema": "cyber-ia2-autonomous-controller-v1",
+                "task_id": task_id, "objective": objective.strip(),
+                "status": "running", "phase": "ready", "iteration": 0,
+                "action_count": 0, "executor_attempt_count": 0,
+                "action_count_unit": "executor_invocations",
+                "task_ids": [], "iterations": [], "investigations": [],
+                "seen_plan_fingerprints": [], "stop_reason": None,
+                "base_context": dict(context or {}),
+                "previous_context": dict(context or {}),
+                "scope": scope, "constraints": constraints,
+                "config": config, "elapsed_wall_seconds": 0.0,
+            }
+        else:
+            state = _resume_state
+            if state.get("task_id") != task_id or state.get("objective") != objective.strip() or state.get("config") != config:
+                raise AutonomousControllerError("Resume parameters do not match the saved objective or budgets.")
+            if state.get("phase") != "ready" or state.get("status") != "running":
+                raise AutonomousControllerError("Checkpoint is not at a safe iteration boundary; reconcile in-flight work first.")
+            if scope is not None and scope != state.get("scope"):
+                raise AutonomousControllerError("Resume scope differs from the saved task.")
+            if constraints is not None and constraints != state.get("constraints"):
+                raise AutonomousControllerError("Resume constraints differ from the saved task.")
+            if context is not None and context != state.get("base_context"):
+                raise AutonomousControllerError("Resume context differs from the saved task.")
+        started = time.monotonic()
+        seen_plans = set(state.get("seen_plan_fingerprints", []))
+        previous_context = dict(state.get("previous_context", {}))
+        budgeted_executor = ExecutionAttemptBudget(self.executor, max_attempts=self.max_actions,
+                                                   initial_attempts=state["action_count"])
+
+        def persist(phase=None):
+            if phase is not None:
+                state["phase"] = phase
+            state["seen_plan_fingerprints"] = sorted(seen_plans)
+            state["previous_context"] = previous_context
+            state["action_count"] = budgeted_executor.attempts
+            state["executor_attempt_count"] = budgeted_executor.attempts
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+
+        def finish():
+            persist("terminal")
+            return state
         supervised = SupervisedStepExecutor(
             budgeted_executor, max_attempts=self.max_attempts,
             require_acceptance=True, evidence_verifier=self.evidence_verifier,
         )
 
         while state["iteration"] < self.max_iterations:
-            if time.monotonic() - started >= self.max_wall_seconds:
+            if float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started >= self.max_wall_seconds:
                 state.update(status="exhausted", stop_reason="wall_time_limit")
                 return state
             remaining_actions = self.max_actions - state["action_count"]
@@ -151,6 +204,7 @@ class AutonomousTaskController:
                 return state
 
             iteration_number = state["iteration"] + 1
+            persist("planning")
             plan = self.planner.create_plan(
                 objective.strip(),
                 context={
@@ -174,6 +228,7 @@ class AutonomousTaskController:
                 state.update(status="exhausted", stop_reason="repeated_identical_plan")
                 return state
             seen_plans.add(fingerprint)
+            state["seen_plan_fingerprints"] = sorted(seen_plans)
 
             iteration_task_id = f"{task_id}.i{iteration_number}"
             task = create_task(
@@ -190,6 +245,9 @@ class AutonomousTaskController:
             )
             state["iteration"] = iteration_number
             state["task_ids"].append(iteration_task_id)
+            state["phase"] = "executing"
+            state["active_task_id"] = iteration_task_id
+            persist()
             result = run_task(
                 task, supervised, checkpoint_root=self.checkpoint_root,
                 ledger=self.ledger, max_steps=remaining_actions,
@@ -208,6 +266,7 @@ class AutonomousTaskController:
                 "plan_sha256": fingerprint,
             }
             state["iterations"].append(iteration_record)
+            state["active_task_id"] = None
 
             if self.ledger is not None:
                 try:
@@ -271,6 +330,9 @@ class AutonomousTaskController:
                 "latest_investigation": investigation,
                 "latest_failure": iteration_record,
             }
+            state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started
+            started = time.monotonic()
+            persist("ready")
 
         state.update(status="exhausted", stop_reason="iteration_limit")
         return state
