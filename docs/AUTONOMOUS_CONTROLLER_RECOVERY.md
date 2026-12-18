@@ -25,6 +25,29 @@ El controlador restaura el contexto, las investigaciones, los planes vistos y el
 
 Una interrupción durante planificación puede repetir la generación de texto: el planificador no dispone de herramientas y no realiza efectos externos.
 
+## Adopción de una tarea hija ya confirmada
+
+Si el checkpoint exterior conserva `phase=executing`, `resume()` inspecciona
+el checkpoint de la tarea hija activa. Solo adopta automáticamente el resultado
+cuando el checkpoint interno está íntegro y terminal `completed`, sin paso en
+vuelo, y sus bindings coinciden con el padre, la iteración, el objetivo y el
+fingerprint SHA-256 del plan.
+
+Además, cada paso debe figurar como completado, tener aceptación supervisada
+`passed`, historial de intentos coherente y verificación independiente final
+`verified`. El controlador reconstruye el registro de iteración, suma al
+presupuesto cada invocación reflejada en el historial de intentos y persiste un
+checkpoint exterior terminal. No llama al planner, al investigador ni al
+ejecutor durante esta adopción.
+
+Un checkpoint hijo ausente, corrupto, incompleto, con bindings distintos,
+plan modificado, intentos malformados o verificación insuficiente se rechaza.
+La adopción solo cubre una tarea hija completamente completada y verificada;
+los estados fallidos, bloqueados o con pasos en vuelo siguen requiriendo
+reconciliación explícita. Esta ruta no demuestra autenticidad externa del
+verificador: confía en la verificación ya persistida por el orquestador y en la
+integridad local del checkpoint.
+
 ## Ejecución interrumpida: no replay automático
 
 Si el checkpoint registra la fase `executing`, `resume()` se niega a continuar automáticamente. El checkpoint de la tarea puede conservar un `inflight_step` cuyo resultado sea incierto. Primero debe usarse el procedimiento de reconciliación del orquestador, con un verificador explícito vinculado al task ID, step ID y hash del checkpoint. No se permite inferir que la operación no ocurrió ni volver a invocarla.
