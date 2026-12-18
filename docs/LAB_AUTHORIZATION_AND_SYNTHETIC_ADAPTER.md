@@ -157,3 +157,15 @@ Antes de conectar un proveedor concreto hay que seleccionar el servicio/HSM, ver
 `operator_registry_trust.py` incorpora `AuthenticatedOperatorRegistryProvider`: valida snapshots Ed25519 con dominio separado, ID de clave fijado, revisión monotónica, vigencia máxima de 60 segundos y un checkpoint externo con CAS atómico y lectura posterior. El verificador compuesto vuelve a comprobar la expiración del registro después de consultar atestación y confianza del attestor. La interfaz del checkpoint requiere `read()` y `compare_and_set(expected_revision, new_revision, fingerprint)`.
 
 El checkpoint incluido en pruebas es solo un doble en memoria. No hay backend de producción conectado ni se ha demostrado consistencia linealizable, persistencia entre reinicios o anti-rollback real. El proveedor debe imponer sus propios timeouts de transporte. Hasta integrar y auditar un backend externo real, no se cierra la autorización para laboratorio real.
+
+
+
+## Endurecimiento adversarial del checkpoint (PR #43)
+
+- None ya no se interpreta como revisión cero: el checkpoint debe aprovisionarse fuera de banda y su ausencia bloquea la autorización.
+- El CAS solo se acepta si devuelve exactamente True; timeouts, excepciones y respuestas ambiguas fallan cerrado. Un reintento reconcilia un CAS que sí llegó a confirmarse leyendo la revisión/fingerprint exactos.
+- Las carreras concurrentes permiten un solo avance; las llamadas perdedoras fallan cerradas y pueden reintentar.
+- Los snapshots se limitan a 256 KiB, 4.096 operadores, 32 niveles y 20.000 nodos. Se exige JSON simple con claves textuales.
+- Los datos se separan del objeto mutable del proveedor después de la serialización canónica.
+
+El doble de checkpoint con lock/barrier solo prueba el comportamiento del cliente ante estas condiciones. No sustituye un servicio externo durable, linealizable y resistente a rollback.
