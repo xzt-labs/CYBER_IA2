@@ -59,6 +59,19 @@ La firma Ed25519 usa separación de dominio distinta a la firma de autorización
 
 Este módulo verifica identidad, permisos y autenticidad/integridad de declaraciones externas. **No mide aislamiento, no inspecciona hipervisores, firewalls, interfaces, imágenes, firmware ni inventarios y no demuestra que las declaraciones sean verdaderas.** El `measurement_digest` solo identifica evidencia que el attestor afirma haber medido. Para producción, el attestor debe ser un servicio independiente que obtenga mediciones verificables de una raíz de confianza apropiada y vincule de forma segura los IDs de activos con el entorno real. Los tests usan claves y proveedores en memoria; no son una atestación real.
 
+
+### Revocación dinámica de claves emisoras
+
+`LiveEd25519KeyringVerifier` permite consultar el estado de confianza del emisor en cada verificación. El proveedor debe devolver exactamente:
+- `schema = cyber-ia2-issuer-keyring-v1`;
+- `revision` entero positivo;
+- `trusted_public_keys` mapa de IDs a claves públicas Ed25519 de 32 bytes;
+- `revoked_key_ids` conjunto/lista de IDs revocados.
+
+El verificador rechaza errores del proveedor, revisiones inferiores a la última observada y cambios del contenido sin incrementar la revisión. La actualización y la verificación de firma se serializan dentro del proceso para que una llamada concurrente no utilice una instantánea antigua después de que otra haya observado una revisión nueva. La revocación publicada por el proveedor se aplica en la siguiente operación.
+
+**Límite:** la memoria de revisión no sobrevive a reinicios. El proveedor debe autenticar su respuesta, ser autoritativo y garantizar frescura/anti-rollback entre procesos y reinicios. Este módulo no convierte por sí mismo un endpoint no confiable en una autoridad. El `Ed25519KeyringVerifier` original sigue disponible para usos estáticos y pruebas; para la puerta de confianza externa se debe preferir el verificador dinámico con un proveedor real que cumpla esos requisitos.
+
 ## Consumo durable y protección anti-replay
 
 `lab_authorization_ledger.py` extiende el ledger SQLite existente; no crea un segundo almacén. Cada llamada válida al adaptador requiere un `operation_id` único y registra un evento en la cadena hash existente.
