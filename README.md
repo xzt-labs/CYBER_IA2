@@ -35,3 +35,7 @@ La prueba integral utiliza un gateway determinista y un workspace temporal. Comp
 ### Conectar un agente local
 
 El punto de composición es `build_ollama_workspace_agent(agent_id, model, workspace)` en `agent_runtime.py`. Devuelve un ejecutor compatible con el orquestador y registra para ese agente las herramientas de workspace y Git de solo lectura. Requiere que Ollama esté activo, que el modelo exista y que el proceso tenga acceso al directorio de trabajo.
+
+### Supervisor y aceptación determinista
+
+Los pasos deben declarar criterios `acceptance.checks`. `supervise_executor()` compara los resultados con un script determinista, sin otro modelo, y solicita una nueva ejecución con retroalimentación cuando no se cumplen. Sin criterios explícitos, bloquea antes de ejecutar; el modo heredado de una sola ejecución requiere opt-in. Los intentos son acotados y persistidos junto al resultado; al agotarse, la subtarea queda bloqueada para que el planificador cambie la estrategia. Esta comparación no reemplaza una verificación independiente de la autenticidad o validez de la evidencia.

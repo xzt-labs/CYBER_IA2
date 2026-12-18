@@ -1,0 +1,150 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from result_comparator import ResultComparisonError, compare_result
+from task_contract import create_task
+from task_supervisor import SupervisedStepExecutor, TaskSupervisorError
+from task_orchestrator import run_task
+
+
+class FakeExecutor:
+    provider = "fake"
+    model = "deterministic"
+
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls = []
+
+    def execute(self, task, step):
+        self.calls.append({
+            "attempt": step.get("supervision_attempt", 1),
+            "feedback": step.get("retry_feedback"),
+        })
+        return self.results.pop(0)
+
+
+class ResultComparatorTests(unittest.TestCase):
+    def test_exact_comparison_and_numeric_bounds(self):
+        actual = {"exit_code": 0, "tests": {"passed": 12}, "output": "READY"}
+        acceptance = {"checks": [
+            {"path": "exit_code", "operator": "equals", "value": 0},
+            {"path": "tests.passed", "operator": "min", "value": 10},
+            {"path": "output", "operator": "contains", "value": "READY"},
+        ]}
+        self.assertEqual(compare_result(actual, acceptance)["status"], "passed")
+
+    def test_missing_path_fails_and_reports_exact_check(self):
+        result = compare_result({"status": "completed"}, {
+            "checks": [{"path": "exit_code", "operator": "equals", "value": 0}]
+        })
+        self.assertEqual(result["status"], "failed")
+        self.assertFalse(result["checks"][0]["passed"])
+
+    def test_exists_and_non_empty_checks(self):
+        result = compare_result({"artifact": "report.txt"}, {"checks": [
+            {"path": "artifact", "operator": "exists", "value": True},
+            {"path": "artifact", "operator": "non_empty"},
+        ]})
+        self.assertEqual(result["status"], "passed")
+
+    def test_absent_acceptance_is_indeterminate_not_pass(self):
+        self.assertEqual(compare_result({}, None)["status"], "indeterminate")
+
+    def test_invalid_acceptance_fails_closed(self):
+        with self.assertRaises(ResultComparisonError):
+            compare_result({"exit_code": 0}, {"checks": []})
+        with self.assertRaises(ResultComparisonError):
+            compare_result({"exit_code": 0}, {
+                "checks": [{"path": "exit_code", "operator": "eval", "value": "0"}]
+            })
+
+
+class TaskSupervisorTests(unittest.TestCase):
+    def task(self):
+        return create_task(
+            "supervisor-task-001", "Produce a successful deterministic result",
+            plan=[{
+                "id": "build",
+                "acceptance": {"checks": [
+                    {"path": "exit_code", "operator": "equals", "value": 0},
+                    {"path": "artifact", "operator": "non_empty"},
+                ]},
+            }],
+        )
+
+    def test_retries_failed_acceptance_and_passes_only_after_match(self):
+        executor = FakeExecutor([
+            {"status": "completed", "exit_code": 2, "artifact": "partial"},
+            {"status": "completed", "exit_code": 0, "artifact": "build.bin"},
+        ])
+        supervised = SupervisedStepExecutor(executor, max_attempts=3)
+        result = supervised.execute(self.task(), self.task()["plan"][0])
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["supervision"]["status"], "passed")
+        self.assertEqual(len(result["supervision"]["attempts"]), 2)
+        self.assertIsNotNone(executor.calls[1]["feedback"])
+        self.assertEqual(executor.calls[1]["attempt"], 2)
+
+    def test_attempt_budget_exhaustion_blocks_instead_of_false_success(self):
+        executor = FakeExecutor([
+            {"status": "completed", "exit_code": 1, "artifact": "bad"},
+            {"status": "completed", "exit_code": 1, "artifact": "bad"},
+        ])
+        result = SupervisedStepExecutor(executor, max_attempts=2).execute(
+            self.task(), self.task()["plan"][0]
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["supervision"]["status"], "exhausted")
+        self.assertEqual(len(result["supervision"]["attempts"]), 2)
+
+    def test_blocked_executor_is_not_retried(self):
+        executor = FakeExecutor([{"status": "blocked", "reason": "approval_required"}])
+        result = SupervisedStepExecutor(executor, max_attempts=4).execute(
+            self.task(), self.task()["plan"][0]
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(len(executor.calls), 1)
+
+    def test_invalid_acceptance_is_rejected_before_execution(self):
+        executor = FakeExecutor([])
+        with self.assertRaises(TaskSupervisorError):
+            SupervisedStepExecutor(executor).execute(
+                self.task(), {"id": "bad", "acceptance": {"checks": []}}
+            )
+        self.assertEqual(executor.calls, [])
+
+    def test_missing_acceptance_blocks_by_default(self):
+        executor = FakeExecutor([])
+        result = SupervisedStepExecutor(executor).execute(
+            self.task(), {"id": "unverified"}
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["supervision"]["status"], "indeterminate")
+        self.assertEqual(executor.calls, [])
+
+    def test_legacy_step_requires_explicit_compatibility_mode(self):
+        executor = FakeExecutor([{"status": "completed", "output": "legacy"}])
+        result = SupervisedStepExecutor(
+            executor, require_acceptance=False
+        ).execute(self.task(), {"id": "legacy"})
+        self.assertEqual(result["output"], "legacy")
+        self.assertEqual(len(executor.calls), 1)
+
+    def test_orchestrator_persists_supervision_and_only_completes_after_pass(self):
+        executor = FakeExecutor([
+            {"status": "completed", "exit_code": 1, "artifact": "bad"},
+            {"status": "completed", "exit_code": 0, "artifact": "good.bin"},
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_task(
+                self.task(), SupervisedStepExecutor(executor),
+                checkpoint_root=Path(directory) / "checkpoints",
+            )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["results"]["build"]["supervision"]["status"], "passed")
+        self.assertEqual(result["completed_steps"], ["build"])
+
+
+if __name__ == "__main__":
+    unittest.main()
