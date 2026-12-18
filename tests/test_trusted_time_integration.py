@@ -124,6 +124,21 @@ class TrustedTimeIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(TrustedTimeIntegrationError, "not backed"):
             self.build(live_issuer_keyring_verifier=FakeLiveIssuerVerifier(other))
 
+    def test_builder_rejects_shared_quorum_instances_or_replica_objects(self):
+        original_registry = self.registry._checkpoint
+        self.registry._checkpoint = self.issuer.cp
+        with self.assertRaisesRegex(TrustedTimeIntegrationError, "separate quorum instances"):
+            self.build()
+        self.registry._checkpoint = original_registry
+
+        shared_replica = self.issuer.cp.replicas[0]
+        self.registry._checkpoint = QuorumMonotonicCheckpointStore([
+            shared_replica, MemoryCheckpointStore(), MemoryCheckpointStore(),
+        ])
+        with self.assertRaisesRegex(TrustedTimeIntegrationError, "distinct checkpoint replica"):
+            self.build()
+        self.registry._checkpoint = original_registry
+
     def test_builder_rejects_a_non_quorum_checkpoint_for_each_trust_domain(self):
         for provider_name in ("issuer_keyring_provider", "operator_registry_provider", "attestor_trust_provider"):
             with self.subTest(provider=provider_name):

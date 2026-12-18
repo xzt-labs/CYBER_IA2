@@ -63,11 +63,25 @@ def build_trusted_time_lab_authorization_verifier(
         ("operator registry", operator_registry_provider, "_checkpoint"),
         ("attestor trust", attestor_trust_provider, "_checkpoint"),
     )
+    checkpoint_stores = []
     for label, provider, attribute in checkpoint_specs:
-        if not isinstance(getattr(provider, attribute, None), QuorumMonotonicCheckpointStore):
+        store = getattr(provider, attribute, None)
+        if not isinstance(store, QuorumMonotonicCheckpointStore):
             raise TrustedTimeIntegrationError(
                 f"{label} checkpoint must use QuorumMonotonicCheckpointStore."
             )
+        checkpoint_stores.append(store)
+    if len({id(store) for store in checkpoint_stores}) != len(checkpoint_stores):
+        raise TrustedTimeIntegrationError(
+            "Issuer, operator and attestor checkpoints must use separate quorum instances."
+        )
+    replica_instances = [
+        replica for store in checkpoint_stores for replica in store.replicas
+    ]
+    if len({id(replica) for replica in replica_instances}) != 9:
+        raise TrustedTimeIntegrationError(
+            "Each authorization trust domain must use three distinct checkpoint replica instances."
+        )
     verifier_for = getattr(live_issuer_keyring_verifier, "verifier_for", None)
     if not callable(verifier_for):
         raise TrustedTimeIntegrationError("A live issuer-keyring verifier is required.")

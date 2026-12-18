@@ -47,6 +47,11 @@ class QuorumMonotonicCheckpointStore:
         self._replicas = tuple(replicas)
         self._lock = threading.RLock()
 
+    @property
+    def replicas(self) -> tuple[Any, ...]:
+        """Read-only replica instances for composition-level separation checks."""
+        return self._replicas
+
     def _read_all(self):
         states = []
         for replica in self._replicas:
