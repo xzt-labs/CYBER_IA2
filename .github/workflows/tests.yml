@@ -86,3 +86,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_trusted_time.py' -v
       - name: Trusted-time authorization integration tests
         run: python -m unittest discover -s tests -p 'test_trusted_time_integration.py' -v
+      - name: Trusted-time constructor enforcement tests
+        run: python -m unittest discover -s tests -p 'test_trusted_time_required.py' -v
