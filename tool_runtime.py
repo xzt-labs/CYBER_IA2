@@ -97,8 +97,18 @@ class ToolSpec:
             raise ValueError("Tool handler must be callable.")
         if self.risk not in {"low", "medium", "high", "critical"}:
             raise ValueError("Unsupported risk level.")
-        if not isinstance(self.input_schema, dict):
+        if not isinstance(self.input_schema, dict) or self.input_schema.get("type") != "object":
             raise ValueError("input_schema must be an object schema.")
+        if self.output_schema is not None and not isinstance(self.output_schema, dict):
+            raise ValueError("output_schema must be an object schema.")
+        if not isinstance(self.allowed_agents, (set, frozenset, tuple, list)):
+            raise ValueError("allowed_agents must be a collection of agent IDs.")
+        if any(not isinstance(agent, str) or not agent.strip() for agent in self.allowed_agents):
+            raise ValueError("allowed_agents must contain non-empty agent IDs.")
+        if not isinstance(self.enabled, bool) or not isinstance(self.approval_required, bool):
+            raise ValueError("enabled and approval_required must be booleans.")
+        if not isinstance(self.approval_reason, str) or not isinstance(self.source, str):
+            raise ValueError("approval_reason and source must be strings.")
 
 
 def _matches_type(value: Any, expected: str) -> bool:
@@ -214,8 +224,9 @@ class ToolRuntime:
 
     def __init__(self, registry: ToolRegistry, *, max_result_bytes: int = 1_000_000,
                  approval_verifier: Callable[[ToolApprovalGrant], bool] | None = None):
-        if max_result_bytes < 1:
-            raise ValueError("max_result_bytes must be positive.")
+        if (isinstance(max_result_bytes, bool) or not isinstance(max_result_bytes, int)
+                or max_result_bytes < 1):
+            raise ValueError("max_result_bytes must be a positive integer.")
         if approval_verifier is not None and not callable(approval_verifier):
             raise ValueError("approval_verifier must be callable.")
         self.registry = registry
