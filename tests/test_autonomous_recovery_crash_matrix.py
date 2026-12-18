@@ -11,8 +11,11 @@ from unittest.mock import patch
 
 import autonomous_controller as controller_module
 from autonomous_controller import AutonomousControllerError, AutonomousTaskController
-from autonomous_controller_checkpoint import AutonomousControllerCheckpointError
-from task_contract import load_task_checkpoint
+from autonomous_controller_checkpoint import (
+    AutonomousControllerCheckpointError, load_controller_checkpoint,
+    save_controller_checkpoint,
+)
+from task_contract import load_task_checkpoint, save_task_checkpoint
 from execution_ledger import ExecutionLedger
 
 
@@ -222,6 +225,52 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         with self.assertRaisesRegex(AutonomousControllerError, "fingerprint"):
             self.make_controller(replacement_executor).resume("adoption-wrong-plan")
         self.assertEqual(replacement_executor.calls, [])
+
+    def test_adoption_rejects_semantically_inconsistent_outer_state(self):
+        executor = Executor()
+        controller = self.make_controller(executor)
+        real_run_task = controller_module.run_task
+
+        def crash_after_task_commit(*args, **kwargs):
+            result = real_run_task(*args, **kwargs)
+            raise SimulatedProcessCrash("crash before outer commit")
+
+        with patch.object(controller_module, "run_task", side_effect=crash_after_task_commit):
+            with self.assertRaises(SimulatedProcessCrash):
+                controller.run("adoption-malformed-outer", "Reject malformed parent state")
+
+        state = load_controller_checkpoint("adoption-malformed-outer", root=self.root)
+        state["iterations"] = None
+        save_controller_checkpoint("adoption-malformed-outer", state, root=self.root)
+
+        replacement_executor = Executor()
+        with self.assertRaisesRegex(AutonomousControllerError, "field iterations is malformed"):
+            self.make_controller(replacement_executor).resume("adoption-malformed-outer")
+        self.assertEqual(replacement_executor.calls, [])
+        self.assertEqual(executor.calls, [("adoption-malformed-outer.i1", "one")])
+
+    def test_adoption_recomputes_acceptance_instead_of_trusting_saved_pass_flag(self):
+        executor = Executor()
+        controller = self.make_controller(executor)
+        real_run_task = controller_module.run_task
+
+        def crash_after_task_commit(*args, **kwargs):
+            result = real_run_task(*args, **kwargs)
+            raise SimulatedProcessCrash("crash before outer commit")
+
+        with patch.object(controller_module, "run_task", side_effect=crash_after_task_commit):
+            with self.assertRaises(SimulatedProcessCrash):
+                controller.run("adoption-forged-acceptance", "Reject inconsistent acceptance evidence")
+
+        child = load_task_checkpoint("adoption-forged-acceptance.i1", root=self.root)["task"]
+        child["results"]["one"]["supervision"]["acceptance"]["status"] = "failed"
+        save_task_checkpoint(child, root=self.root)
+
+        replacement_executor = Executor()
+        with self.assertRaisesRegex(AutonomousControllerError, "final attempt lacks"):
+            self.make_controller(replacement_executor).resume("adoption-forged-acceptance")
+        self.assertEqual(replacement_executor.calls, [])
+        self.assertEqual(executor.calls, [("adoption-forged-acceptance.i1", "one")])
 
     def test_corrupt_outer_checkpoint_is_rejected_without_execution(self):
         executor = Executor()
