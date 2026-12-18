@@ -17,11 +17,15 @@ class PlanValidationError(ValueError):
 
 
 def load_skill_catalog(path: str | Path | None = None, *,
-                      audit_skill_root: str | Path | None = None) -> dict[str, dict]:
+                      audit_skill_root: str | Path | None = None,
+                      audit_skill_activation_public_key: bytes | None = None) -> dict[str, dict]:
     """Merge existing playbook templates with explicitly activated audit skills."""
     try:
         catalog = SkillRegistry(path).as_catalog()
-        audit_catalog = AuditSkillRegistry(audit_skill_root).as_active_catalog()
+        audit_catalog = AuditSkillRegistry(
+            audit_skill_root,
+            activation_public_key=audit_skill_activation_public_key,
+        ).as_active_catalog()
     except (SkillRegistryError, AuditSkillRegistryError) as error:
         raise PlanValidationError("Unable to load the skill catalog.") from error
     collisions = set(catalog) & set(audit_catalog)
