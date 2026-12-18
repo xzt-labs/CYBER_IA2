@@ -85,7 +85,7 @@ class AttestorTrustTests(unittest.TestCase):
         self.advance(revision=1)
         with self.assertRaisesRegex(AttestorTrustError, "rollback"):
             self.provider()
-        self.advance(revision=2, revoked_attestor_ids=["lab-attestor-01"])
+        self.advance(revision=2, attestors={}, revoked_attestor_ids=[])
         with self.assertRaisesRegex(AttestorTrustError, "without a revision"):
             self.provider()
 
