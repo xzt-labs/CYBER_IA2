@@ -15,7 +15,7 @@ from typing import Any, Callable
 from execution_attempt_budget import ExecutionAttemptBudget
 from autonomous_controller_checkpoint import AutonomousControllerCheckpointError, load_controller_checkpoint, save_controller_checkpoint
 from experience_integration import record_iteration_experience
-from task_contract import create_task
+from task_contract import TaskContractError, create_task, load_task_checkpoint
 from task_orchestrator import run_task
 from task_supervisor import SupervisedStepExecutor
 
@@ -121,12 +121,16 @@ class AutonomousTaskController:
         self.max_investigation_calls = max_investigation_calls
 
     def resume(self, task_id: str) -> dict[str, Any]:
-        """Resume from a verified iteration boundary without replaying uncertain work."""
+        """Resume at a safe boundary or adopt a fully committed verified child task."""
         try:
             state = load_controller_checkpoint(task_id, root=self.checkpoint_root)
         except AutonomousControllerCheckpointError as error:
             raise AutonomousControllerError("Controller checkpoint is missing or invalid.") from error
-        if state.get("phase") not in {"ready", "planning"} or state.get("status") != "running":
+        if state.get("status") != "running":
+            raise AutonomousControllerError("Controller checkpoint is not resumable.")
+        if state.get("phase") == "executing":
+            return self._adopt_committed_iteration(task_id, state)
+        if state.get("phase") not in {"ready", "planning"}:
             raise AutonomousControllerError(
                 "Automatic resume is unsafe: reconcile any in-flight task through task_orchestrator first."
             )
@@ -135,6 +139,115 @@ class AutonomousTaskController:
             constraints=state.get("constraints"), context=state.get("base_context"),
             _resume_state=state,
         )
+
+    def _adopt_committed_iteration(self, task_id: str, state: dict[str, Any]) -> dict[str, Any]:
+        """Adopt a completed child checkpoint without calling planner or executor."""
+        expected_config = {
+            "max_iterations": self.max_iterations,
+            "max_actions": self.max_actions,
+            "max_wall_seconds": self.max_wall_seconds,
+            "max_attempts": self.max_attempts,
+            "max_planner_calls": self.max_planner_calls,
+            "max_investigation_calls": self.max_investigation_calls,
+        }
+        if state.get("config") != expected_config:
+            raise AutonomousControllerError("Resume parameters do not match the saved budgets.")
+        iteration = state.get("iteration")
+        child_id = state.get("active_task_id")
+        if (isinstance(iteration, bool) or not isinstance(iteration, int) or iteration < 1
+                or child_id != f"{task_id}.i{iteration}"
+                or not isinstance(state.get("task_ids"), list)
+                or state["task_ids"].count(child_id) != 1):
+            raise AutonomousControllerError("Active iteration identity is invalid; refusing adoption.")
+
+        try:
+            restored = load_task_checkpoint(child_id, root=self.checkpoint_root)
+        except (RecoveryCheckpointError, TaskContractError, OSError) as error:
+            raise AutonomousControllerError(
+                "Committed child task checkpoint is missing or invalid; refusing adoption."
+            ) from error
+        task = restored["task"]
+        context = task.get("context", {})
+        if (task.get("status") != "completed" or task.get("inflight_step") is not None
+                or task.get("objective") != state.get("objective")
+                or task.get("scope") != (state.get("scope") if state.get("scope") is not None else {})
+                or task.get("constraints") != (state.get("constraints") if state.get("constraints") is not None else [])
+                or context.get("autonomous_parent_task_id") != task_id
+                or context.get("autonomous_iteration") != iteration):
+            raise AutonomousControllerError(
+                "Child task is not a completed checkpoint bound to this autonomous iteration."
+            )
+
+        plan = task.get("plan")
+        if not isinstance(plan, list) or not plan:
+            raise AutonomousControllerError("Completed child task has no adoptable plan.")
+        step_ids = []
+        for step in plan:
+            if not isinstance(step, dict) or not isinstance(step.get("id"), str) or not step["id"].strip():
+                raise AutonomousControllerError("Completed child task plan is malformed.")
+            step_ids.append(step["id"])
+        if len(step_ids) != len(set(step_ids)):
+            raise AutonomousControllerError("Completed child task plan contains duplicate step IDs.")
+        plan_sha256 = _fingerprint(plan)
+        if context.get("plan_sha256") != plan_sha256:
+            raise AutonomousControllerError("Child plan fingerprint does not match its checkpoint binding.")
+        if (task.get("completed_steps") != step_ids or task.get("pending_steps") != []
+                or set(task.get("results", {})) != set(step_ids)):
+            raise AutonomousControllerError("Child task completion state is inconsistent with its plan.")
+
+        invocation_count = 0
+        for step_id in step_ids:
+            step_result = task["results"].get(step_id)
+            supervision = step_result.get("supervision", {}) if isinstance(step_result, dict) else {}
+            attempts = supervision.get("attempts") if isinstance(supervision, dict) else None
+            verification = supervision.get("verification") if isinstance(supervision, dict) else None
+            if (step_result.get("status") != "completed" or supervision.get("status") != "passed"
+                    or not isinstance(attempts, list) or not attempts
+                    or not isinstance(verification, dict) or verification.get("status") != "verified"):
+                raise AutonomousControllerError(
+                    f"Step {step_id} lacks completed acceptance and independent verification."
+                )
+            for index, attempt in enumerate(attempts, start=1):
+                if (not isinstance(attempt, dict) or attempt.get("attempt") != index
+                        or attempt.get("executor_status") not in {"completed", "failed"}):
+                    raise AutonomousControllerError(f"Step {step_id} has malformed attempt history.")
+            final_attempt = attempts[-1]
+            final_verification = final_attempt.get("verification")
+            if (final_attempt.get("executor_status") != "completed"
+                    or not isinstance(final_verification, dict)
+                    or final_verification.get("status") != "verified"):
+                raise AutonomousControllerError(
+                    f"Step {step_id} final attempt lacks independent verification."
+                )
+            invocation_count += len(attempts)
+
+        previous_count = state.get("action_count")
+        if (isinstance(previous_count, bool) or not isinstance(previous_count, int)
+                or previous_count < 0 or previous_count + invocation_count > self.max_actions):
+            raise AutonomousControllerError("Adopted executor invocation count exceeds its saved budget.")
+        state["action_count"] = previous_count + invocation_count
+        state["executor_attempt_count"] = state["action_count"]
+        state["iterations"].append({
+            "iteration": iteration,
+            "task_id": child_id,
+            "status": "completed",
+            "completed_steps": list(task["completed_steps"]),
+            "pending_steps": [],
+            "failures": copy.deepcopy(task.get("failures", [])),
+            "results": copy.deepcopy(task["results"]),
+            "plan_sha256": plan_sha256,
+        })
+        state["active_task_id"] = None
+        state["status"] = "succeeded"
+        state["stop_reason"] = "all_steps_independently_verified"
+        state["phase"] = "terminal"
+        try:
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+        except AutonomousControllerCheckpointError as error:
+            raise AutonomousControllerError(
+                "Could not persist adopted autonomous-controller checkpoint."
+            ) from error
+        return state
 
     def run(self, task_id: str, objective: str, *, scope=None,
             constraints=None, context=None, _resume_state=None) -> dict[str, Any]:
