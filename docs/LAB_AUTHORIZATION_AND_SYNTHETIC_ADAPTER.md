@@ -29,6 +29,36 @@ Implementación limitada a fixtures JSON en memoria. No es un adaptador de red n
 
 La verificación criptográfica prueba que la autorización fue firmada por quien controla una clave pública previamente confiada. No prueba por sí sola que el entorno esté aislado, que el firmante tenga autoridad legal, ni que el activo corresponda físicamente al ID declarado. Esas comprobaciones requieren registro de confianza, revocación y atestación externa.
 
+## Verificación de autoridad del operador y atestación del entorno
+
+`lab_authorization_trust.py` añade un verificador compuesto que puede suministrarse como `authorization_verifier` a `SyntheticLabAdapter`. Antes de aceptar cada operación:
+
+1. Verifica la firma Ed25519 de la autorización con el verificador de emisor ya configurado.
+2. Consulta de nuevo el registro externo de operadores. El operador `authorized_by` debe estar activo y autorizado para el `issuer_id`, `environment_id`, todos los activos y todas las técnicas exactas de la autorización.
+3. Solicita una atestación ligada al hash SHA-256 de la autorización y al entorno.
+4. Verifica la firma Ed25519 de un attestor independiente, la confianza y revocación actuales de su clave, la vigencia máxima de una hora, los activos cubiertos y las tres propiedades de aislamiento.
+
+Los proveedores se consultan en cada llamada; el módulo no mantiene una copia cacheada del registro ni del estado de revocación de attestors. Los errores, proveedores inaccesibles, datos malformados, identidad desconocida, operador inactivo, clave revocada o atestación vencida bloquean la operación.
+
+### Contrato del registro externo
+
+El proveedor de registro devuelve un objeto con esquema `cyber-ia2-operator-registry-v1`, revisión entera positiva y un mapa `operators`. Cada registro contiene exactamente `active`, `issuer_ids`, `environment_ids`, `asset_ids` y `techniques`. No se admiten comodines. La fuente debe ser un directorio/servicio autoritativo administrado fuera del proceso; una constante local o un JSON editable por el mismo operador no constituye una autoridad independiente.
+
+### Contrato de atestación
+
+La atestación `cyber-ia2-environment-attestation-v1` contiene exactamente:
+- `attestation_id`, `attestor_id`, `environment_id`;
+- `authorization_digest`, `asset_ids`;
+- `isolation` con entorno aislado, datos sintéticos y salida de red deshabilitada;
+- `issued_at`, `expires_at` (vigencia máxima de una hora);
+- `measurement_digest` SHA-256 y `measurement_profile`.
+
+La firma Ed25519 usa separación de dominio distinta a la firma de autorización. Las claves públicas y revocaciones de attestors se obtienen por separado en cada verificación. Cada operación genera un desafío aleatorio de 256 bits; el attestor debe incluirlo en la declaración firmada. Así se rechaza la repetición de una atestación anterior. La atestación debe incluir todos los activos autorizados y coincidir con el hash exacto de la autorización.
+
+### Límite esencial
+
+Este módulo verifica identidad, permisos y autenticidad/integridad de declaraciones externas. **No mide aislamiento, no inspecciona hipervisores, firewalls, interfaces, imágenes, firmware ni inventarios y no demuestra que las declaraciones sean verdaderas.** El `measurement_digest` solo identifica evidencia que el attestor afirma haber medido. Para producción, el attestor debe ser un servicio independiente que obtenga mediciones verificables de una raíz de confianza apropiada y vincule de forma segura los IDs de activos con el entorno real. Los tests usan claves y proveedores en memoria; no son una atestación real.
+
 ## Consumo durable y protección anti-replay
 
 `lab_authorization_ledger.py` extiende el ledger SQLite existente; no crea un segundo almacén. Cada llamada válida al adaptador requiere un `operation_id` único y registra un evento en la cadena hash existente.
