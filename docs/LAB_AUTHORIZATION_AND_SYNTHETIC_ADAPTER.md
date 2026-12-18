@@ -150,3 +150,10 @@ El ledger local mantiene su transacción `BEGIN IMMEDIATE`, prepara el evento y 
 - La seguridad real depende de que el proveedor cumpla la linealizabilidad y no permita a un administrador restaurar una versión anterior del estado sin dejar evidencia.
 
 Antes de conectar un proveedor concreto hay que seleccionar el servicio/HSM, verificar sus garantías documentadas, definir identidad y permisos mínimos, y probar pérdida de conectividad, respuesta ambigua, failover, concurrencia y restauración. Hasta entonces el adaptador remoto es una frontera de integración, no una garantía desplegada.
+
+
+## Registro de operadores autenticado y anti-rollback (F-05)
+
+`operator_registry_trust.py` incorpora `AuthenticatedOperatorRegistryProvider`: valida snapshots Ed25519 con dominio separado, ID de clave fijado, revisión monotónica, vigencia máxima de 60 segundos y un checkpoint externo con CAS atómico y lectura posterior. El verificador compuesto vuelve a comprobar la expiración del registro después de consultar atestación y confianza del attestor. La interfaz del checkpoint requiere `read()` y `compare_and_set(expected_revision, new_revision, fingerprint)`.
+
+El checkpoint incluido en pruebas es solo un doble en memoria. No hay backend de producción conectado ni se ha demostrado consistencia linealizable, persistencia entre reinicios o anti-rollback real. El proveedor debe imponer sus propios timeouts de transporte. Hasta integrar y auditar un backend externo real, no se cierra la autorización para laboratorio real.
