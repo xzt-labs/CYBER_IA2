@@ -279,6 +279,10 @@ class SyntheticLabAdapterTests(unittest.TestCase):
         self.assertEqual(len(self.ledger.history(namespace="cyber_ia2.lab_authorization")), 0)
 
     def test_corrupted_ledger_blocks_operation(self):
+        with self.ledger.connect() as db:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        Path(f"{self.ledger.path}-wal").unlink(missing_ok=True)
+        Path(f"{self.ledger.path}-shm").unlink(missing_ok=True)
         self.ledger.path.write_bytes(b"not a SQLite database")
         with self.assertRaisesRegex(LabAdapterError, "ledger unavailable"):
             self.adapter.execute(
