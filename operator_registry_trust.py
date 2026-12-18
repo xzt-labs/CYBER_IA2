@@ -142,7 +142,7 @@ class AuthenticatedOperatorRegistryProvider:
         trusted_key_id: str,
         trusted_public_key: bytes,
         checkpoint_store: Any,
-        clock: Callable[[], datetime] | None = None,
+        clock: Callable[[], datetime],
         max_snapshot_age_seconds: int = 60,
     ):
         if not callable(snapshot_provider):
@@ -164,7 +164,11 @@ class AuthenticatedOperatorRegistryProvider:
         self._key_id = trusted_key_id
         self._public_key = Ed25519PublicKey.from_public_bytes(trusted_public_key)
         self._checkpoint = checkpoint_store
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        if not callable(clock):
+            raise OperatorRegistryTrustError(
+                "A trusted-time clock is required; host-local time is forbidden."
+            )
+        self._clock = clock
         self._max_age = max_snapshot_age_seconds
 
     def __call__(self) -> Mapping[str, Any]:
