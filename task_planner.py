@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Iterable
 from collections.abc import Mapping
 
@@ -166,7 +167,7 @@ class TaskPlanner:
         if (timeout_seconds is not None
                 and (isinstance(timeout_seconds, bool)
                      or not isinstance(timeout_seconds, (int, float))
-                     or timeout_seconds <= 0)):
+                     or not math.isfinite(timeout_seconds) or timeout_seconds <= 0)):
             raise TaskPlanningError("timeout_seconds must be positive when supplied.")
         try:
             timed_generate = getattr(self.gateway, "generate_with_timeout", None)
