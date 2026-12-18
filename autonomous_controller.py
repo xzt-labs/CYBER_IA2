@@ -16,6 +16,7 @@ from execution_attempt_budget import ExecutionAttemptBudget
 from autonomous_controller_checkpoint import AutonomousControllerCheckpointError, load_controller_checkpoint, save_controller_checkpoint
 from experience_integration import record_iteration_experience
 from task_contract import TaskContractError, create_task, load_task_checkpoint
+from recovery_checkpoint import RecoveryCheckpointError
 from task_orchestrator import run_task
 from task_supervisor import SupervisedStepExecutor
 
@@ -201,7 +202,8 @@ class AutonomousTaskController:
             supervision = step_result.get("supervision", {}) if isinstance(step_result, dict) else {}
             attempts = supervision.get("attempts") if isinstance(supervision, dict) else None
             verification = supervision.get("verification") if isinstance(supervision, dict) else None
-            if (step_result.get("status") != "completed" or supervision.get("status") != "passed"
+            if (not isinstance(step_result, dict) or step_result.get("status") != "completed"
+                    or supervision.get("status") != "passed"
                     or not isinstance(attempts, list) or not attempts
                     or not isinstance(verification, dict) or verification.get("status") != "verified"):
                 raise AutonomousControllerError(
