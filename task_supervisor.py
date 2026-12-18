@@ -108,6 +108,17 @@ class SupervisedStepExecutor:
                        if isinstance(history[-1].get("verification"), dict) else {}),
                 },
             }
+        if history and history[-1].get("supervisor_terminal") is True:
+            reason = history[-1].get("block_reason", "supervisor_policy_blocked")
+            recovered = history[-1].get("result", {})
+            return {
+                **(copy.deepcopy(recovered) if isinstance(recovered, dict) else {}),
+                "status": "blocked", "reason": reason,
+                "supervision": {
+                    "status": "blocked", "attempts": history,
+                    "max_attempts": attempt_budget,
+                },
+            }
         if len(history) >= attempt_budget:
             return {
                 "status": "blocked",
@@ -146,6 +157,8 @@ class SupervisedStepExecutor:
                     "comparison": {"status": "blocked", "checks": [],
                                    "reason": result.get("reason", "executor_blocked")},
                     "result": copy.deepcopy(result), "terminal_success": False,
+                    "supervisor_terminal": True,
+                    "block_reason": result.get("reason", "executor_blocked"),
                 }
                 history.append(attempt_record)
                 if on_attempt_finished is not None:
@@ -182,6 +195,8 @@ class SupervisedStepExecutor:
                         "comparison": comparison,
                         "verification": {"status": "indeterminate", "reason": "verifier_not_configured"},
                         "result": copy.deepcopy(result), "terminal_success": False,
+                        "supervisor_terminal": True,
+                        "block_reason": "independent_verifier_not_configured",
                     }
                     history.append(attempt_record)
                     if on_attempt_finished is not None:
@@ -205,6 +220,8 @@ class SupervisedStepExecutor:
                         "comparison": comparison,
                         "verification": {"status": "indeterminate", "reason": "verifier_policy_too_weak"},
                         "result": copy.deepcopy(result), "terminal_success": False,
+                        "supervisor_terminal": True,
+                        "block_reason": "independent_verifier_policy_too_weak",
                     }
                     history.append(attempt_record)
                     if on_attempt_finished is not None:
