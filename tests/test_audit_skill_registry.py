@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import shutil
 import tempfile
@@ -23,7 +24,16 @@ PROMOTION_CHECKS = (
 )
 
 
-def _sign_activation(catalog):
+def _sign_activation(catalog, root):
+    digests = {}
+    for entry in catalog["skills"]:
+        manifest_path = _manifest_path(root, entry["manifest"])
+        skill_path = _manifest_path(root, entry["path"])
+        digests[entry["id"]] = {
+            "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+            "skill_sha256": hashlib.sha256(skill_path.read_bytes()).hexdigest(),
+        }
+    catalog["package_digests"] = digests
     key = Ed25519PrivateKey.generate()
     payload = json.dumps(
         catalog, sort_keys=True, ensure_ascii=False,
@@ -75,7 +85,7 @@ class AuditSkillRegistryTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["lifecycle"] = "active"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-            activation_key = _sign_activation(catalog)
+            activation_key = _sign_activation(catalog, target)
             catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
             active = AuditSkillRegistry(target, activation_public_key=activation_key).as_active_catalog()
             self.assertEqual(active["EVIDENCE_REPORTING"]["role"], "ECO + REPORTERO")
