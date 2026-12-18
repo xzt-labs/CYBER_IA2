@@ -56,7 +56,7 @@ La clave pública de la autoridad se fija en configuración confiable y la clave
 
 ### Integración futura
 
-`TrustedTimeVerifier.now` devuelve un `datetime` conservador y puede inyectarse como `clock=` en `AuthenticatedOperatorRegistryProvider` y `LabAuthorizationTrustVerifier`. Esta PR no sustituye automáticamente los relojes existentes: la integración debe hacerse explícitamente después de seleccionar y evaluar una autoridad. Cada llamada obtiene una muestra nueva, por lo que el proveedor y el almacén deben tener timeouts de transporte inferiores al presupuesto de la operación.
+`TrustedTimeVerifier.now` devuelve un `datetime` conservador. Debe envolverse en `TrustedTimeClock`, y solo esa instancia puede inyectarse como `clock=` en los proveedores de claves emisoras, registro de operadores, attestors y verificador de autorización. Cada llamada obtiene una muestra nueva, por lo que el proveedor y el almacén deben tener timeouts de transporte inferiores al presupuesto de la operación.
 
 ## C. Pruebas añadidas
 
@@ -86,7 +86,7 @@ El doble usa lock y CAS atómico en memoria. No acredita persistencia, seguridad
 
 ## E. Integración obligatoria del tiempo en la cadena de autorización (A-12)
 
-Se añade `trusted_time_integration.py` para evitar que la composición de autorización mezcle relojes. `TrustedTimeClock` delega cada llamada a `TrustedTimeVerifier.now()`: no almacena una hora, no consulta `datetime.now()` y propaga cualquier fallo de la autoridad o del checkpoint. Cada lectura obtiene una muestra firmada y un nonce nuevos.
+Se añade `TrustedTimeClock` en `trusted_time.py` y `trusted_time_integration.py` para evitar que la composición de autorización mezcle relojes. `TrustedTimeClock` delega cada llamada a `TrustedTimeVerifier.now()`: no almacena una hora, no consulta `datetime.now()` y propaga cualquier fallo de la autoridad o del checkpoint. Cada lectura obtiene una muestra firmada y un nonce nuevos.
 
 La composición debe construir los tres proveedores temporales con **la misma instancia** de `TrustedTimeClock`:
 
@@ -96,7 +96,7 @@ La composición debe construir los tres proveedores temporales con **la misma in
 - `build_trusted_time_lab_authorization_verifier(..., clock=trusted_clock)`: vigencia de la autorización y comprobación final después de todas las consultas.
 
 
-**Compatibilidad pendiente:** los constructores originales todavía permiten `clock=None` y conservan el reloj UTC del host para no romper los usos de desarrollo y las pruebas existentes. Esa ruta directa no queda protegida por esta integración y no debe usarse para autorizar operaciones. La composición mediante `build_trusted_time_lab_authorization_verifier` es la ruta que aplica las comprobaciones de identidad de reloj. Una siguiente fase de endurecimiento deberá migrar los llamadores y retirar los defaults locales.
+**Endurecimiento aplicado en esta PR apilada:** los cuatro constructores de autorización ya no tienen un reloj predeterminado y rechazan cualquier callable que no sea una instancia de `TrustedTimeClock`; además, `TrustedTimeClock` solo acepta una instancia de `TrustedTimeVerifier`, no objetos duck-typed. No existe fallback a `datetime.now(timezone.utc)` ni se acepta una lambda local como fuente temporal. Las pruebas unitarias se adaptaron para usar el adaptador tipado con fuentes sintéticas controladas.
 
 El constructor de composición comprueba identidad de objeto, no solo igualdad de valores: rechaza proveedores creados con otro reloj y rechaza un `LiveEd25519KeyringVerifier` que no esté respaldado por el proveedor de claves emisoras validado. Así evita que una ruta temporal de la cadena vuelva silenciosamente al reloj civil del host.
 

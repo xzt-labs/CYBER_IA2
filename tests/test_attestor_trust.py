@@ -6,6 +6,9 @@ from datetime import datetime, timedelta, timezone
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from trusted_time import TrustedTimeClock
+from trusted_time_test_utils import trusted_clock
+
 from attestor_trust import (
     ATTESTOR_TRUST_SNAPSHOT_SCHEMA, AttestorTrustError,
     AuthenticatedAttestorTrustProvider, attestor_trust_snapshot_bytes,
@@ -57,7 +60,11 @@ class AttestorTrustTests(unittest.TestCase):
         return {"snapshot": copy.deepcopy(self.snapshot), "key_id": "trust-root-01",
                 **sign_attestor_trust_snapshot(self.snapshot, private_key_bytes=self.root_private)}
 
-    def make_provider(self, checkpoint=None, clock=lambda: NOW):
+    def make_provider(self, checkpoint=None, clock=None):
+        if clock is None:
+            clock = trusted_clock(lambda: NOW)
+        elif not isinstance(clock, TrustedTimeClock):
+            clock = trusted_clock(clock)
         return AuthenticatedAttestorTrustProvider(
             lambda: copy.deepcopy(self.envelope), trusted_key_id="trust-root-01",
             trusted_public_key=self.root_public, checkpoint_store=checkpoint or self.checkpoint,

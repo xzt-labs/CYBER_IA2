@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from lab_authorization_contract import AUTHORIZATION_SCHEMA, authorization_digest
+from trusted_time_test_utils import trusted_clock
 from operator_registry_trust import (
     AuthenticatedOperatorRegistryProvider, OPERATOR_REGISTRY_SNAPSHOT_SCHEMA,
     OperatorRegistryTrustError, operator_registry_snapshot_bytes,
@@ -116,7 +117,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         self.verifier = LabAuthorizationTrustVerifier(
             issuer_verifier, registry_provider, attestation_provider,
             lambda: copy.deepcopy(self.attestor_state),
-            clock=lambda: NOW,
+            clock=trusted_clock(lambda: NOW),
         )
 
     def attestation(self, **overrides):
@@ -178,7 +179,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
 
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), replay_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: NOW),
         )
         self.assertTrue(verifier(self.auth))
         with self.assertRaisesRegex(LabAuthorizationTrustError, "challenge"):
@@ -237,7 +238,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             self.attestation_provider = lambda _environment, _digest, challenge, s=statement: self.signed_envelope(dict(s, challenge=challenge))
             verifier = LabAuthorizationTrustVerifier(
                 lambda _: True, lambda: registry(), self.attestation_provider,
-                lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+                lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: NOW),
             )
             with self.subTest(statement=statement):
                 with self.assertRaises(LabAuthorizationTrustError):
@@ -254,7 +255,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             provider = lambda _environment, _digest, challenge, s=statement: self.signed_envelope(dict(s, challenge=challenge))
             verifier = LabAuthorizationTrustVerifier(
                 lambda _: True, lambda: registry(), provider,
-                lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+                lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: NOW),
             )
             with self.subTest(issued=issued, expires=expires):
                 with self.assertRaises(LabAuthorizationTrustError):
@@ -269,7 +270,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
 
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: NOW),
         )
         original_from_public_bytes = Ed25519PublicKey.from_public_bytes
 
@@ -310,7 +311,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             return envelope
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: NOW),
         )
         with self.assertRaisesRegex(LabAuthorizationTrustError, "signature is invalid"):
             verifier(self.auth)
@@ -318,7 +319,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
     def test_issuer_signature_and_provider_failures_are_fail_closed(self):
         verifier = LabAuthorizationTrustVerifier(
             lambda _: False, lambda: registry(), self.attestation_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: NOW),
         )
         with self.assertRaisesRegex(LabAuthorizationTrustError, "issuer signature"):
             verifier(self.auth)
@@ -326,7 +327,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: (_ for _ in ()).throw(RuntimeError("offline")),
             self.attestation_provider, lambda: copy.deepcopy(self.attestor_state),
-            clock=lambda: NOW,
+            clock=trusted_clock(lambda: NOW),
         )
         with self.assertRaisesRegex(LabAuthorizationTrustError, "failed closed"):
             verifier(self.auth)
@@ -339,7 +340,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         )
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), self.attestation_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: NOW),
         )
         with self.assertRaisesRegex(LabAuthorizationTrustError, "exactly match"):
             verifier(self.auth)
@@ -348,7 +349,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         times = iter((NOW, NOW + timedelta(hours=2)))
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), self.attestation_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: next(times)),
         )
         with self.assertRaises(LabAuthorizationTrustError):
             verifier(self.auth)
@@ -357,7 +358,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         times = iter((NOW, NOW + timedelta(minutes=6)))
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), self.attestation_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: next(times)),
         )
         with self.assertRaisesRegex(LabAuthorizationTrustError, "expired during"):
             verifier(self.auth)
@@ -366,7 +367,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         ticks = iter((10.0, 16.0))
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), self.attestation_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: NOW),
             monotonic=lambda: next(ticks), max_provider_elapsed_seconds=5.0,
         )
         with self.assertRaisesRegex(LabAuthorizationTrustError, "time budget"):
@@ -378,7 +379,7 @@ class LabAuthorizationTrustTests(unittest.TestCase):
         times = iter((NOW, NOW + timedelta(seconds=40)))
         verifier = LabAuthorizationTrustVerifier(
             lambda _: True, lambda: registry(), self.attestation_provider,
-            lambda: copy.deepcopy(self.attestor_state), clock=lambda: next(times),
+            lambda: copy.deepcopy(self.attestor_state), clock=trusted_clock(lambda: next(times)),
         )
         with self.assertRaisesRegex(LabAuthorizationTrustError, "registry snapshot expired"):
             verifier(self.auth)
@@ -442,7 +443,7 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             trusted_key_id="operator-registry-key",
             trusted_public_key=self.public_bytes,
             checkpoint_store=self.checkpoint,
-            clock=lambda: NOW,
+            clock=trusted_clock(lambda: NOW),
         )
 
     def envelope_for(self, state):
@@ -505,7 +506,7 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             trusted_key_id="operator-registry-key",
             trusted_public_key=self.public_bytes,
             checkpoint_store=self.checkpoint,
-            clock=lambda: next(times),
+            clock=trusted_clock(lambda: next(times)),
         )
         with self.assertRaisesRegex(OperatorRegistryTrustError, "expired during"):
             provider()
@@ -528,7 +529,7 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             trusted_key_id="operator-registry-key",
             trusted_public_key=self.public_bytes,
             checkpoint_store=uninitialized,
-            clock=lambda: NOW,
+            clock=trusted_clock(lambda: NOW),
         )
         with self.assertRaisesRegex(OperatorRegistryTrustError, "uninitialized"):
             provider()
@@ -570,7 +571,7 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
                 trusted_key_id="operator-registry-key",
                 trusted_public_key=self.public_bytes,
                 checkpoint_store=racing,
-                clock=lambda: NOW,
+                clock=trusted_clock(lambda: NOW),
             )
 
         outcomes = []
@@ -622,7 +623,7 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             trusted_key_id="operator-registry-key",
             trusted_public_key=self.public_bytes,
             checkpoint_store=OfflineCheckpoint(),
-            clock=lambda: NOW,
+            clock=trusted_clock(lambda: NOW),
         )
         with self.assertRaisesRegex(OperatorRegistryTrustError, "failed closed"):
             provider()

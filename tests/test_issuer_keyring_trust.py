@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from issuer_keyring_trust import *
+from trusted_time_test_utils import trusted_clock
 NOW=datetime(2026,12,18,15,0,tzinfo=timezone.utc)
 class CP:
  def __init__(self,r,f):self.v={"revision":r,"fingerprint":f};self.mode=""
@@ -25,7 +26,7 @@ class Tests(unittest.TestCase):
   self.s={"schema":"cyber-ia2-issuer-keyring-snapshot-v1","revision":1,"issued_at":"2026-12-18T14:59:30Z","expires_at":"2026-12-18T15:00:30Z","keys":{"issuer-01":base64.b64encode(self.issuer).decode()},"revoked_key_ids":[]}
   self.cp=CP(1,hashlib.sha256(issuer_keyring_snapshot_bytes(self.s)).hexdigest());self.e=self.env()
  def env(self):return {"snapshot":copy.deepcopy(self.s),"key_id":"root-01",**sign_issuer_keyring_snapshot(self.s,private_key_bytes=self.priv)}
- def p(self,cp=None):return AuthenticatedIssuerKeyringProvider(lambda:copy.deepcopy(self.e),trusted_key_id="root-01",trusted_public_key=self.pub,checkpoint_store=cp or self.cp,clock=lambda:NOW)
+ def p(self,cp=None):return AuthenticatedIssuerKeyringProvider(lambda:copy.deepcopy(self.e),trusted_key_id="root-01",trusted_public_key=self.pub,checkpoint_store=cp or self.cp,clock=trusted_clock(lambda:NOW))
  def change(self,**kw):self.s=dict(self.s,**kw);self.e=self.env()
  def test_accepts_live_verifier_schema(self):
   x=self.p()();self.assertEqual(x["schema"],"cyber-ia2-issuer-keyring-v1");self.assertEqual(x["trusted_public_keys"]["issuer-01"],self.issuer)

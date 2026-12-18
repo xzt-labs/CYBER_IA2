@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from cryptography.exceptions import InvalidSignature
+from trusted_time import TrustedTimeClock
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey,
 )
@@ -87,7 +89,7 @@ class LabAuthorizationTrustVerifier:
         environment_attestation_provider: Callable[[str, str, str], Mapping[str, Any]],
         attestor_trust_provider: Callable[[], Mapping[str, Any]],
         *,
-        clock: Callable[[], datetime] | None = None,
+        clock: Callable[[], datetime],
         monotonic: Callable[[], float] = time.monotonic,
         max_provider_elapsed_seconds: float = 5.0,
     ):
@@ -105,7 +107,11 @@ class LabAuthorizationTrustVerifier:
                 or not 0 < max_provider_elapsed_seconds <= 60
                 or not callable(monotonic)):
             raise LabAuthorizationTrustError("Provider time budget must be between 0 and 60 seconds.")
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        if not isinstance(clock, TrustedTimeClock):
+            raise LabAuthorizationTrustError(
+                "A TrustedTimeClock is required; arbitrary or host-local clocks are forbidden."
+            )
+        self._clock = clock
         self._monotonic = monotonic
         self._max_provider_elapsed_seconds = float(max_provider_elapsed_seconds)
 

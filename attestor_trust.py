@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from trusted_time import TrustedTimeClock
 
 ATTESTOR_TRUST_SNAPSHOT_SCHEMA = "cyber-ia2-attestor-trust-snapshot-v1"
 _DOMAIN = b"CYBER_IA2_ATTESTOR_TRUST_SNAPSHOT_V1\\x00"
@@ -81,7 +82,7 @@ class AuthenticatedAttestorTrustProvider:
     """
     def __init__(self, snapshot_provider: Callable[[], Mapping[str, Any]], *,
                  trusted_key_id: str, trusted_public_key: bytes, checkpoint_store: Any,
-                 clock: Callable[[], datetime] | None = None, max_snapshot_age_seconds: int = 60):
+                 clock: Callable[[], datetime], max_snapshot_age_seconds: int = 60):
         if not callable(snapshot_provider):
             raise AttestorTrustError("A trust snapshot provider is required.")
         if not isinstance(trusted_key_id, str) or not _ID.fullmatch(trusted_key_id):
@@ -96,7 +97,11 @@ class AuthenticatedAttestorTrustProvider:
         self._key_id = trusted_key_id
         self._public = Ed25519PublicKey.from_public_bytes(trusted_public_key)
         self._checkpoint = checkpoint_store
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        if not isinstance(clock, TrustedTimeClock):
+            raise AttestorTrustError(
+                "A TrustedTimeClock is required; arbitrary or host-local clocks are forbidden."
+            )
+        self._clock = clock
         self._max_age = max_snapshot_age_seconds
 
     def __call__(self) -> Mapping[str, Any]:
