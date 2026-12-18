@@ -3,7 +3,7 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 
 from tool_runtime import (
-    ToolApprovalRequired, ToolInputError, ToolPermissionError, ToolRegistry,
+    ToolApprovalGrant, ToolApprovalRequired, ToolInputError, ToolPermissionError, ToolRegistry,
     ToolRuntime, ToolSpec,
 )
 
