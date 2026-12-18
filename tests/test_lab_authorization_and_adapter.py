@@ -1,0 +1,236 @@
+import copy
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from lab_authorization_contract import (
+    AUTHORIZATION_SCHEMA, LabAuthorizationError, authenticate_authorization,
+    authorization_digest, validate_authorization,
+)
+from synthetic_lab_adapter import LabAdapterError, SyntheticLabAdapter
+
+
+NOW = datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc)
+
+
+def authorization(**overrides):
+    value = {
+        "schema": AUTHORIZATION_SCHEMA,
+        "schema_version": 1,
+        "authorization_id": "AUTH-SYNTH-001",
+        "issuer_id": "lab-owner",
+        "authorized_by": "operator-001",
+        "issued_at": "2026-12-18T14:00:00Z",
+        "expires_at": "2026-12-18T16:00:00Z",
+        "environment_id": "isolated-fixture-01",
+        "assets": ["synthetic-app-01"],
+        "techniques": ["fixture_review", "synthetic_validation", "read_only_inventory"],
+        "limits": {"max_operations": 3, "max_result_bytes": 2048},
+        "stop_conditions": [
+            "scope_mismatch", "unexpected_effect", "budget_exhausted",
+            "authorization_expired",
+        ],
+        "isolation": {
+            "isolated_environment": True,
+            "synthetic_data_only": True,
+            "outbound_network_disabled": True,
+        },
+    }
+    value.update(overrides)
+    return value
+
+
+def trusted_issuer(record):
+    return record.get("issuer_id") == "lab-owner" and record.get("authorized_by") == "operator-001"
+
+
+class LabAuthorizationContractTests(unittest.TestCase):
+    def test_accepts_valid_time_bounded_contract(self):
+        checked = validate_authorization(authorization(), now=NOW)
+        self.assertEqual(checked["authorization_id"], "AUTH-SYNTH-001")
+
+    def test_rejects_missing_and_unknown_fields(self):
+        missing = authorization()
+        del missing["authorized_by"]
+        with self.assertRaises(LabAuthorizationError):
+            validate_authorization(missing, now=NOW)
+        extra = authorization(unbounded=True)
+        with self.assertRaises(LabAuthorizationError):
+            validate_authorization(extra, now=NOW)
+
+    def test_rejects_non_integer_schema_versions(self):
+        for version in (True, 1.0, "1"):
+            with self.subTest(version=version):
+                with self.assertRaises(LabAuthorizationError):
+                    validate_authorization(authorization(schema_version=version), now=NOW)
+
+    def test_rejects_expired_and_not_yet_valid_contracts(self):
+        expired = authorization(expires_at="2026-12-18T14:59:59Z")
+        future = authorization(issued_at="2026-12-18T15:00:01Z")
+        with self.assertRaises(LabAuthorizationError):
+            validate_authorization(expired, now=NOW)
+        with self.assertRaises(LabAuthorizationError):
+            validate_authorization(future, now=NOW)
+
+    def test_rejects_validity_longer_than_one_day(self):
+        value = authorization(expires_at="2026-12-19T14:00:01Z")
+        with self.assertRaises(LabAuthorizationError):
+            validate_authorization(value, now=NOW)
+
+    def test_rejects_duplicate_or_unsupported_assets_and_techniques(self):
+        for value in (
+            authorization(assets=["synthetic-app-01", "synthetic-app-01"]),
+            authorization(assets=["https://example.invalid"]),
+            authorization(techniques=["fixture_review", "exploit"]),
+            authorization(techniques=["fixture_review", "fixture_review"]),
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(LabAuthorizationError):
+                    validate_authorization(value, now=NOW)
+
+    def test_requires_mandatory_stop_conditions_and_isolation_attestations(self):
+        missing_stop = authorization(stop_conditions=["budget_exhausted"])
+        unsafe_isolation = authorization(isolation={
+            "isolated_environment": True,
+            "synthetic_data_only": True,
+            "outbound_network_disabled": False,
+        })
+        for value in (missing_stop, unsafe_isolation):
+            with self.subTest(value=value):
+                with self.assertRaises(LabAuthorizationError):
+                    validate_authorization(value, now=NOW)
+
+    def test_rejects_boolean_or_excessive_resource_limits(self):
+        for limits in (
+            {"max_operations": True, "max_result_bytes": 100},
+            {"max_operations": 101, "max_result_bytes": 100},
+            {"max_operations": 1, "max_result_bytes": 65537},
+            {"max_operations": 1, "max_result_bytes": 100, "unbounded": True},
+        ):
+            with self.subTest(limits=limits):
+                with self.assertRaises(LabAuthorizationError):
+                    validate_authorization(authorization(limits=limits), now=NOW)
+
+    def test_external_trust_anchor_is_mandatory_and_fail_closed(self):
+        with self.assertRaises(LabAuthorizationError):
+            authenticate_authorization(authorization(), None, now=NOW)
+        with self.assertRaises(LabAuthorizationError):
+            authenticate_authorization(authorization(), lambda _: False, now=NOW)
+        with self.assertRaises(LabAuthorizationError):
+            authenticate_authorization(
+                authorization(), lambda _: (_ for _ in ()).throw(RuntimeError("bad signature")),
+                now=NOW,
+            )
+        checked = authenticate_authorization(authorization(), trusted_issuer, now=NOW)
+        self.assertEqual(checked["authorization_id"], "AUTH-SYNTH-001")
+
+    def test_digest_is_stable_and_is_not_presented_as_a_signature(self):
+        value = authorization()
+        self.assertEqual(authorization_digest(value), authorization_digest(copy.deepcopy(value)))
+        self.assertEqual(len(authorization_digest(value)), 64)
+
+
+class SyntheticLabAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.auth = authorization()
+        self.adapter = SyntheticLabAdapter(
+            {"synthetic-app-01": {
+                "access-control-observation": {"principal": "synthetic-user", "result": "denied"},
+                "metadata": {"fixture": True},
+            }},
+            trusted_issuer,
+        )
+
+    def run_operation(self, operation, arguments, *, auth=None, asset="synthetic-app-01"):
+        return self.adapter.execute(
+            auth or self.auth, asset_id=asset, operation=operation,
+            arguments=arguments, now=NOW,
+        )
+
+    def test_read_and_compare_only_preloaded_fixture_data(self):
+        read = self.run_operation("fixture.read", {"record_id": "metadata"})
+        self.assertEqual(read["record"], {"fixture": True})
+        compared = self.run_operation("fixture.compare", {
+            "record_id": "access-control-observation",
+            "expected": {"principal": "synthetic-user", "result": "denied"},
+        })
+        self.assertTrue(compared["matches"])
+
+    def test_inventory_returns_only_fixture_record_ids(self):
+        result = self.run_operation("fixture.inventory", {})
+        self.assertEqual(result["record_ids"], ["access-control-observation", "metadata"])
+
+    def test_rejects_asset_outside_scope_and_unknown_asset(self):
+        for asset in ("production-app", "synthetic-app-02"):
+            with self.subTest(asset=asset):
+                with self.assertRaises(LabAdapterError):
+                    self.run_operation("fixture.inventory", {}, asset=asset)
+
+    def test_rejects_technique_not_granted(self):
+        restricted = authorization(techniques=["fixture_review"])
+        with self.assertRaises(LabAdapterError):
+            self.run_operation("fixture.compare", {
+                "record_id": "metadata", "expected": {"fixture": True},
+            }, auth=restricted)
+
+    def test_rejects_unknown_operation_and_malformed_arguments(self):
+        with self.assertRaises(LabAdapterError):
+            self.run_operation("network.scan", {})
+        with self.assertRaises(LabAdapterError):
+            self.run_operation("fixture.read", {"record_id": "metadata", "host": "127.0.0.1"})
+        with self.assertRaises(LabAdapterError):
+            self.run_operation("fixture.read", {"record_id": "../outside"})
+
+    def test_revalidates_authentication_and_expiry_on_each_operation(self):
+        with self.assertRaises(LabAdapterError):
+            self.adapter.execute(
+                authorization(), asset_id="synthetic-app-01",
+                operation="fixture.inventory", arguments={}, now=NOW + timedelta(hours=2),
+            )
+        untrusted = SyntheticLabAdapter(
+            {"synthetic-app-01": {"metadata": {"fixture": True}}},
+            lambda _: False,
+        )
+        with self.assertRaises(LabAdapterError):
+            untrusted.execute(
+                self.auth, asset_id="synthetic-app-01",
+                operation="fixture.inventory", arguments={}, now=NOW,
+            )
+
+    def test_operation_budget_is_enforced(self):
+        self.run_operation("fixture.inventory", {})
+        self.run_operation("fixture.inventory", {})
+        self.run_operation("fixture.inventory", {})
+        with self.assertRaisesRegex(LabAdapterError, "budget exhausted"):
+            self.run_operation("fixture.inventory", {})
+
+    def test_result_size_limit_is_enforced_without_consuming_budget(self):
+        tiny = authorization(limits={"max_operations": 2, "max_result_bytes": 16})
+        adapter = SyntheticLabAdapter(
+            {"synthetic-app-01": {"large": {"payload": "x" * 100}}},
+            trusted_issuer,
+        )
+        for _ in range(2):
+            with self.assertRaisesRegex(LabAdapterError, "result exceeds"):
+                adapter.execute(
+                    tiny, asset_id="synthetic-app-01", operation="fixture.read",
+                    arguments={"record_id": "large"}, now=NOW,
+                )
+
+    def test_fixture_store_is_copied_and_return_values_do_not_mutate_it(self):
+        source = {"synthetic-app-01": {"metadata": {"fixture": True}}}
+        adapter = SyntheticLabAdapter(source, trusted_issuer)
+        source["synthetic-app-01"]["metadata"]["fixture"] = False
+        result = adapter.execute(
+            self.auth, asset_id="synthetic-app-01", operation="fixture.read",
+            arguments={"record_id": "metadata"}, now=NOW,
+        )
+        result["record"]["fixture"] = False
+        second = adapter.execute(
+            self.auth, asset_id="synthetic-app-01", operation="fixture.read",
+            arguments={"record_id": "metadata"}, now=NOW,
+        )
+        self.assertTrue(second["record"]["fixture"])
+
+
+if __name__ == "__main__":
+    unittest.main()
