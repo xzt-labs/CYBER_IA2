@@ -122,7 +122,7 @@ class AuditSkillRegistryTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["lifecycle"] = "active"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-            activation_key = _sign_activation(catalog)
+            activation_key = _sign_activation(catalog, target)
             catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
 
             active = AuditSkillRegistry(target, activation_public_key=activation_key).as_active_catalog()
