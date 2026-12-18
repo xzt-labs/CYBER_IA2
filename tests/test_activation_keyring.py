@@ -177,6 +177,14 @@ class ActivationKeyringTests(unittest.TestCase):
         with self.assertRaises(ActivationKeyringError):
             self._provider(checkpoint=store)()
 
+    def test_requires_separate_revocation_store(self):
+        with self.assertRaises(ActivationKeyringError):
+            AuthenticatedActivationKeyringProvider(
+                lambda: self.envelope, authority_public_keys=self.authority_public,
+                checkpoint_store=self.checkpoint, revocation_store=self.checkpoint,
+                clock=self.clock,
+            )
+
     def test_rejects_duplicate_or_non_distinct_authority_roots(self):
         keys = dict(self.authority_public)
         keys["authority-3"] = keys["authority-2"]
