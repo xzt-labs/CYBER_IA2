@@ -1,7 +1,7 @@
 import unittest
 
 from model_gateway import ModelResponse, ToolCall
-from task_contract import create_task
+from task_contract import TaskContractError, create_task
 from task_orchestrator import OrchestrationError, run_task
 from agent_executor import ToolEnabledAgentExecutor
 from tool_runtime import ToolRegistry, ToolRuntime, ToolSpec
@@ -90,22 +90,16 @@ class PlanExecutionGuardTests(unittest.TestCase):
         self.assertEqual(result["reason"], "tool_call_limit_reached")
         self.assertEqual(executed, [])
 
-    def test_orchestrator_rejects_unordered_dependencies_before_execution(self):
-        task = create_task(
-            "dependency-order-001",
-            "Reject a plan whose dependency is scheduled later",
-            plan=[
-                {"id": "first", "depends_on": ["second"]},
-                {"id": "second", "depends_on": []},
-            ],
-        )
-
-        class NeverRun:
-            def execute(self, task, step):
-                raise AssertionError("Executor must not run for invalid dependency order.")
-
-        with self.assertRaisesRegex(OrchestrationError, "topológicamente ordenado"):
-            run_task(task, NeverRun())
+    def test_task_contract_rejects_unordered_dependencies_before_checkpoint(self):
+        with self.assertRaisesRegex(TaskContractError, "dependencias desconocidas o no ordenadas"):
+            create_task(
+                "dependency-order-001",
+                "Reject a plan whose dependency is scheduled later",
+                plan=[
+                    {"id": "first", "depends_on": ["second"]},
+                    {"id": "second", "depends_on": []},
+                ],
+            )
 
 
 if __name__ == "__main__":
