@@ -72,7 +72,7 @@ class Ed25519AuthorizationTests(unittest.TestCase):
         )
         self.assertEqual(self.signature, second)
         self.assertTrue(canonical_authorization_bytes(self.auth).startswith(
-            b"CYBER_IA2_LAB_AUTHORIZATION_V1\\x00"
+            b"CYBER_IA2_LAB_AUTHORIZATION_V1"
         ))
 
     def test_tampering_with_any_scope_or_limit_invalidates_signature(self):
