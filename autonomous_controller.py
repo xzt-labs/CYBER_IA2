@@ -190,8 +190,13 @@ class AutonomousTaskController:
         if len(step_ids) != len(set(step_ids)):
             raise AutonomousControllerError("Completed child task plan contains duplicate step IDs.")
         plan_sha256 = _fingerprint(plan)
-        if context.get("plan_sha256") != plan_sha256:
-            raise AutonomousControllerError("Child plan fingerprint does not match its checkpoint binding.")
+        outer_fingerprints = state.get("seen_plan_fingerprints")
+        if (context.get("plan_sha256") != plan_sha256
+                or not isinstance(outer_fingerprints, list)
+                or plan_sha256 not in outer_fingerprints):
+            raise AutonomousControllerError(
+                "Child plan fingerprint does not match the parent and child checkpoint bindings."
+            )
         if (task.get("completed_steps") != step_ids or task.get("pending_steps") != []
                 or set(task.get("results", {})) != set(step_ids)):
             raise AutonomousControllerError("Child task completion state is inconsistent with its plan.")
