@@ -275,11 +275,43 @@ class ExecutionLedger:
         safe_metadata = _clean(metadata or {})
         task = _redact_text(task.strip()[:MAX_FIELD])
         fingerprint = hashlib.sha256(task.casefold().encode()).hexdigest()
-        event_id = event_id or uuid.uuid4().hex
+        if event_id is None:
+            event_id = uuid.uuid4().hex
+        elif not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 128:
+            raise LedgerError("event_id debe ser un identificador no vacío de hasta 128 caracteres.")
         created_at = datetime.now(timezone.utc).isoformat()
         db = self.connect()
         try:
             db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT * FROM execution_events WHERE event_id=?", (event_id,)
+            ).fetchone()
+            if existing is not None:
+                expected = {
+                    "namespace": namespace.strip(), "task_fingerprint": fingerprint,
+                    "task": task, "status": status, "tool": tool.strip(),
+                    "tool_version": _redact_text(str(tool_version)[:256]),
+                    "model": _redact_text(str(model)[:256]),
+                    "environment": _redact_text(str(environment)[:512]),
+                    "duration_ms": duration_ms, "cost_microunits": cost_microunits,
+                    "evidence_sha256": evidence_hash,
+                    "validator_results": _canonical(validators),
+                    "metadata": _canonical(safe_metadata),
+                }
+                actual = {key: existing[key] for key in expected}
+                if actual != expected:
+                    raise LedgerError(
+                        "event_id ya existe con un payload distinto; se rechaza la colisión."
+                    )
+                db.commit()
+                return {
+                    "sequence": existing["sequence"], "event_id": event_id,
+                    "status": existing["status"],
+                    "evidence_sha256": existing["evidence_sha256"],
+                    "previous_hash": existing["previous_hash"],
+                    "event_hash": existing["event_hash"],
+                    "idempotent_replay": True,
+                }
             previous = db.execute(
                 "SELECT event_hash FROM execution_events ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
