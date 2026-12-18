@@ -17,6 +17,7 @@ def build_autonomous_controller(
     investigator,
     available_tools=(),
     research_tools=(),
+    allowed_tools_by_role: Mapping[str, Any] | None = None,
     planner_options: dict | None = None,
     controller_options: dict | None = None,
 ) -> AutonomousTaskController:
@@ -28,10 +29,33 @@ def build_autonomous_controller(
     """
     if not isinstance(executors_by_role, Mapping) or not executors_by_role:
         raise ValueError("At least one explicitly configured specialist role is required.")
+    if allowed_tools_by_role is None:
+        global_tools = available_tools
+        if isinstance(global_tools, (str, bytes)):
+            global_tools = ()
+        else:
+            global_tools = tuple(global_tools)
+        role_allowlists = {}
+        for role, specialist in executors_by_role.items():
+            configured = getattr(specialist, "allowed_tools", None)
+            if configured is None:
+                runtime = getattr(specialist, "runtime", None)
+                agent_id = getattr(specialist, "agent_id", None)
+                registry = getattr(runtime, "registry", None)
+                discover = getattr(registry, "discover", None)
+                if callable(discover) and isinstance(agent_id, str) and agent_id:
+                    configured = [item["name"] for item in discover(agent_id)]
+            role_allowlists[role] = global_tools if configured is None else configured
+    else:
+        role_allowlists = allowed_tools_by_role
+        if set(role_allowlists) != set(executors_by_role):
+            raise ValueError("allowed_tools_by_role must define exactly the configured specialist roles.")
+
     planner = TaskPlanner(
         planner_gateway,
         available_tools=available_tools,
         research_tools=research_tools,
+        allowed_tools_by_role=role_allowlists,
         **dict(planner_options or {}),
     )
     dispatcher = RoleBasedStepExecutor(executors_by_role)
