@@ -15,6 +15,7 @@ from execution_ledger import (
     GENESIS, ExecutionLedger, LedgerError, _canonical, _clean, _digest, _redact_text,
 )
 from lab_authorization_anchor import LedgerAnchorError, SignedFileLedgerAnchor
+from remote_ledger_anchor import MonotonicAnchorBackend, RemoteMonotonicLedgerAnchor
 
 _NAMESPACE = "cyber_ia2.lab_authorization"
 _OPERATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -28,14 +29,16 @@ class AuthorizationConsumptionError(LedgerError):
 class AuthorizationConsumptionLedger(ExecutionLedger):
     """ExecutionLedger with persistent budgets and a required external anchor."""
 
-    def __init__(self, path=None, *, anchor: SignedFileLedgerAnchor, initialize=True):
-        if not isinstance(anchor, SignedFileLedgerAnchor):
+    def __init__(self, path=None, *, anchor, initialize=True):
+        if not isinstance(anchor, (SignedFileLedgerAnchor, RemoteMonotonicLedgerAnchor)):
             raise AuthorizationConsumptionError(
-                "A separately provisioned signed external ledger anchor is required."
+                "A signed file anchor or remote monotonic CAS anchor is required."
             )
         self.anchor = anchor
         super().__init__(path, initialize=initialize)
-        if anchor.path.parent == self.path.parent or anchor.path == self.path:
+        if isinstance(anchor, SignedFileLedgerAnchor) and (
+            anchor.path.parent == self.path.parent or anchor.path == self.path
+        ):
             raise AuthorizationConsumptionError(
                 "External anchor must be stored outside the SQLite ledger directory."
             )
@@ -298,7 +301,7 @@ class AuthorizationConsumptionLedger(ExecutionLedger):
             # writes leaves an anchor-ahead mismatch and intentionally blocks
             # future operations; it is never repaired automatically.
             try:
-                self.anchor.append(sequence, event_hash)
+                self.anchor.append(sequence, event_hash, operation_id=operation_id)
             except LedgerAnchorError as error:
                 raise AuthorizationConsumptionError(
                     "External ledger anchor could not be committed; operation denied."
