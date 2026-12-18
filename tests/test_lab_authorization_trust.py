@@ -271,16 +271,23 @@ class LabAuthorizationTrustTests(unittest.TestCase):
             lambda _: True, lambda: registry(), provider,
             lambda: copy.deepcopy(self.attestor_state), clock=lambda: NOW,
         )
-        original_verify = Ed25519PublicKey.verify
+        original_from_public_bytes = Ed25519PublicKey.from_public_bytes
 
-        def verify_then_mutate(public_key, signature, data):
-            result = original_verify(public_key, signature, data)
-            # Simulate a provider-owned object changing immediately after the
-            # signature has been checked but before semantic claims are read.
-            statement["environment_id"] = "attacker-controlled-environment"
-            return result
+        class MutatingPublicKey:
+            def __init__(self, raw_key):
+                self.public_key = original_from_public_bytes(raw_key)
 
-        with patch.object(Ed25519PublicKey, "verify", new=verify_then_mutate):
+            def verify(self, signature, data):
+                result = self.public_key.verify(signature, data)
+                # Simulate a provider-owned object changing immediately after
+                # successful signature verification, before semantic checks.
+                statement["environment_id"] = "attacker-controlled-environment"
+                return result
+
+        with patch(
+            "lab_authorization_trust.Ed25519PublicKey.from_public_bytes",
+            side_effect=lambda raw_key: MutatingPublicKey(raw_key),
+        ):
             self.assertTrue(verifier(self.auth))
 
         self.assertEqual(statement["environment_id"], "attacker-controlled-environment")
