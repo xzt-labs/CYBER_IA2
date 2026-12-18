@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable
 
 from execution_attempt_budget import ExecutionAttemptBudget
+from experience_integration import record_iteration_experience
 from task_contract import create_task
 from task_orchestrator import run_task
 from task_supervisor import SupervisedStepExecutor
@@ -207,6 +208,16 @@ class AutonomousTaskController:
                 "plan_sha256": fingerprint,
             }
             state["iterations"].append(iteration_record)
+
+            if self.ledger is not None:
+                try:
+                    record_iteration_experience(
+                        ledger=self.ledger, task=task, steps=steps,
+                        result=result, iteration=iteration_number,
+                    )
+                except Exception:
+                    state.update(status="blocked", stop_reason="experience_recording_failed")
+                    return state
 
             if budgeted_executor.exhausted and result["status"] != "completed":
                 state.update(status="exhausted", stop_reason="action_limit")
