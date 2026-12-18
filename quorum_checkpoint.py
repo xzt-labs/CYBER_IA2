@@ -99,10 +99,14 @@ class QuorumMonotonicCheckpointStore:
                     continue
                 try:
                     accepted = replica.compare_and_set(state[0], new_revision, fingerprint)
-                    if accepted is not True:
-                        continue
                 except Exception:
                     # An ambiguous response is resolved only by quorum read-after-write.
+                    continue
+                if type(accepted) is not bool:
+                    raise QuorumMonotonicCheckpointError(
+                        "Replica CAS result must be a literal boolean."
+                    )
+                if not accepted:
                     continue
             committed = self._select(self._read_all())
             if committed == target:

@@ -168,12 +168,13 @@ class QuorumTrustedTimeSequenceStore:
                     accepted = replica.compare_and_set(
                         state[0], new_sequence, utc_time, fingerprint,
                     )
-                    # Only literal True is a confirmed replica CAS.
-                    if accepted is not True:
-                        continue
                 except Exception:
                     # A lost response is ambiguous. Only quorum read-after-write
                     # can establish whether the operation committed.
+                    continue
+                if type(accepted) is not bool:
+                    raise QuorumCheckpointError("Replica CAS result must be a literal boolean.")
+                if not accepted:
                     continue
 
             after = self._read_all()
