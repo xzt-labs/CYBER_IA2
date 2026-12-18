@@ -11,15 +11,17 @@ class ExecutionAttemptBudget:
     remain separately bounded by each specialist executor's own per-step limits.
     """
 
-    def __init__(self, executor, *, max_attempts: int):
+    def __init__(self, executor, *, max_attempts: int, initial_attempts: int = 0):
         if executor is None or not callable(getattr(executor, "execute", None)):
             raise ValueError("executor must implement execute(task, step).")
         if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
             raise ValueError("max_attempts must be a positive integer.")
+        if isinstance(initial_attempts, bool) or not isinstance(initial_attempts, int) or not 0 <= initial_attempts <= max_attempts:
+            raise ValueError("initial_attempts must be between zero and max_attempts.")
         self.executor = executor
         self.max_attempts = max_attempts
-        self.attempts = 0
-        self.exhausted = False
+        self.attempts = initial_attempts
+        self.exhausted = initial_attempts >= max_attempts
 
     @property
     def provider(self):

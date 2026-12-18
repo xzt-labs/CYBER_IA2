@@ -120,5 +120,27 @@ class TaskPlannerTests(unittest.TestCase):
 
 
 
+    def test_rejects_tools_not_allowed_for_the_selected_specialist_role(self):
+        plan = sample_plan()
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            allowed_tools_by_role={"workspace_executor": []},
+        )
+        with self.assertRaisesRegex(TaskPlanningError, "unavailable to role"):
+            planner.create_plan(plan["objective"])
+
+    def test_rejects_unconfigured_specialist_role(self):
+        plan = sample_plan()
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            allowed_tools_by_role={"another_role": ["workspace.read_text"]},
+        )
+        with self.assertRaisesRegex(TaskPlanningError, "unconfigured agent role"):
+            planner.create_plan(plan["objective"])
+
+
+
 if __name__ == "__main__":
     unittest.main()

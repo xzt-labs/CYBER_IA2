@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from system_composition import build_autonomous_controller
@@ -16,7 +17,11 @@ class FakeExecutor:
     provider = "cold-test"
     model = "worker"
 
+    def __init__(self):
+        self.calls = 0
+
     def execute(self, task, step):
+        self.calls += 1
         return {"status": "completed", "output": "ok"}
 
 
@@ -54,6 +59,60 @@ class SystemCompositionTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["reason"], "unconfigured_agent_role")
+
+
+    def test_composed_system_runs_planner_specialist_supervisor_and_verifier_end_to_end(self):
+        plan = {
+            "schema": "cyber-ia2-plan-v1",
+            "schema_version": 1,
+            "plan_id": "composition-e2e-001",
+            "objective": "Complete one deterministic operation",
+            "assumptions": [],
+            "knowledge_assessment": {"available_skills": ["IMPLEMENTATION"], "gaps": []},
+            "research": {"required": False, "questions": []},
+            "subtasks": [{
+                "id": "execute",
+                "objective": "Perform one deterministic operation",
+                "description": "Return a deterministic result for the integration fixture.",
+                "depends_on": [],
+                "skill_ids": ["IMPLEMENTATION"],
+                "agent_role": "executor",
+                "required_capabilities": [],
+                "allowed_tools": ["workspace.read_text"],
+                "expected_evidence": ["deterministic executor output"],
+                "acceptance": {"checks": [
+                    {"path": "status", "operator": "equals", "value": "completed"},
+                    {"path": "output", "operator": "non_empty"},
+                ]},
+                "budget": {
+                    "max_attempts": 1, "max_model_turns": 1,
+                    "max_tool_calls": 0, "time_limit_seconds": 30,
+                },
+                "stop_conditions": ["Executor returns a non-completed result."],
+            }],
+        }
+
+        class PlanningGateway:
+            provider = "cold-test"
+            model = "planner"
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(content=json.dumps(plan), provider=self.provider, model=self.model)
+
+        executor = FakeExecutor()
+        controller = build_autonomous_controller(
+            planner_gateway=PlanningGateway(),
+            executors_by_role={"executor": executor},
+            evidence_verifier=FakeVerifier(),
+            investigator=lambda data: {"findings": ["not needed in successful path"]},
+            available_tools={"workspace.read_text"},
+            controller_options={"max_actions": 2},
+        )
+        result = controller.run("composition-e2e-001", plan["objective"])
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["stop_reason"], "all_steps_independently_verified")
+        self.assertEqual(executor.calls, 1)
+        self.assertEqual(result["executor_attempt_count"], 1)
+
 
 
 if __name__ == "__main__":
