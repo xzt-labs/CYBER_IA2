@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from trusted_time import TrustedTimeClock
 
 ATTESTOR_TRUST_SNAPSHOT_SCHEMA = "cyber-ia2-attestor-trust-snapshot-v1"
 _DOMAIN = b"CYBER_IA2_ATTESTOR_TRUST_SNAPSHOT_V1\\x00"
@@ -96,9 +97,9 @@ class AuthenticatedAttestorTrustProvider:
         self._key_id = trusted_key_id
         self._public = Ed25519PublicKey.from_public_bytes(trusted_public_key)
         self._checkpoint = checkpoint_store
-        if not callable(clock):
+        if not isinstance(clock, TrustedTimeClock):
             raise AttestorTrustError(
-                "A trusted-time clock is required; host-local time is forbidden."
+                "A TrustedTimeClock is required; arbitrary or host-local clocks are forbidden."
             )
         self._clock = clock
         self._max_age = max_snapshot_age_seconds
