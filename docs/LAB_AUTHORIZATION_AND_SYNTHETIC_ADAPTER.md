@@ -172,3 +172,10 @@ El doble de checkpoint con lock/barrier solo prueba el comportamiento del client
 
 
 **Supuesto de tiempo pendiente:** la frescura depende del reloj UTC del host. La monotonic clock solo mide duración dentro del proceso y no protege frente a un retroceso del reloj civil durante un reinicio. Antes de producción se necesita una fuente de tiempo confiable/monitorizada o una atestación temporal independiente; una hora local manipulable no basta para demostrar expiración real.
+
+
+## Frontera del adaptador protegido
+
+`SyntheticLabAdapter` es el punto de entrada protegido y solo acepta el resultado sellado por `build_trusted_time_lab_authorization_verifier`. Rechaza callbacks arbitrarios y objetos `LabAuthorizationTrustVerifier` construidos directamente. `SyntheticFixtureAdapter` conserva la inyección de verificadores únicamente para pruebas unitarias del comportamiento del fixture; no debe utilizarse como adaptador operativo.
+
+La marca de composición es una defensa de integridad arquitectónica dentro del proceso Python, no una frontera frente a código local malicioso con capacidad de importar módulos, modificar objetos o ejecutar código arbitrario. La seguridad de producción sigue dependiendo de la protección del proceso y de los proveedores externos autenticados y persistentes.
