@@ -83,6 +83,44 @@ class IndependentEvidenceVerifierTests(unittest.TestCase):
         with self.assertRaises(EvidenceVerificationError):
             self.verifier.verify({"claims": [{"id": "x", "statement": "", "evidence": []}]})
 
+    def test_authenticator_receives_claim_context_for_relation_validation(self):
+        seen = []
+        def authenticate(record):
+            seen.append(record)
+            claim = record.get("claim", {})
+            content = record.get("content", {})
+            return (
+                claim.get("statement") == "The target is healthy"
+                and record.get("relation") == "supports"
+                and content.get("observation") == "healthy"
+                and record.get("source_id") in {"source-a", "source-b"}
+            )
+        verifier = IndependentEvidenceVerifier(authenticate)
+        evidence = [
+            item("source-a", "group-a", content={"observation": "healthy"}),
+            item("source-b", "group-b", content={"observation": "healthy"}),
+        ]
+        report = verifier.verify(result(evidence))
+        self.assertEqual(report["status"], "verified")
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0]["claim"]["id"], "claim-1")
+        self.assertEqual(seen[0]["claim"]["statement"], "The target is healthy")
+
+    def test_authenticator_can_reject_evidence_unrelated_to_claim(self):
+        def authenticate(record):
+            return (
+                record.get("claim", {}).get("statement") == "The target is healthy"
+                and record.get("relation") == "supports"
+                and record.get("content", {}).get("observation") == "healthy"
+            )
+        verifier = IndependentEvidenceVerifier(authenticate)
+        report = verifier.verify(result([
+            item("source-a", "group-a", content={"observation": "database version"}),
+            item("source-b", "group-b", content={"observation": "database version"}),
+        ]))
+        self.assertEqual(report["status"], "indeterminate")
+        self.assertEqual(report["claims"][0]["support_source_count"], 0)
+
     def test_authenticator_exception_fails_closed(self):
         verifier = IndependentEvidenceVerifier(lambda _: (_ for _ in ()).throw(RuntimeError()))
         report = verifier.verify(result([item("source-a", "group-a"),
