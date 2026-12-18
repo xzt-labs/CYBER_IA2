@@ -54,15 +54,15 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_network_diagnostics.py' -v
       - name: Deterministic task supervisor tests
         run: python -m unittest discover -s tests -p 'test_task_supervisor.py' -v
-
       - name: Planner contract and validator tests
         run: python -m unittest discover -s tests -p 'test_plan_validator.py' -v
       - name: Model-backed task planner tests
         run: python -m unittest discover -s tests -p 'test_task_planner.py' -v
       - name: Plan execution guard tests
         run: python -m unittest discover -s tests -p 'test_plan_execution_guards.py' -v
-
       - name: Independent evidence verifier tests
         run: python -m unittest discover -s tests -p 'test_independent_verifier.py' -v
       - name: Autonomous task controller tests
         run: python -m unittest discover -s tests -p 'test_autonomous_controller.py' -v
+      - name: Modular skill system tests
+        run: python -m unittest discover -s tests -p 'test_skill_system.py' -v

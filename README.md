@@ -15,11 +15,11 @@ Estado: fundación arquitectónica en construcción. La migración desde CYBER_A
 - Herramientas Git de solo lectura: estado, resumen del diff y commits recientes.
 - Composición lista para conectar un agente designado a Ollama y al workspace local (`agent_runtime.py`).
 - Prueba integral en frío del ciclo tarea-agente-herramienta-evidencia-checkpoint.
+- Contrato declarativo, registro de solo lectura y constructor de candidatos de Skills.
 
-Consulta [la arquitectura](docs/ARCHITECTURE.md) y la [auditoría de migración](docs/MIGRATION_AUDIT.md).
+Consulta [la arquitectura](docs/ARCHITECTURE.md), la [auditoría de migración](docs/MIGRATION_AUDIT.md), el [planificador](docs/PLANNER.md) y el [sistema modular de Skills](docs/SKILL_SYSTEM.md).
 
 **Estado de integración:** Ollama requiere un servidor accesible y un modelo instalado para inferencia real. Los adaptadores de workspace/Git se conectan a un directorio local cuando el runtime los registra. No se han añadido aún conectores para web, GitHub API, bases de datos ni servicios externos. La CI prueba el workspace en un directorio temporal y usa dobles deterministas para el gateway; no prueba el equipo local del usuario.
-
 
 ### Validar el ciclo completo en frío
 
@@ -27,6 +27,7 @@ Antes de conectar un modelo real, ejecuta:
 
 ```bash
 python -m unittest discover -s tests -p 'test_cold_end_to_end.py' -v
+python -m unittest discover -s tests -p 'test_skill_system.py' -v
 python -m unittest discover -s tests -v
 ```
 
@@ -42,9 +43,12 @@ Los pasos deben declarar criterios `acceptance.checks`. `supervise_executor()` c
 
 ### Planificador y contrato de subtareas
 
-La rama de planificación incorpora `task_planner.py`, el contrato `cyber-ia2-plan-v1` y el validador independiente `plan_validator.py`. El planificador produce propuestas JSON sin herramientas; el validador comprueba skills del catálogo, herramientas disponibles, aceptación, dependencias y presupuestos. El ejecutor recibe los playbooks seleccionados y aplica la allowlist de herramientas por subtarea. Consulta [la documentación del planificador](docs/PLANNER.md) y sus límites.
+La rama de planificación incorpora `task_planner.py`, el contrato `cyber-ia2-plan-v1` y el validador independiente `plan_validator.py`. El planificador produce propuestas JSON sin herramientas; el validador comprueba Skills del catálogo, allowlists, aceptación, dependencias y presupuestos. Consulta [la documentación del planificador](docs/PLANNER.md).
 
+### Verificación independiente de evidencias
 
-## Independent evidence verification
+Las subtareas planificadas requieren verificación independiente después de los criterios deterministas de aceptación. Debe configurarse `SupervisedStepExecutor` con un verificador y un adaptador autenticador de fuentes confiable. Sin ese adaptador, las subtareas planificadas quedan bloqueadas/indeterminadas. Consulta `docs/EVIDENCE_VERIFICATION.md`.
 
-Planner-produced subtasks require independent evidence verification after deterministic acceptance checks. Configure SupervisedStepExecutor with an IndependentEvidenceVerifier and a trusted source-authenticator adapter. Without that adapter, planned subtasks fail closed as blocked/indeterminate. See docs/EVIDENCE_VERIFICATION.md.
+### Sistema modular de Skills
+
+La primera fase añade un contrato versionado, un registro que reutiliza el catálogo existente y un constructor de paquetes candidatos. Los candidatos quedan en estado draft, no ejecutan código, no reciben permisos y no se incorporan automáticamente al catálogo. La activación requiere una fase posterior y aprobación explícita. Consulta [docs/SKILL_SYSTEM.md](docs/SKILL_SYSTEM.md).
