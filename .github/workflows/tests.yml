@@ -48,3 +48,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_agent_runtime.py' -v
       - name: Cold end-to-end integration tests
         run: python -m unittest discover -s tests -p 'test_cold_end_to_end.py' -v
+      - name: Local environment inventory tests
+        run: python -m unittest discover -s tests -p 'test_environment_inventory.py' -v
