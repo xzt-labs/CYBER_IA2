@@ -253,6 +253,132 @@ class AutonomousTaskController:
             _resume_state=state,
         )
 
+    def _recover_retryable_blocked_child(self, task_id: str, state: dict[str, Any],
+                                         task: dict[str, Any]) -> dict[str, Any]:
+        """Continue the outer loop after a fully recorded supervisor retry exhaustion."""
+        child_id = state.get("active_task_id")
+        iteration = state.get("iteration")
+        context = task.get("context", {})
+        if (task.get("inflight_step") is not None
+                or task.get("status") != "blocked"
+                or not _retry_exhaustion_is_investigable(task)
+                or task.get("task_id") != child_id
+                or task.get("objective") != state.get("objective")
+                or task.get("scope") != (state.get("scope") if state.get("scope") is not None else {})
+                or task.get("constraints") != (state.get("constraints") if state.get("constraints") is not None else [])
+                or not isinstance(context, dict)
+                or context.get("autonomous_parent_task_id") != task_id
+                or context.get("autonomous_iteration") != iteration):
+            raise AutonomousControllerError(
+                "Blocked child is not a fully recorded retry-exhaustion boundary; reconcile it explicitly."
+            )
+        plan = task.get("plan")
+        if not isinstance(plan, list) or not plan:
+            raise AutonomousControllerError("Retry-exhausted child has no valid plan.")
+        plan_sha256 = _fingerprint(plan)
+        if (context.get("plan_sha256") != plan_sha256
+                or plan_sha256 not in state.get("seen_plan_fingerprints", [])):
+            raise AutonomousControllerError("Retry-exhausted child plan binding is inconsistent.")
+        attempts_count = 0
+        for result in task.get("results", {}).values():
+            if not isinstance(result, dict):
+                raise AutonomousControllerError("Retry-exhausted child results are malformed.")
+            supervision = result.get("supervision", {})
+            attempts = supervision.get("attempts", []) if isinstance(supervision, dict) else []
+            if (not isinstance(attempts, list)
+                    or any(not isinstance(item, dict) for item in attempts)
+                    or (isinstance(supervision, dict)
+                        and supervision.get("active_attempt") is not None)):
+                raise AutonomousControllerError("Retry-exhausted child has an uncertain attempt.")
+            for index, attempt in enumerate(attempts, start=1):
+                if (isinstance(attempt.get("attempt"), bool)
+                        or attempt.get("attempt") != index
+                        or attempt.get("executor_status") not in {"completed", "failed"}
+                        or not isinstance(attempt.get("comparison"), dict)):
+                    raise AutonomousControllerError("Retry-exhausted child attempt history is inconsistent.")
+            attempts_count += len(attempts)
+        baseline = state.get("action_count")
+        if (isinstance(baseline, bool) or not isinstance(baseline, int)
+                or baseline < 0 or baseline + attempts_count > self.max_actions):
+            raise AutonomousControllerError("Retry-exhausted child exceeds the global attempt budget.")
+        state["action_count"] = baseline + attempts_count
+        state["executor_attempt_count"] = state["action_count"]
+        iteration_record = {
+            "iteration": iteration, "task_id": child_id, "status": task["status"],
+            "completed_steps": list(task.get("completed_steps", [])),
+            "pending_steps": list(task.get("pending_steps", [])),
+            "failures": copy.deepcopy(task.get("failures", [])),
+            "results": copy.deepcopy(task.get("results", {})),
+            "plan_sha256": plan_sha256,
+        }
+        state["iterations"].append(iteration_record)
+        state["active_task_id"] = None
+        if self.ledger is not None:
+            try:
+                record_iteration_experience(
+                    ledger=self.ledger, task=task, steps=plan,
+                    result=task, iteration=iteration,
+                )
+            except Exception as error:
+                raise AutonomousControllerError("Could not persist retry-exhaustion experience.") from error
+        if (state["action_count"] >= self.max_actions
+                or iteration >= self.max_iterations
+                or state.get("investigation_call_count", 0) >= self.max_investigation_calls):
+            state["status"] = "exhausted"
+            state["phase"] = "terminal"
+            state["stop_reason"] = (
+                "action_limit" if state["action_count"] >= self.max_actions
+                else "iteration_limit" if iteration >= self.max_iterations
+                else "investigation_call_limit"
+            )
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            return state
+
+        investigation_input = {
+            "task_id": task_id, "objective": state["objective"],
+            "failed_iteration": iteration_record,
+            "prior_investigations": state["investigations"],
+            "remaining_actions": self.max_actions - state["action_count"],
+        }
+        state["investigation_call_count"] += 1
+        investigation_id = _fingerprint({
+            "task_id": task_id, "iteration": iteration,
+            "child_task_id": child_id, "input": investigation_input,
+        })
+        state["investigation_intent"] = {
+            "id": investigation_id, "iteration": iteration,
+            "child_task_id": child_id,
+            "input_sha256": _fingerprint(investigation_input),
+            "input": copy.deepcopy(investigation_input), "status": "started",
+        }
+        state["phase"] = "investigating"
+        save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+        started = time.monotonic()
+        investigation = self.investigator(copy.deepcopy(investigation_input))
+        if not isinstance(investigation, dict) or not investigation.get("findings"):
+            state["status"] = "blocked"
+            state["phase"] = "terminal"
+            state["stop_reason"] = "investigation_produced_no_findings"
+            state["investigation_intent"]["status"] = "returned_without_findings"
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            return state
+        state["investigations"].append(investigation)
+        previous_context = dict(state.get("previous_context", {}))
+        previous_context.update({
+            "latest_investigation": investigation,
+            "latest_failure": iteration_record,
+        })
+        state["previous_context"] = previous_context
+        state["investigation_intent"] = None
+        state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + time.monotonic() - started
+        state["phase"] = "ready"
+        save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+        return self.run(
+            task_id, state["objective"], scope=state.get("scope"),
+            constraints=state.get("constraints"), context=state.get("base_context"),
+            _resume_state=state,
+        )
+
     def _resume_executing_iteration(self, task_id: str, state: dict[str, Any]) -> dict[str, Any]:
         """Resume a child only at a durable boundary between supervisor attempts."""
         child_id = state.get("active_task_id")
@@ -267,6 +393,10 @@ class AutonomousTaskController:
         child = restored["task"]
         if child.get("status") == "completed":
             return self._adopt_committed_iteration(task_id, state)
+        if (child.get("status") == "blocked"
+                and child.get("inflight_step") is None
+                and _retry_exhaustion_is_investigable(child)):
+            return self._recover_retryable_blocked_child(task_id, state, child)
         if child.get("status") == "failed":
             raise AutonomousControllerError(
                 "Child task is terminal (failed); reconcile its recorded result explicitly."
