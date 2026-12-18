@@ -6,10 +6,12 @@ from issuer_keyring_trust import *
 from trusted_time_test_utils import trusted_clock
 NOW=datetime(2026,12,18,15,0,tzinfo=timezone.utc)
 class CP:
- def __init__(self,r,f):self.v={"revision":r,"fingerprint":f};self.mode=""
+ def __init__(self,r,f):self.v={"revision":r,"fingerprint":f};self.mode="";self.reads=0
  def read(self):
   x=dict(self.v)
-  if self.mode=="bad":x["revision"]=float(x["revision"])
+  if self.mode=="bad":
+   self.reads+=1
+   if self.reads>=2:x["revision"]=float(x["revision"])
   return x
  def compare_and_set(self,o,n,f):
   if self.mode=="false" or self.v["revision"]!=o:return False
@@ -55,7 +57,7 @@ class Tests(unittest.TestCase):
  def test_cas_false_and_bad_readback(self):
   self.change(revision=2);self.cp.mode="false"
   with self.assertRaisesRegex(IssuerKeyringTrustError,"CAS failed"):self.p()()
-  self.cp.mode="bad"
+  self.cp.mode="bad";self.cp.reads=0
   with self.assertRaisesRegex(IssuerKeyringTrustError,"read-after-write"):self.p()()
  def test_malformed_revocation(self):
   self.change(revision=2,revoked_key_ids=["bad id"])
