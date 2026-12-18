@@ -134,6 +134,14 @@ class AutonomousTaskController:
             raise AutonomousControllerError("Controller checkpoint is not resumable.")
         if state.get("phase") == "executing":
             return self._adopt_committed_iteration(task_id, state)
+        if state.get("phase") == "investigating":
+            intent = state.get("investigation_intent") or {}
+            intent_id = intent.get("id", "unknown") if isinstance(intent, dict) else "unknown"
+            raise AutonomousControllerError(
+                "Investigation outcome is uncertain (intent "
+                f"{intent_id}); automatic replay is disabled. Reconcile the investigation "
+                "result explicitly before continuing."
+            )
         if state.get("phase") not in {"ready", "planning"}:
             raise AutonomousControllerError(
                 "Automatic resume is unsafe: reconcile any in-flight task through task_orchestrator first."
@@ -197,7 +205,17 @@ class AutonomousTaskController:
             ) from error
         task = restored["task"]
         context = task.get("context", {})
-        if (task.get("status") != "completed" or task.get("inflight_step") is not None
+        if task.get("status") in {"failed", "blocked"}:
+            raise AutonomousControllerError(
+                f"Child task is terminal ({task['status']}); automatic retry or replanning "
+                "is disabled. Reconcile its recorded result explicitly."
+            )
+        if task.get("inflight_step") is not None:
+            raise AutonomousControllerError(
+                "Child task contains an uncertain in-flight step; reconcile it through "
+                "task_orchestrator before autonomous recovery."
+            )
+        if (task.get("status") != "completed"
                 or task.get("objective") != state.get("objective")
                 or task.get("scope") != (state.get("scope") if state.get("scope") is not None else {})
                 or task.get("constraints") != (state.get("constraints") if state.get("constraints") is not None else [])
@@ -556,12 +574,29 @@ class AutonomousTaskController:
                 state.update(status="exhausted", stop_reason="investigation_call_limit")
                 return finish()
             state["investigation_call_count"] += 1
-            persist()
+            investigation_id = _fingerprint({
+                "task_id": task_id,
+                "iteration": iteration_number,
+                "child_task_id": iteration_task_id,
+                "input": investigation_input,
+            })
+            state["investigation_intent"] = {
+                "id": investigation_id,
+                "iteration": iteration_number,
+                "child_task_id": iteration_task_id,
+                "input_sha256": _fingerprint(investigation_input),
+                "status": "started",
+            }
+            # Commit intent before invoking a callback that may perform external
+            # research. A crash after this point must never trigger blind replay.
+            persist("investigating")
             investigation = self.investigator(investigation_input)
             if not isinstance(investigation, dict) or not investigation.get("findings"):
+                state["investigation_intent"]["status"] = "returned_without_findings"
                 state.update(status="blocked", stop_reason="investigation_produced_no_findings")
                 return finish()
             state["investigations"].append(investigation)
+            state["investigation_intent"] = None
             previous_context = {
                 **previous_context,
                 "latest_investigation": investigation,

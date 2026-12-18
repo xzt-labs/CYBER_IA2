@@ -294,5 +294,72 @@ class AutonomousRecoveryCrashMatrixTests(unittest.TestCase):
         self.assertEqual(executor.calls, [])
 
 
+    def test_interrupted_investigation_is_recorded_and_never_replayed_automatically(self):
+        class FailingExecutor(Executor):
+            def execute(self, task, step):
+                self.calls.append((task["task_id"], step["id"]))
+                return {"status": "failed", "error": "controlled executor failure"}
+
+        executor = FailingExecutor()
+        investigation_calls = []
+
+        def interrupted_investigator(data):
+            investigation_calls.append(data)
+            raise SimulatedProcessCrash("crash during investigator callback")
+
+        controller = AutonomousTaskController(
+            planner=Planner(), executor=executor, evidence_verifier=Verifier(),
+            investigator=interrupted_investigator, checkpoint_root=self.root,
+            max_iterations=2, max_attempts=1,
+        )
+        with self.assertRaises(SimulatedProcessCrash):
+            controller.run("crash-during-investigation", "Do not replay uncertain research")
+
+        saved = load_controller_checkpoint("crash-during-investigation", root=self.root)
+        self.assertEqual(saved["phase"], "investigating")
+        self.assertEqual(saved["investigation_call_count"], 1)
+        intent = saved.get("investigation_intent")
+        self.assertIsInstance(intent, dict)
+        self.assertEqual(intent["status"], "started")
+        self.assertEqual(intent["child_task_id"], "crash-during-investigation.i1")
+        self.assertEqual(len(investigation_calls), 1)
+
+        replayed_calls = []
+        replacement = AutonomousTaskController(
+            planner=Planner(), executor=Executor(), evidence_verifier=Verifier(),
+            investigator=lambda data: replayed_calls.append(data) or {"findings": ["must not run"]},
+            checkpoint_root=self.root, max_iterations=2, max_attempts=1,
+        )
+        with self.assertRaisesRegex(AutonomousControllerError, "outcome is uncertain"):
+            replacement.resume("crash-during-investigation")
+        self.assertEqual(replayed_calls, [])
+        self.assertEqual(len(investigation_calls), 1)
+
+    def test_failed_or_blocked_child_checkpoint_is_never_retried_automatically(self):
+        for child_status in ("failed", "blocked"):
+            with self.subTest(child_status=child_status):
+                task_id = f"terminal-child-{child_status}"
+                executor = Executor()
+                controller = self.make_controller(executor)
+                real_run_task = controller_module.run_task
+
+                def crash_after_task_commit(*args, **kwargs):
+                    result = real_run_task(*args, **kwargs)
+                    raise SimulatedProcessCrash("crash before outer commit")
+
+                with patch.object(controller_module, "run_task", side_effect=crash_after_task_commit):
+                    with self.assertRaises(SimulatedProcessCrash):
+                        controller.run(task_id, "Preserve terminal child state")
+
+                child = load_task_checkpoint(f"{task_id}.i1", root=self.root)["task"]
+                child["status"] = child_status
+                save_task_checkpoint(child, root=self.root)
+
+                replacement_executor = Executor()
+                with self.assertRaisesRegex(AutonomousControllerError, "Child task is terminal"):
+                    self.make_controller(replacement_executor).resume(task_id)
+                self.assertEqual(replacement_executor.calls, [])
+                self.assertEqual(len(executor.calls), 1)
+
 if __name__ == "__main__":
     unittest.main()

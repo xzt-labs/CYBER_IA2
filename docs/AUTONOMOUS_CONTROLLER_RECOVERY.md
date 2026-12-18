@@ -87,6 +87,24 @@ verificador.
   herramientas, ni un watchdog que interrumpa una inferencia que exceda el
   presupuesto temporal.
 
+## Investigación interrumpida: intención durable y no replay
+
+Antes de llamar al investigador, el controlador persiste una intención con ID
+determinista, iteración, tarea hija e hash de la entrada, y cambia la fase a
+`investigating`. Si el proceso cae durante la llamada o después de que el
+investigador haya producido un resultado pero antes de confirmarlo, `resume()`
+rechaza la repetición automática e informa el ID de intención. La recuperación
+requiere reconciliar explícitamente el resultado con el adaptador/investigador
+correspondiente. El ID correlaciona la operación; no garantiza idempotencia del
+proveedor ni demuestra que un efecto externo ocurrió una sola vez.
+
+Las tareas hijas terminales `failed` y `blocked` tampoco se vuelven a ejecutar
+ni se convierten automáticamente en una nueva planificación. El controlador
+rechaza su adopción y exige reconciliar el resultado registrado. Una tarea con
+un paso en vuelo conserva la frontera de reconciliación del orquestador. Solo
+una hija `completed` que supere las validaciones de adopción anteriores puede
+cerrar automáticamente la iteración.
+
 ## Ejecución interrumpida: no replay automático
 
 Si el checkpoint registra la fase `executing`, `resume()` se niega a continuar automáticamente. El checkpoint de la tarea puede conservar un `inflight_step` cuyo resultado sea incierto. Primero debe usarse el procedimiento de reconciliación del orquestador, con un verificador explícito vinculado al task ID, step ID y hash del checkpoint. No se permite inferir que la operación no ocurrió ni volver a invocarla.

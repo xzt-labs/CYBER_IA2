@@ -35,7 +35,7 @@ def save_controller_checkpoint(task_id: str, state: dict[str, Any], *, root=None
         raise AutonomousControllerCheckpointError("Controller checkpoint identity mismatch.")
     if state.get("schema") != SCHEMA:
         raise AutonomousControllerCheckpointError("Unsupported controller checkpoint schema.")
-    if state.get("phase") not in {"ready", "planning", "executing", "terminal"}:
+    if state.get("phase") not in {"ready", "planning", "executing", "investigating", "terminal"}:
         raise AutonomousControllerCheckpointError("Invalid controller checkpoint phase.")
     try:
         safe_state = redact_sensitive_data(copy.deepcopy(state))
@@ -69,7 +69,7 @@ def load_controller_checkpoint(task_id: str, *, root=None) -> dict:
         raise AutonomousControllerCheckpointError("Controller checkpoint payload is malformed.")
     if state.get("task_id") != task_id or state.get("schema") != SCHEMA:
         raise AutonomousControllerCheckpointError("Controller checkpoint binding mismatch.")
-    if state.get("phase") not in {"ready", "planning", "executing", "terminal"}:
+    if state.get("phase") not in {"ready", "planning", "executing", "investigating", "terminal"}:
         raise AutonomousControllerCheckpointError("Controller checkpoint phase is invalid.")
     return copy.deepcopy(state)
 
