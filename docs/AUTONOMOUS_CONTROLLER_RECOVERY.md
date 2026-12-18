@@ -38,7 +38,7 @@ Esta es una frontera intencional de seguridad: la recuperación automática solo
 - `max_attempts` limita intentos por subtarea.
 - Los turnos de modelo y llamadas a herramientas siguen bajo los límites declarados por cada ejecutor especialista y los adaptadores que usa.
 
-No existe todavía un contador global común de tokens, turnos de modelo o llamadas a herramientas que abarque planificador, investigador y todos los proveedores. No se debe interpretar `action_count` como ese contador.
+No existe todavía un contador global común de tokens, turnos de modelo o llamadas a herramientas que abarque planificador, investigador y todos los proveedores. Los contadores de llamadas anteriores son unidades distintas y no deben sumarse como si fueran tokens o turnos. No se debe interpretar `action_count` como ese contador.
 
 ## Garantías y límites
 
