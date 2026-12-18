@@ -71,7 +71,10 @@ class RemoteMonotonicLedgerAnchor:
             if (state["version"] != 0 or state["ledger_sequence"] != 0
                     or state["ledger_hash"] != _GENESIS or state["operation_id"] is not None):
                 raise LedgerAnchorError("Remote anchor genesis state is invalid.")
-        elif (state["version"] < 1 or state["ledger_sequence"] < 1
+        elif (state["version"] < 1
+              or state["version"] != state["checkpoint_sequence"]
+              or state["checkpoint_sequence"] < 1
+              or state["ledger_sequence"] < 1
               or not isinstance(state["operation_id"], str)
               or not state["operation_id"]):
             raise LedgerAnchorError("Remote checkpoint state is incomplete.")
@@ -160,7 +163,7 @@ class RemoteMonotonicLedgerAnchor:
             and observed["operation_id"] == operation_id
             and observed["checkpoint_sequence"] == desired["checkpoint_sequence"]
         )
-        if not committed or not committed_state:
+        if not committed_state:
             raise LedgerAnchorError("Remote CAS was rejected or superseded; operation denied.")
         return {
             "sequence": observed["checkpoint_sequence"],
