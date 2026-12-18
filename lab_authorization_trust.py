@@ -205,8 +205,23 @@ class LabAuthorizationTrustVerifier:
             "attestation", "attestor_id", "algorithm", "signature",
         }:
             raise LabAuthorizationTrustError("Environment attestation envelope is malformed.")
-        attestation = envelope["attestation"]
-        environment_attestation_bytes(attestation)
+        # Capture the exact signed bytes once, then validate only a detached
+        # JSON snapshot reconstructed from those bytes. The provider may retain
+        # and mutate its original object concurrently after returning it.
+        attestation_bytes = environment_attestation_bytes(envelope["attestation"])
+        try:
+            attestation = json.loads(
+                attestation_bytes[len(_ATTESTATION_DOMAIN):].decode("utf-8")
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise LabAuthorizationTrustError(
+                "Environment attestation is not canonical UTF-8 JSON."
+            ) from error
+
+        # Snapshot envelope scalars before calling another untrusted provider.
+        envelope_attestor_id = envelope["attestor_id"]
+        envelope_algorithm = envelope["algorithm"]
+        envelope_signature = envelope["signature"]
 
         trust = self._attestor_trust_provider()
         if not isinstance(trust, Mapping) or set(trust) != {
@@ -218,7 +233,7 @@ class LabAuthorizationTrustVerifier:
         if not isinstance(keys, Mapping) or not isinstance(revoked, (set, frozenset, list, tuple)):
             raise LabAuthorizationTrustError("Attestor trust state is malformed.")
 
-        attestor_id = envelope["attestor_id"]
+        attestor_id = envelope_attestor_id
         if (not isinstance(attestor_id, str) or not _ID.fullmatch(attestor_id)
                 or attestation.get("attestor_id") != attestor_id):
             raise LabAuthorizationTrustError("Attestor identity does not match the signed statement.")
@@ -227,9 +242,9 @@ class LabAuthorizationTrustVerifier:
         public_bytes = keys.get(attestor_id)
         if not isinstance(public_bytes, bytes) or len(public_bytes) != 32:
             raise LabAuthorizationTrustError("Environment attestor is not trusted.")
-        if envelope["algorithm"] != "Ed25519":
+        if envelope_algorithm != "Ed25519":
             raise LabAuthorizationTrustError("Unsupported environment attestation algorithm.")
-        encoded = envelope["signature"]
+        encoded = envelope_signature
         if not isinstance(encoded, str) or len(encoded) > 128:
             raise LabAuthorizationTrustError("Environment attestation signature is malformed.")
         try:
@@ -237,7 +252,7 @@ class LabAuthorizationTrustVerifier:
             if len(signature) != 64:
                 raise ValueError("signature length")
             Ed25519PublicKey.from_public_bytes(public_bytes).verify(
-                signature, environment_attestation_bytes(attestation),
+                signature, attestation_bytes,
             )
         except (ValueError, TypeError, binascii.Error, InvalidSignature) as error:
             raise LabAuthorizationTrustError("Environment attestation signature is invalid.") from error
