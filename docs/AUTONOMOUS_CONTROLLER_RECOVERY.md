@@ -126,3 +126,18 @@ No existe todavía un contador global común de tokens, turnos de modelo o llama
 - La redacción reduce el riesgo de persistir credenciales, pero los consumidores deben seguir evitando incluir secretos en objetivos o contexto.
 - El presupuesto de tiempo contabiliza los segmentos de ejecución confirmados en checkpoints; no es un reloj confiable ni un límite de seguridad temporal.
 - La recuperación no habilita Skills, proveedores de confianza ni adaptadores de laboratorio.
+
+## Persistencia y reanudación de intentos supervisados
+
+El orquestador persiste una reserva `active_attempt` antes de cada invocación
+del especialista y confirma el resultado estructurado, la comparación y la
+verificación después de recibirlo. Si la caída ocurre entre dos intentos, con
+el último intento confirmado y sin una llamada activa, el supervisor continúa
+desde el siguiente número de intento. Si `active_attempt` permanece presente,
+el resultado es incierto y la reanudación automática se rechaza.
+
+El controlador restaura el presupuesto global contando los intentos durables
+del checkpoint hijo antes de reanudarlo. Si la continuación termina en estado
+fallido o bloqueado, el controlador queda bloqueado y exige reconciliación;
+no inventa una investigación ni inicia una nueva planificación desde un estado
+hijo terminal.

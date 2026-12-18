@@ -253,5 +253,42 @@ class AutonomousTaskControllerTests(unittest.TestCase):
 
 
 
+    def test_resumes_after_durable_supervisor_attempt_without_replaying_it(self):
+        from unittest.mock import patch
+        import autonomous_controller as controller_module
+        class SimulatedCrash(BaseException):
+            pass
+        class CrashSupervisor:
+            def __init__(self, executor, **kwargs):
+                self.executor = executor
+            def execute(self, task, step):
+                raise AssertionError("callback path must be used")
+            def execute_with_attempt_callbacks(self, task, step, *, on_attempt_started, on_attempt_finished):
+                on_attempt_started(1, [])
+                raw = {"status": "completed", "output": "first attempt did not pass"}
+                record = {
+                    "attempt": 1, "executor_status": "completed",
+                    "comparison": {"status": "failed", "checks": [
+                        {"path": "output", "passed": False}
+                    ]},
+                    "result": raw, "terminal_success": False,
+                }
+                on_attempt_finished(record, [record], {"reason": "acceptance_checks_failed"}, "in_progress")
+                raise SimulatedCrash()
+
+        first = FakeExecutor([])
+        controller = self.controller(FakePlanner([plan()]), first, max_attempts=2)
+        with patch.object(controller_module, "SupervisedStepExecutor", CrashSupervisor):
+            with self.assertRaises(SimulatedCrash):
+                controller.run("controller-attempt-resume", "Resume from a durable attempt boundary")
+        second = FakeExecutor([{"status": "completed", "output": "recovered result"}])
+        resumed = self.controller(FakePlanner([plan()]), second, max_attempts=2).resume(
+            "controller-attempt-resume"
+        )
+        self.assertEqual(resumed["status"], "succeeded")
+        self.assertEqual(resumed["action_count"], 2)
+        self.assertEqual(second.calls, [("controller-attempt-resume.i1", "step-1")])
+
+
 if __name__ == "__main__":
     unittest.main()
