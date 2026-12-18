@@ -197,29 +197,43 @@ class AutonomousTaskController:
             raise AutonomousControllerError("Child task completion state is inconsistent with its plan.")
 
         invocation_count = 0
-        for step_id in step_ids:
+        for step_id, step in zip(step_ids, plan):
             step_result = task["results"].get(step_id)
             supervision = step_result.get("supervision", {}) if isinstance(step_result, dict) else {}
             attempts = supervision.get("attempts") if isinstance(supervision, dict) else None
             verification = supervision.get("verification") if isinstance(supervision, dict) else None
+            policy = step.get("verification", {})
+            minimum_sources = policy.get("min_independent_sources", 2) if isinstance(policy, dict) else None
+            attempt_limit = step.get("budget", {}).get("max_attempts", self.max_attempts)
             if (not isinstance(step_result, dict) or step_result.get("status") != "completed"
                     or supervision.get("status") != "passed"
                     or not isinstance(attempts, list) or not attempts
-                    or not isinstance(verification, dict) or verification.get("status") != "verified"):
+                    or not isinstance(verification, dict) or verification.get("status") != "verified"
+                    or not isinstance(policy, dict) or policy.get("required") is not True
+                    or isinstance(minimum_sources, bool) or not isinstance(minimum_sources, int)
+                    or minimum_sources < 2
+                    or getattr(self.evidence_verifier, "min_independent_sources", 0) < minimum_sources
+                    or isinstance(attempt_limit, bool) or not isinstance(attempt_limit, int)
+                    or not 1 <= attempt_limit <= self.max_attempts
+                    or supervision.get("max_attempts") != attempt_limit
+                    or len(attempts) > attempt_limit):
                 raise AutonomousControllerError(
-                    f"Step {step_id} lacks completed acceptance and independent verification."
+                    f"Step {step_id} lacks a valid acceptance and independent-verification record."
                 )
             for index, attempt in enumerate(attempts, start=1):
-                if (not isinstance(attempt, dict) or attempt.get("attempt") != index
-                        or attempt.get("executor_status") not in {"completed", "failed"}):
+                if (not isinstance(attempt, dict) or isinstance(attempt.get("attempt"), bool)
+                        or attempt.get("attempt") != index
+                        or attempt.get("executor_status") not in {"completed", "failed"}
+                        or not isinstance(attempt.get("comparison"), dict)):
                     raise AutonomousControllerError(f"Step {step_id} has malformed attempt history.")
             final_attempt = attempts[-1]
             final_verification = final_attempt.get("verification")
             if (final_attempt.get("executor_status") != "completed"
+                    or final_attempt.get("comparison", {}).get("status") != "passed"
                     or not isinstance(final_verification, dict)
                     or final_verification.get("status") != "verified"):
                 raise AutonomousControllerError(
-                    f"Step {step_id} final attempt lacks independent verification."
+                    f"Step {step_id} final attempt lacks passed acceptance and independent verification."
                 )
             invocation_count += len(attempts)
 
