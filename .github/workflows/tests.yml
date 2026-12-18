@@ -50,3 +50,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_cold_end_to_end.py' -v
       - name: Local environment inventory tests
         run: python -m unittest discover -s tests -p 'test_environment_inventory.py' -v
+      - name: Network diagnostics tests
+        run: python -m unittest discover -s tests -p 'test_network_diagnostics.py' -v
