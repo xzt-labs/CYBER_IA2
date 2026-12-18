@@ -5,7 +5,6 @@ import json
 import ssl
 import unittest
 import urllib.error
-from datetime import datetime, timezone
 
 from trusted_time_https import (
     HTTPSignedTimeSampleProvider,
@@ -86,23 +85,23 @@ class HTTPSAdapterTests(unittest.TestCase):
             provider("not-a-challenge")
 
     def test_sequence_store_reads_only_matching_namespace_and_schema(self):
-        store = HTTPSignedTimeSequenceStore("https://ledger.example", namespace="time/prod")
+        store = HTTPSignedTimeSequenceStore("https://ledger.example", namespace="time.prod")
         checkpoint = {"sequence": 0, "utc_time": None, "fingerprint": "a" * 64}
         response = {
             "schema": "cyber-ia2-sequence-read-result-v1",
-            "namespace": "time/prod",
+            "namespace": "time.prod",
             "checkpoint": checkpoint,
         }
         opener = FakeOpener(FakeResponse(response))
         store._client._opener = opener
         self.assertEqual(store.read(), checkpoint)
-        self.assertEqual(json.loads(opener.request.data)["namespace"], "time/prod")
+        self.assertEqual(json.loads(opener.request.data)["namespace"], "time.prod")
 
     def test_sequence_store_cas_requires_literal_boolean_and_namespace_match(self):
-        store = HTTPSignedTimeSequenceStore("https://ledger.example", namespace="time/prod")
+        store = HTTPSignedTimeSequenceStore("https://ledger.example", namespace="time.prod")
         response = {
             "schema": "cyber-ia2-sequence-cas-result-v1",
-            "namespace": "time/prod",
+            "namespace": "time.prod",
             "accepted": True,
         }
         opener = FakeOpener(FakeResponse(response))
@@ -122,7 +121,7 @@ class HTTPSAdapterTests(unittest.TestCase):
             store.compare_and_set(1, 2, "2026-12-18T00:00:01Z", "c" * 64)
 
     def test_cas_conflict_is_not_success(self):
-        store = HTTPSignedTimeSequenceStore("https://ledger.example", namespace="time/prod")
+        store = HTTPSignedTimeSequenceStore("https://ledger.example", namespace="time.prod")
         error = urllib.error.HTTPError(
             "https://ledger.example/v1/checkpoint/cas", 409, "conflict", {}, None,
         )
@@ -133,7 +132,7 @@ class HTTPSAdapterTests(unittest.TestCase):
         )
 
     def test_ambiguous_cas_transport_failure_propagates_as_error(self):
-        store = HTTPSignedTimeSequenceStore("https://ledger.example", namespace="time/prod")
+        store = HTTPSignedTimeSequenceStore("https://ledger.example", namespace="time.prod")
         store._client._opener = FakeOpener(error=TimeoutError("response lost"))
         with self.assertRaisesRegex(TrustedTimeHTTPError, "transport failed"):
             store.compare_and_set(0, 1, "2026-12-18T00:00:00Z", "e" * 64)
