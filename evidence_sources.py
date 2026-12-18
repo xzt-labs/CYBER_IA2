@@ -258,6 +258,22 @@ class EvidenceSourceRegistry:
         except Exception:
             return False
 
+    def close(self) -> None:
+        """Close configured adapters that expose an explicit close method."""
+        errors = []
+        for adapter in self._adapters.values():
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as error:
+                    errors.append(type(error).__name__)
+        if errors:
+            raise EvidenceSourceError(
+                "One or more evidence source adapters could not be closed: "
+                + ", ".join(errors)
+            )
+
 
 __all__ = [
     "EvidenceSourceError", "EvidenceSourceAdapter",

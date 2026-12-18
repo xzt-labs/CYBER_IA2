@@ -2,7 +2,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_runtime import build_ollama_workspace_agent
+from agent_runtime import (
+    build_independent_evidence_verifier,
+    build_ollama_workspace_agent,
+    build_supervised_ollama_workspace_agent,
+)
+from evidence_sources import LocalFileEvidenceSource
+from independent_verifier import evidence_sha256
 
 
 class AgentRuntimeTests(unittest.TestCase):
@@ -48,6 +54,66 @@ class AgentRuntimeTests(unittest.TestCase):
                 build_ollama_workspace_agent(
                     "researcher", "model", directory, allowed_tool_agents={"writer"}
                 )
+
+    def test_verifier_factory_uses_only_administrator_supplied_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "evidence.txt").write_text("trusted observation", encoding="utf-8")
+            source = LocalFileEvidenceSource("local-a", "host-a", directory)
+            try:
+                registry, verifier = build_independent_evidence_verifier([source])
+                evidence = registry.observe("local-a", "evidence.txt")
+                report = verifier.verify({"claims": [{
+                    "id": "claim-1", "statement": "observation exists",
+                    "evidence": [evidence],
+                }]})
+                self.assertEqual(registry.source_ids, ("local-a",))
+                self.assertEqual(report["status"], "indeterminate")
+                self.assertEqual(report["claims"][0]["support_source_count"], 1)
+            finally:
+                source.close()
+
+    def test_verifier_factory_rejects_empty_or_weak_source_configuration(self):
+        with self.assertRaises(ValueError):
+            build_independent_evidence_verifier([])
+        with tempfile.TemporaryDirectory() as directory:
+            source = LocalFileEvidenceSource("local-a", "host-a", directory)
+            try:
+                with self.assertRaises(ValueError):
+                    build_independent_evidence_verifier(
+                        [source], min_independent_sources=0
+                    )
+            finally:
+                source.close()
+
+    def test_supervised_runtime_composes_agent_and_independent_verifier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = LocalFileEvidenceSource("local-a", "host-a", directory)
+            try:
+                supervised = build_supervised_ollama_workspace_agent(
+                    "researcher", "model", directory,
+                    evidence_source_adapters=[source],
+                )
+                self.assertIs(supervised.executor, supervised.agent_executor)
+                self.assertIsNotNone(supervised.evidence_verifier)
+                self.assertEqual(supervised.evidence_sources.source_ids, ("local-a",))
+                self.assertEqual(supervised.max_attempts, 3)
+                self.assertTrue(supervised.require_acceptance)
+            finally:
+                source.close()
+
+    def test_supervised_runtime_does_not_expose_source_registry_as_model_tools(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = LocalFileEvidenceSource("local-a", "host-a", directory)
+            try:
+                supervised = build_supervised_ollama_workspace_agent(
+                    "researcher", "model", directory,
+                    evidence_source_adapters=[source],
+                )
+                names = [item["name"] for item in supervised.agent_executor.runtime.registry.discover("researcher")]
+                self.assertNotIn("evidence.observe", names)
+                self.assertNotIn("evidence.register", names)
+            finally:
+                source.close()
 
 
 if __name__ == "__main__":
