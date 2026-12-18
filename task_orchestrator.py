@@ -720,6 +720,12 @@ def reconcile_terminal_task(task_id: str, verifier, *, checkpoint_root=None,
                 "content": str(result_for_task.get("output", "")),
             }],
             "artifacts": task["artifacts"] + copy.deepcopy(result_for_task.get("artifacts", [])),
+            "evidence_refs": task["evidence_refs"] + [{
+                "type": "terminal_reconciliation",
+                "reconciliation_id": reconciliation_id,
+                "verifier_id": verifier_id,
+                "evidence": copy.deepcopy(evidence),
+            }],
         }
 
     task = reopen_reconciled_task(
