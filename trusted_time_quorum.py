@@ -150,6 +150,10 @@ class QuorumTrustedTimeSequenceStore:
                 return False
 
             before = self._read_all()
+            # Revalidate immediately before writes. A replica may have advanced
+            # after the first quorum read; never write over a newly divergent view.
+            if self._quorum_value(before) != current:
+                return False
             for replica, state in zip(self._replicas, before):
                 if state is None or state[0] > expected_sequence:
                     continue
