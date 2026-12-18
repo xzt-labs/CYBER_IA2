@@ -135,6 +135,21 @@ class AutonomousTaskControllerTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "action_limit")
         self.assertEqual(executor.calls, [("cold-run-5.i1", "one")])
 
+
+    def test_global_action_budget_counts_supervisor_retries(self):
+        planner = FakePlanner([plan()])
+        executor = FakeExecutor([
+            {"status": "failed", "error": "first attempt failed"},
+            {"status": "completed", "output": "must not run"},
+        ])
+        result = self.controller(
+            planner, executor, max_actions=1, max_attempts=2,
+        ).run("cold-run-budget", "Count failed attempts")
+        self.assertEqual(result["status"], "exhausted")
+        self.assertEqual(result["stop_reason"], "action_limit")
+        self.assertEqual(result["action_count"], 1)
+        self.assertEqual(len(executor.calls), 1)
+
     def test_rejects_missing_or_weak_verifier(self):
         planner = FakePlanner([plan()])
         executor = FakeExecutor([])
