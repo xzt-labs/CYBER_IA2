@@ -2,7 +2,7 @@
 
 ## Estado
 
-Implementación inicial, limitada a fixtures JSON en memoria. No es un adaptador de red ni una autorización válida para probar sistemas externos. Las ocho Skills del Equipo A permanecen en `draft`.
+Implementación limitada a fixtures JSON en memoria. No es un adaptador de red ni una autorización válida para probar sistemas externos. Las ocho Skills del Equipo A permanecen en `draft`.
 
 ## Contrato versionado
 
@@ -16,7 +16,22 @@ Implementación inicial, limitada a fixtures JSON en memoria. No es un adaptador
 - Condiciones obligatorias de parada: cambio de alcance, efecto inesperado, agotamiento del presupuesto y expiración.
 - Declaraciones de entorno aislado, datos sintéticos y red saliente deshabilitada.
 
-Los campos del contrato son declaraciones que deben autenticarse. La validación estructural y el hash SHA-256 no demuestran quién autorizó la actividad ni sustituyen una firma. `authenticate_authorization` exige un adaptador de confianza externo que autentique al emisor y el contrato completo; cualquier error o respuesta distinta de `True` bloquea.
+## Firma criptográfica y confianza
+
+`lab_authorization_crypto.py` implementa Ed25519 usando la biblioteca mantenida `cryptography` (dependencia declarada en `requirements-security.txt`). No hay fallback si falta la dependencia.
+
+- La firma cubre el JSON canónico completo, con separación de dominio, por lo que cambios en activos, técnicas, límites, fechas, identidad o aislamiento invalidan la firma.
+- El identificador de clave debe coincidir con `issuer_id`.
+- El verificador solo acepta claves públicas configuradas fuera del documento de autorización. No confía en claves suministradas por el firmante.
+- La lista de claves revocadas se configura fuera del documento; claves desconocidas, revocadas, firmas malformadas o firmas inválidas bloquean.
+- La clave privada se entrega al firmador desde el gestor seguro del operador. El módulo no la guarda ni la registra. La función de generación devuelve bytes sin cifrar: solo debe usarse para generar material que luego se almacene de forma protegida; nunca guardar claves en el repositorio.
+- `authorization_digest` sigue siendo un hash de integridad, no una firma.
+
+La verificación criptográfica prueba que la autorización fue firmada por quien controla una clave pública previamente confiada. No prueba por sí sola que el entorno esté aislado, que el firmante tenga autoridad legal, ni que el activo corresponda físicamente al ID declarado. Esas comprobaciones requieren registro de confianza, revocación y atestación externa.
+
+## Uso de la verificación
+
+El operador configura `Ed25519KeyringVerifier` con el mapa de claves públicas confiables y la lista de IDs revocados. Para cada autorización, firma el contrato con `sign_authorization`, obtiene el verificador ligado a ese sobre mediante `verifier_for` y pasa ese callable al adaptador de laboratorio. El adaptador vuelve a autenticar el contrato en cada operación. La firma no debe exponerse en logs ni incluir material privado.
 
 ## Adaptador sintético
 
@@ -26,18 +41,16 @@ Los campos del contrato son declaraciones que deben autenticarse. La validación
 - `fixture.read`: devuelve un registro sintético.
 - `fixture.compare`: compara un registro con un valor esperado.
 
-No interpreta IDs como direcciones, no abre sockets, no usa DNS, no ejecuta comandos, no carga plugins y no tiene funciones de escaneo o explotación. Revalida la autorización en cada llamada, aplica allowlist exacta de activo/técnica/argumentos, presupuesto y límite de bytes. Solo consume presupuesto tras una operación válida.
+No interpreta IDs como direcciones, no abre sockets, no usa DNS, no ejecuta comandos, no carga plugins y no tiene funciones de escaneo o explotación. Revalida la autorización en cada llamada, aplica allowlist exacta de activo/técnica/argumentos, presupuesto y límite de bytes.
 
-## Confianza y limitaciones pendientes
+## Límites pendientes
 
-El verificador de autorización es una frontera de confianza, no se implementa una PKI ni una firma criptográfica en este cambio. Las pruebas usan un verificador determinista de fixture; no debe reutilizarse como autenticación de producción.
+Antes de cualquier adaptador conectado a un laboratorio real harán falta:
 
-Antes de cualquier adaptador conectado a un laboratorio real harán falta, como mínimo:
-
-1. Verificador criptográfico o registro de autorizaciones administrado fuera del modelo, con identidad del autorizante, revocación y trazabilidad.
-2. Atestación independiente del aislamiento y de que el entorno/activos corresponden a los IDs autorizados.
-3. Integración con el ledger de ejecución, límites temporales y parada externa verificable.
-4. Allowlist de técnicas revisada por seguridad, límites por operación y control de cambios de alcance.
+1. Gestión operativa de claves (custodia, rotación, revocación distribuida, auditoría y recuperación).
+2. Identidad/autorización del firmante verificada contra un registro externo de operadores.
+3. Atestación independiente del aislamiento y de que el entorno/activos corresponden a los IDs autorizados.
+4. Integración con el ledger, límites temporales y parada externa verificable.
 5. Laboratorio deliberadamente vulnerable, aislado y autorizado; pruebas negativas y revisión independiente.
 
-Este PR no habilita actividad de red, no valida hallazgos en aplicaciones desplegadas y no promueve ninguna Skill.
+Este cambio no habilita actividad de red, no valida hallazgos en aplicaciones desplegadas y no promueve ninguna Skill. Las pruebas usan claves efímeras generadas dentro del test, nunca claves de producción.
