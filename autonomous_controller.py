@@ -20,7 +20,7 @@ from experience_integration import record_iteration_experience
 from task_contract import TaskContractError, create_task, load_task_checkpoint
 from recovery_checkpoint import RecoveryCheckpointError
 from result_comparator import compare_result
-from task_orchestrator import run_task
+from task_orchestrator import run_task, resume_task
 from task_supervisor import SupervisedStepExecutor
 
 
@@ -133,7 +133,7 @@ class AutonomousTaskController:
         if state.get("status") != "running":
             raise AutonomousControllerError("Controller checkpoint is not resumable.")
         if state.get("phase") == "executing":
-            return self._adopt_committed_iteration(task_id, state)
+            return self._resume_executing_iteration(task_id, state)
         if state.get("phase") == "investigating":
             intent = state.get("investigation_intent") or {}
             intent_id = intent.get("id", "unknown") if isinstance(intent, dict) else "unknown"
@@ -151,6 +151,80 @@ class AutonomousTaskController:
             constraints=state.get("constraints"), context=state.get("base_context"),
             _resume_state=state,
         )
+
+    def _resume_executing_iteration(self, task_id: str, state: dict[str, Any]) -> dict[str, Any]:
+        """Resume a child only at a durable boundary between supervisor attempts."""
+        child_id = state.get("active_task_id")
+        if not isinstance(child_id, str) or child_id != f"{task_id}.i{state.get('iteration')}":
+            raise AutonomousControllerError("Active child task identity is invalid.")
+        try:
+            restored = load_task_checkpoint(child_id, root=self.checkpoint_root)
+        except (RecoveryCheckpointError, TaskContractError, OSError) as error:
+            raise AutonomousControllerError("Active child checkpoint is missing or invalid.") from error
+        child = restored["task"]
+        if child.get("status") == "completed":
+            return self._adopt_committed_iteration(task_id, state)
+        if child.get("status") not in {"running", "blocked"}:
+            raise AutonomousControllerError(
+                "Active child is terminal or not resumable; reconcile it explicitly."
+            )
+        inflight = child.get("inflight_step")
+        if inflight is not None:
+            partial = child.get("results", {}).get(inflight, {})
+            supervision = partial.get("supervision", {}) if isinstance(partial, dict) else {}
+            if (not isinstance(supervision, dict)
+                    or supervision.get("status") != "in_progress"
+                    or supervision.get("active_attempt") is not None):
+                raise AutonomousControllerError(
+                    "A supervisor attempt may still have an external effect; reconcile it before resume."
+                )
+        attempt_count = 0
+        for partial in child.get("results", {}).values():
+            if not isinstance(partial, dict):
+                raise AutonomousControllerError("Child result history is malformed.")
+            supervision = partial.get("supervision", {})
+            attempts = supervision.get("attempts", []) if isinstance(supervision, dict) else []
+            if not isinstance(attempts, list):
+                raise AutonomousControllerError("Persisted supervisor attempt history is malformed.")
+            attempt_count += len(attempts)
+        baseline = state.get("action_count")
+        if (isinstance(baseline, bool) or not isinstance(baseline, int)
+                or baseline < 0 or baseline + attempt_count > self.max_actions):
+            raise AutonomousControllerError("Restored supervisor attempts exceed the global executor budget.")
+        budgeted = ExecutionAttemptBudget(
+            self.executor, max_attempts=self.max_actions,
+            initial_attempts=baseline + attempt_count,
+        )
+        supervised = SupervisedStepExecutor(
+            budgeted, max_attempts=self.max_attempts,
+            require_acceptance=True, evidence_verifier=self.evidence_verifier,
+        )
+        started = time.monotonic()
+        try:
+            result = resume_task(
+                child_id, supervised, checkpoint_root=self.checkpoint_root,
+                ledger=self.ledger,
+                max_steps=max(1, self.max_actions - baseline - attempt_count),
+            )
+        except Exception as error:
+            raise AutonomousControllerError(
+                "Child task resume failed; its checkpoint remains the source of truth and may require reconciliation."
+            ) from error
+        elapsed = time.monotonic() - started
+        if result.get("status") == "completed":
+            state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + elapsed
+            return self._adopt_committed_iteration(task_id, state)
+        state["action_count"] = budgeted.attempts
+        state["executor_attempt_count"] = budgeted.attempts
+        state["elapsed_wall_seconds"] = float(state.get("elapsed_wall_seconds", 0.0)) + elapsed
+        state["status"] = "blocked"
+        state["phase"] = "terminal"
+        state["stop_reason"] = "child_task_requires_explicit_reconciliation"
+        try:
+            save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+        except AutonomousControllerCheckpointError as error:
+            raise AutonomousControllerError("Could not persist resumed child controller state.") from error
+        return state
 
     def _adopt_committed_iteration(self, task_id: str, state: dict[str, Any]) -> dict[str, Any]:
         """Adopt a completed child checkpoint without calling planner or executor."""
