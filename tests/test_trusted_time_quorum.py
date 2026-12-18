@@ -107,6 +107,16 @@ class QuorumTrustedTimeSequenceStoreTests(unittest.TestCase):
         with self.assertRaises(QuorumCheckpointError):
             QuorumTrustedTimeSequenceStore(stores).read()
 
+    def test_malformed_successful_replica_response_is_not_treated_as_outage(self):
+        stores = self.stores()
+        stores[0].value = {
+            "sequence": 99,
+            "utc_time": None,
+            "fingerprint": "0" * 64,
+        }
+        with self.assertRaises(QuorumCheckpointError):
+            QuorumTrustedTimeSequenceStore(stores).read()
+
     def test_cas_commits_to_quorum_and_verifies_read_after_write(self):
         stores = self.stores()
         quorum = QuorumTrustedTimeSequenceStore(stores)
