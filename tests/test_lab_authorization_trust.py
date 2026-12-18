@@ -1,4 +1,6 @@
 import copy
+import hashlib
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -8,7 +10,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from lab_authorization_contract import AUTHORIZATION_SCHEMA, authorization_digest
 from operator_registry_trust import (
     AuthenticatedOperatorRegistryProvider, OPERATOR_REGISTRY_SNAPSHOT_SCHEMA,
-    OperatorRegistryTrustError, sign_operator_registry_snapshot,
+    OperatorRegistryTrustError, operator_registry_snapshot_bytes,
+    sign_operator_registry_snapshot,
 )
 from lab_authorization_trust import (
     AUTHORITY_REGISTRY_SCHEMA, ENVIRONMENT_ATTESTATION_SCHEMA,
@@ -353,20 +356,29 @@ class MemoryRegistryCheckpoint:
         self.value = None
         self.fail_cas = False
         self.corrupt_after_write = False
+        self.float_revision_after_write = False
+        self.raise_after_commit = False
+        self.lock = threading.Lock()
 
     def read(self):
-        return copy.deepcopy(self.value)
+        with self.lock:
+            return copy.deepcopy(self.value)
 
     def compare_and_set(self, expected_revision, new_revision, fingerprint):
-        if self.fail_cas:
-            return False
-        current = 0 if self.value is None else self.value["revision"]
-        if current != expected_revision or new_revision <= expected_revision:
-            return False
-        self.value = {"revision": new_revision, "fingerprint": fingerprint}
-        if self.corrupt_after_write:
-            self.value["revision"] += 1
-        return True
+        with self.lock:
+            if self.fail_cas:
+                return False
+            current = None if self.value is None else self.value["revision"]
+            if current != expected_revision or new_revision <= expected_revision:
+                return False
+            self.value = {"revision": new_revision, "fingerprint": fingerprint}
+            if self.corrupt_after_write:
+                self.value["revision"] += 1
+            if self.float_revision_after_write:
+                self.value["revision"] = float(new_revision)
+            if self.raise_after_commit:
+                raise TimeoutError("commit may have succeeded before transport timeout")
+            return True
 
 
 class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
@@ -387,6 +399,10 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             "expires_at": "2026-12-18T15:00:30Z",
             "operators": registry()["operators"],
         }
+        self.checkpoint.value = {
+            "revision": 1,
+            "fingerprint": hashlib.sha256(operator_registry_snapshot_bytes(self.state)).hexdigest(),
+        }
         self.envelope = self.envelope_for(self.state)
         self.provider = AuthenticatedOperatorRegistryProvider(
             lambda: copy.deepcopy(self.envelope),
@@ -403,7 +419,7 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             **sign_operator_registry_snapshot(state, private_key_bytes=self.private_bytes),
         }
 
-    def test_accepts_signed_fresh_snapshot_and_advances_external_checkpoint(self):
+    def test_accepts_signed_fresh_snapshot_against_preprovisioned_checkpoint(self):
         result = self.provider()
         self.assertEqual(result["revision"], 1)
         self.assertEqual(result["operators"], self.state["operators"])
@@ -448,6 +464,8 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
                     self.provider()
 
     def test_rejects_snapshot_that_expires_during_checkpoint_io(self):
+        self.state["revision"] = 2
+        self.envelope = self.envelope_for(self.state)
         times = iter((NOW, NOW + timedelta(minutes=1)))
         provider = AuthenticatedOperatorRegistryProvider(
             lambda: copy.deepcopy(self.envelope),
@@ -460,11 +478,103 @@ class AuthenticatedOperatorRegistryProviderTests(unittest.TestCase):
             provider()
 
     def test_checkpoint_cas_failure_and_read_after_write_mismatch_fail_closed(self):
+        self.state["revision"] = 2
+        self.envelope = self.envelope_for(self.state)
         self.checkpoint.fail_cas = True
         with self.assertRaisesRegex(OperatorRegistryTrustError, "CAS failed"):
             self.provider()
         self.checkpoint.fail_cas = False
         self.checkpoint.corrupt_after_write = True
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "read-after-write"):
+            self.provider()
+
+    def test_missing_checkpoint_never_bootstraps_from_a_signed_snapshot(self):
+        uninitialized = MemoryRegistryCheckpoint()
+        provider = AuthenticatedOperatorRegistryProvider(
+            lambda: copy.deepcopy(self.envelope),
+            trusted_key_id="operator-registry-key",
+            trusted_public_key=self.public_bytes,
+            checkpoint_store=uninitialized,
+            clock=lambda: NOW,
+        )
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "uninitialized"):
+            provider()
+
+    def test_ambiguous_commit_result_fails_closed_then_reconciles_on_retry(self):
+        self.state["revision"] = 2
+        self.envelope = self.envelope_for(self.state)
+        self.checkpoint.raise_after_commit = True
+        with self.assertRaisesRegex(OperatorRegistryTrustError, "failed closed"):
+            self.provider()
+        self.assertEqual(self.checkpoint.value["revision"], 2)
+        self.checkpoint.raise_after_commit = False
+        self.assertEqual(self.provider()["revision"], 2)
+
+    def test_concurrent_revision_advance_allows_only_one_cas_winner_and_safe_retry(self):
+        class RacingCheckpoint(MemoryRegistryCheckpoint):
+            def __init__(self, initial):
+                super().__init__()
+                self.value = copy.deepcopy(initial)
+                self.initial_reads = 0
+                self.read_barrier = threading.Barrier(2)
+
+            def read(self):
+                with self.lock:
+                    self.initial_reads += 1
+                    count = self.initial_reads
+                    value = copy.deepcopy(self.value)
+                if count <= 2:
+                    self.read_barrier.wait(timeout=3)
+                return value
+
+        self.state["revision"] = 2
+        self.envelope = self.envelope_for(self.state)
+        racing = RacingCheckpoint(self.checkpoint.value)
+
+        def make_provider():
+            return AuthenticatedOperatorRegistryProvider(
+                lambda: copy.deepcopy(self.envelope),
+                trusted_key_id="operator-registry-key",
+                trusted_public_key=self.public_bytes,
+                checkpoint_store=racing,
+                clock=lambda: NOW,
+            )
+
+        outcomes = []
+        def invoke():
+            try:
+                outcomes.append(make_provider()()["revision"])
+            except OperatorRegistryTrustError:
+                outcomes.append("rejected")
+
+        workers = [threading.Thread(target=invoke) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=5)
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(outcomes.count(2), 1)
+        self.assertEqual(outcomes.count("rejected"), 1)
+        self.assertEqual(make_provider()()["revision"], 2)
+
+    def test_snapshot_size_depth_and_non_string_keys_are_bounded(self):
+        oversized = dict(self.state, operators={"operator-001": {"note": "x" * (300 * 1024)}})
+        too_deep = dict(self.state, operators={"operator-001": {"nested": []}})
+        cursor = too_deep["operators"]["operator-001"]["nested"]
+        for _ in range(40):
+            child = []
+            cursor.append(child)
+            cursor = child
+        non_string = dict(self.state, operators={1: {"active": True}})
+        for candidate in (oversized, too_deep, non_string):
+            with self.subTest(candidate_type=type(candidate["operators"]).__name__):
+                with self.assertRaises(OperatorRegistryTrustError):
+                    operator_registry_snapshot_bytes(candidate)
+
+    def test_read_after_write_rejects_non_integer_revision_and_extra_fields(self):
+        self.state["revision"] = 2
+        self.envelope = self.envelope_for(self.state)
+        self.checkpoint.float_revision_after_write = True
         with self.assertRaisesRegex(OperatorRegistryTrustError, "read-after-write"):
             self.provider()
 

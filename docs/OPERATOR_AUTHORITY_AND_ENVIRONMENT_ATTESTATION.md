@@ -78,3 +78,17 @@ La PR implementa una puerta de confianza verificable y testeable para el adaptad
 ## Alcance temporal de proveedores (F-08)
 
 `LabAuthorizationTrustVerifier` aplica un presupuesto total configurable de hasta 60 segundos (por defecto 5). Al finalizar las consultas vuelve a comprobar la expiración de la autorización y de la atestación. El límite se detecta al retornar; no cancela una función bloqueada. Por eso cada adaptador HTTP/RPC debe configurar un timeout de conexión/lectura propio, menor que el presupuesto restante, y fallar cerrado. La capa actual no puede garantizar por sí sola que una llamada síncrona arbitraria sea interrumpida.
+
+
+### Hardening adversarial del checkpoint de operadores
+
+El checkpoint no puede inicializarse implícitamente durante una autorización. Si read() devuelve None, el verificador rechaza la operación; el primer checkpoint debe aprovisionarse fuera de banda mediante un procedimiento administrativo confiable antes de habilitar el verificador. Esto evita que la pérdida/restauración del estado se confunda con una instalación nueva.
+
+El CAS solo se considera confirmado cuando devuelve el booleano literal True. Un False, timeout o excepción se trata como resultado ambiguo y falla cerrado. Si el backend alcanzó a confirmar el cambio antes del timeout, una nueva llamada lee el checkpoint ya avanzado y puede reconciliarlo si revisión y fingerprint coinciden exactamente. Las carreras concurrentes sobre la misma revisión permiten un único ganador; los perdedores fallan cerrados y pueden reintentar.
+
+Los snapshots están limitados a 256 KiB, 4.096 operadores, profundidad JSON 32 y 20.000 nodos; se rechazan claves no textuales y objetos Python que no sean valores JSON simples. Después de serializar y verificar la firma, el verificador reconstruye una copia JSON separada para que mutaciones posteriores del objeto controlado por el proveedor no alteren los datos que se validan/retornan.
+
+Estas pruebas usan un checkpoint en memoria con bloqueo y barreras para simular concurrencia y resultados ambiguos. No demuestran durabilidad ni linealizabilidad de un backend real. La pérdida, restauración o rollback de un checkpoint no nulo solo puede impedirse si el backend externo cumple y demuestra esas propiedades.
+
+
+**Supuesto de tiempo pendiente:** la frescura depende del reloj UTC del host. La monotonic clock solo mide duración dentro del proceso y no protege frente a un retroceso del reloj civil durante un reinicio. Antes de producción se necesita una fuente de tiempo confiable/monitorizada o una atestación temporal independiente; una hora local manipulable no basta para demostrar expiración real.
