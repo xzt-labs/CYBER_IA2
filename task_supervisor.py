@@ -40,6 +40,21 @@ class SupervisedStepExecutor:
         self.model = getattr(executor, "model", None)
 
     def execute(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
+        return self._execute(task, step)
+
+    def execute_with_attempt_callbacks(
+        self, task: dict[str, Any], step: dict[str, Any], *,
+        on_attempt_started, on_attempt_finished,
+    ) -> dict[str, Any]:
+        if not callable(on_attempt_started) or not callable(on_attempt_finished):
+            raise TaskSupervisorError("Attempt checkpoint callbacks must be callable.")
+        return self._execute(
+            task, step, on_attempt_started=on_attempt_started,
+            on_attempt_finished=on_attempt_finished,
+        )
+
+    def _execute(self, task: dict[str, Any], step: dict[str, Any], *,
+                 on_attempt_started=None, on_attempt_finished=None) -> dict[str, Any]:
         budget = step.get("budget", {}) if isinstance(step, dict) else {}
         if not isinstance(budget, dict):
             raise TaskSupervisorError("step budget must be an object.")
@@ -72,6 +87,20 @@ class SupervisedStepExecutor:
         history = copy.deepcopy(prior_supervision.get("attempts", []))
         if not isinstance(history, list):
             raise TaskSupervisorError("Persisted supervision attempts are malformed.")
+        if history and history[-1].get("terminal_success") is True:
+            recovered = history[-1].get("result")
+            if not isinstance(recovered, dict) or recovered.get("status") != "completed":
+                raise TaskSupervisorError("Persisted successful attempt has no recoverable result.")
+            return {
+                **copy.deepcopy(recovered),
+                "supervision": {
+                    "status": "passed", "attempts": history,
+                    "max_attempts": attempt_budget,
+                    "acceptance": copy.deepcopy(history[-1]["comparison"]),
+                    **({"verification": copy.deepcopy(history[-1]["verification"])}
+                       if isinstance(history[-1].get("verification"), dict) else {}),
+                },
+            }
         if len(history) >= attempt_budget:
             return {
                 "status": "blocked",
@@ -97,12 +126,24 @@ class SupervisedStepExecutor:
             if feedback is not None:
                 step_for_attempt["retry_feedback"] = copy.deepcopy(feedback)
 
+            if on_attempt_started is not None:
+                on_attempt_started(attempt_number, copy.deepcopy(history))
             result = self.executor.execute(task_for_attempt, step_for_attempt)
             if not isinstance(result, dict) or result.get("status") not in {"completed", "blocked", "failed"}:
                 raise TaskSupervisorError(
                     "executor must return an object with status completed, blocked or failed."
                 )
             if result["status"] == "blocked":
+                attempt_record = {
+                    "attempt": attempt_number, "executor_status": "blocked",
+                    "comparison": {"status": "blocked", "checks": [],
+                                   "reason": result.get("reason", "executor_blocked")},
+                    "result": copy.deepcopy(result), "terminal_success": False,
+                }
+                history.append(attempt_record)
+                if on_attempt_finished is not None:
+                    on_attempt_finished(copy.deepcopy(attempt_record), copy.deepcopy(history),
+                                        None, "blocked")
                 return {
                     **result,
                     "supervision": {
@@ -129,11 +170,16 @@ class SupervisedStepExecutor:
                 raise TaskSupervisorError("verification.min_independent_sources must be between 1 and 16.")
             if result["status"] == "completed" and comparison["status"] == "passed" and verification_required:
                 if self.evidence_verifier is None:
-                    history.append({
+                    attempt_record = {
                         "attempt": attempt_number, "executor_status": result["status"],
                         "comparison": comparison,
                         "verification": {"status": "indeterminate", "reason": "verifier_not_configured"},
-                    })
+                        "result": copy.deepcopy(result), "terminal_success": False,
+                    }
+                    history.append(attempt_record)
+                    if on_attempt_finished is not None:
+                        on_attempt_finished(copy.deepcopy(attempt_record), copy.deepcopy(history),
+                                            None, "blocked")
                     return {
                         "status": "blocked", "reason": "independent_verifier_not_configured",
                         "supervision": {
@@ -147,11 +193,16 @@ class SupervisedStepExecutor:
                 if (isinstance(configured_minimum, bool)
                         or not isinstance(configured_minimum, int)
                         or configured_minimum < minimum_sources):
-                    history.append({
+                    attempt_record = {
                         "attempt": attempt_number, "executor_status": result["status"],
                         "comparison": comparison,
                         "verification": {"status": "indeterminate", "reason": "verifier_policy_too_weak"},
-                    })
+                        "result": copy.deepcopy(result), "terminal_success": False,
+                    }
+                    history.append(attempt_record)
+                    if on_attempt_finished is not None:
+                        on_attempt_finished(copy.deepcopy(attempt_record), copy.deepcopy(history),
+                                            None, "blocked")
                     return {
                         "status": "blocked", "reason": "independent_verifier_policy_too_weak",
                         "supervision": {
@@ -172,16 +223,25 @@ class SupervisedStepExecutor:
                     verification = {"status": "indeterminate", "reason": "invalid_verifier_response"}
                 result = {**result, "verification": verification}
 
-            history.append({
+            terminal_success = (
+                result["status"] == "completed" and comparison["status"] == "passed"
+                and (not verification_required or (
+                    isinstance(verification, dict) and verification.get("status") == "verified"
+                ))
+            )
+            attempt_record = {
                 "attempt": attempt_number,
                 "executor_status": result["status"],
                 "comparison": comparison,
                 **({"verification": verification} if verification is not None else {}),
-            })
-            if (result["status"] == "completed" and comparison["status"] == "passed"
-                    and (not verification_required or (
-                        isinstance(verification, dict) and verification.get("status") == "verified"
-                    ))):
+                "result": copy.deepcopy(result),
+                "terminal_success": terminal_success,
+            }
+            history.append(attempt_record)
+            if terminal_success:
+                if on_attempt_finished is not None:
+                    on_attempt_finished(copy.deepcopy(attempt_record), copy.deepcopy(history),
+                                        None, "passed")
                 return {
                     **result,
                     "supervision": {
@@ -204,6 +264,9 @@ class SupervisedStepExecutor:
                 **({"verification": verification} if verification is not None else {}),
                 "instruction": "Correct failed acceptance checks and provide independently verifiable evidence; never claim completion without satisfying both gates.",
             }
+            if on_attempt_finished is not None:
+                on_attempt_finished(copy.deepcopy(attempt_record), copy.deepcopy(history),
+                                    copy.deepcopy(feedback), "in_progress")
 
         return {
             "status": "blocked",

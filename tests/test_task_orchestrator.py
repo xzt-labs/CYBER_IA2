@@ -508,5 +508,45 @@ run_task(task, CrashAfterDurableWrite(), checkpoint_root=sys.argv[1])
         )
 
 
+    def test_resume_continues_after_persisted_attempt_boundary_without_replay(self):
+        from task_supervisor import SupervisedStepExecutor
+        class SimulatedCrash(BaseException):
+            pass
+        class CrashBetweenAttempts:
+            def execute(self, task, step):
+                raise AssertionError("attempt callback path must be used")
+            def execute_with_attempt_callbacks(self, task, step, *, on_attempt_started, on_attempt_finished):
+                on_attempt_started(1, [])
+                result = {"status": "completed", "exit_code": 1}
+                record = {
+                    "attempt": 1, "executor_status": "completed",
+                    "comparison": {"status": "failed", "checks": [
+                        {"path": "exit_code", "passed": False}
+                    ]},
+                    "result": result, "terminal_success": False,
+                }
+                on_attempt_finished(record, [record], {"reason": "acceptance_checks_failed"}, "in_progress")
+                raise SimulatedCrash()
+
+        task = create_task(
+            "supervisor-restart-001", "Continue at the next durable attempt",
+            plan=[{"id": "build", "budget": {"max_attempts": 2},
+                   "acceptance": {"checks": [
+                       {"path": "exit_code", "operator": "equals", "value": 0}
+                   ]}}],
+        )
+        with self.assertRaises(SimulatedCrash):
+            run_task(task, CrashBetweenAttempts(), checkpoint_root=self.root)
+        resumed_executor = FakeExecutor([{"status": "completed", "exit_code": 0}])
+        result = resume_task(
+            "supervisor-restart-001",
+            SupervisedStepExecutor(resumed_executor, max_attempts=2),
+            checkpoint_root=self.root,
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(result["results"]["build"]["supervision"]["attempts"]), 2)
+        self.assertEqual(resumed_executor.calls, [("supervisor-restart-001", "build")])
+
+
 if __name__ == "__main__":
     unittest.main()

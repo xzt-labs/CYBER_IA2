@@ -221,5 +221,24 @@ class TaskSupervisorTests(unittest.TestCase):
         self.assertEqual(result["reason"], "independent_verifier_policy_too_weak")
 
 
+    def test_attempt_callbacks_publish_started_and_finished_boundaries(self):
+        executor = FakeExecutor([
+            {"status": "completed", "exit_code": 1, "artifact": "partial"},
+            {"status": "completed", "exit_code": 0, "artifact": "good.bin"},
+        ])
+        events = []
+        result = SupervisedStepExecutor(executor, max_attempts=2).execute_with_attempt_callbacks(
+            self.task(), self.task()["plan"][0],
+            on_attempt_started=lambda number, history: events.append(("started", number, len(history))),
+            on_attempt_finished=lambda record, history, feedback, status:
+                events.append(("finished", record["attempt"], len(history), status)),
+        )
+        self.assertEqual(result["supervision"]["status"], "passed")
+        self.assertEqual(events, [
+            ("started", 1, 0), ("finished", 1, 1, "in_progress"),
+            ("started", 2, 1), ("finished", 2, 2, "passed"),
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
