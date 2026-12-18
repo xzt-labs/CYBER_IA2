@@ -37,19 +37,30 @@ class ExperienceHistoryTests(unittest.TestCase):
             "namespace": "research", "task": "run regression test",
             "tool": "pytest", "model": "local-model", "environment": "ubuntu",
         }
+        acceptance = [{"criterion": "test", "passed": True}]
         self.ledger.append(**common, status="completed", evidence={"stdout": "ok"},
                            duration_ms=100, metadata={"experience": {
-                               "task_type": "testing",
-                               "acceptance_results": [{"criterion": "test", "passed": True}]
+                               "task_type": "testing", "acceptance_results": acceptance
                            }})
+        self.ledger.append(
+            **common, status="completed",
+            evidence={
+                "stdout": "verified", "acceptance_status": "passed",
+                "verification_status": "verified", "verifier_id": "independent-test-verifier",
+                "verification_report_sha256": "a" * 64,
+            },
+            duration_ms=120, metadata={"experience": {
+                "task_type": "testing", "acceptance_results": acceptance
+            }},
+        )
         self.ledger.append(**common, status="failed", evidence={"stderr": "error"},
                            duration_ms=50, metadata={"experience": {
                                "task_type": "testing", "failure_class": "assertion"
                            }})
         report = experience_history.build_report("research", ledger=self.ledger)
         summary = report["summary_by_task_type"]["testing"]
-        self.assertEqual(summary["attempts"], 2)
-        self.assertEqual(summary["completed"], 1)
+        self.assertEqual(summary["attempts"], 3)
+        self.assertEqual(summary["completed"], 2)
         self.assertEqual(summary["failed"], 1)
         self.assertEqual(summary["validated_successes"], 1)
         self.assertEqual(summary["failure_classes"]["assertion"], 1)

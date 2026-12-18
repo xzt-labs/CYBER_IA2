@@ -46,8 +46,22 @@ def summarize_history(events: list[dict]) -> dict:
         if status in item:
             item[status] += 1
         acceptance = experience.get("acceptance_results") or []
+        evidence = event.get("evidence") or {}
+        verification_status = evidence.get("verification_status") if isinstance(evidence, dict) else None
+        verifier_id = evidence.get("verifier_id") if isinstance(evidence, dict) else None
+        report_sha256 = (
+            evidence.get("verification_report_sha256")
+            if isinstance(evidence, dict) else None
+        )
         if (status == "completed" and acceptance
-                and all(isinstance(x, dict) and x.get("passed") is True for x in acceptance)):
+                and all(isinstance(x, dict) and x.get("passed") is True for x in acceptance)
+                and isinstance(evidence, dict)
+                and evidence.get("acceptance_status") == "passed"
+                and verification_status == "verified"
+                and isinstance(verifier_id, str) and verifier_id.strip()
+                and isinstance(report_sha256, str)
+                and len(report_sha256) == 64
+                and all(char in "0123456789abcdef" for char in report_sha256.lower())):
             item["validated_successes"] += 1
         failure = experience.get("failure_class") or "unspecified"
         if status in {"failed", "timeout", "denied", "interrupted"}:

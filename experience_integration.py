@@ -93,6 +93,8 @@ def record_iteration_experience(*, ledger, task, steps, result, iteration: int) 
                 "supervision_status": supervision.get("status"),
                 "verification_status": verification.get("status"),
                 "acceptance_status": acceptance.get("status"),
+                "verifier_id": verification.get("verifier_id"),
+                "verification_report_sha256": verification.get("report_sha256"),
             },
             duration_ms=0,
             model=str(step_result.get("model", "unknown")),
