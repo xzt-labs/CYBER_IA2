@@ -12,6 +12,7 @@ from plan_validator import load_skill_catalog
 from model_gateway import ModelGateway
 from task_orchestrator import StepExecutor
 from tool_runtime import ToolApprovalRequired, ToolError, ToolRuntime
+from execution_resource_budget import ResourceBudgetError
 
 
 def _claims_from_output(content: str):
@@ -35,7 +36,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
     def __init__(self, agent_id: str, gateway: ModelGateway, runtime: ToolRuntime, *,
                  max_model_turns: int = 6, max_tool_calls: int = 12,
                  system_prompt: str = "You are a task execution agent. Use only the supplied tools.",
-                 ledger: ExecutionLedger | None = None):
+                 ledger: ExecutionLedger | None = None, resource_budget=None):
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("agent_id is required.")
         if max_model_turns < 1 or max_tool_calls < 0:
@@ -47,6 +48,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
         self.max_tool_calls = max_tool_calls
         self.system_prompt = system_prompt
         self.ledger = ledger
+        self.resource_budget = resource_budget
         self.provider = gateway.provider
         self.model = gateway.model
 
@@ -187,12 +189,38 @@ class ToolEnabledAgentExecutor(StepExecutor):
                         "provider": self.provider, "model": self.model,
                         "evidence_refs": evidence}
             timed_generate = getattr(self.gateway, "generate_with_timeout", None)
+            budget_operation_id = (
+                f"agent:{task_id}:{step_id}:attempt{step.get('supervision_attempt', 1)}:turn{model_turn}"
+            )
+            if self.resource_budget is not None:
+                try:
+                    self.resource_budget.reserve_model_turn(budget_operation_id)
+                except ResourceBudgetError as error:
+                    return {"status": "blocked", "reason": "global_resource_budget_exhausted",
+                            "output": str(error), "provider": self.provider,
+                            "model": self.model, "evidence_refs": evidence}
             if remaining is not None and callable(timed_generate):
                 response = timed_generate(
                     messages, tools=available_tools, timeout_seconds=remaining,
                 )
             else:
                 response = self.gateway.generate(messages, tools=available_tools)
+            if self.resource_budget is not None:
+                metadata = getattr(response, "raw_metadata", {}) or {}
+                usage = None
+                if isinstance(metadata, dict):
+                    total = metadata.get("total_tokens")
+                    if total is None and isinstance(metadata.get("usage"), dict):
+                        total = metadata["usage"].get("total_tokens")
+                    if total is None:
+                        prompt_tokens = metadata.get("prompt_eval_count", metadata.get("prompt_tokens"))
+                        completion_tokens = metadata.get("eval_count", metadata.get("completion_tokens"))
+                        if (isinstance(prompt_tokens, int) and not isinstance(prompt_tokens, bool)
+                                and isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool)):
+                            total = prompt_tokens + completion_tokens
+                    if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
+                        usage = {"tokens": total}
+                self.resource_budget.settle_model_turn(budget_operation_id, usage)
             for recovered in pending_recovery:
                 event = self._append_ledger_event(
                     task=task, step_id=step_id, status="completed",
@@ -323,6 +351,17 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     return {"status": "blocked", "reason": "step_time_budget_exhausted",
                             "provider": self.provider, "model": self.model,
                             "evidence_refs": evidence}
+                tool_budget_operation_id = (
+                    f"agent:{task_id}:{step_id}:attempt{step.get('supervision_attempt', 1)}:"
+                    f"turn{model_turn}:tool:{call.id}"
+                )
+                if self.resource_budget is not None:
+                    try:
+                        self.resource_budget.reserve_tool_call(tool_budget_operation_id)
+                    except ResourceBudgetError as error:
+                        return {"status": "blocked", "reason": "global_resource_budget_exhausted",
+                                "output": str(error), "provider": self.provider,
+                                "model": self.model, "evidence_refs": evidence}
                 started_at = time.monotonic()
                 start_event = self._append_ledger_event(
                     task=task, step_id=step_id, status="started",
@@ -363,6 +402,8 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     }
                 except ToolError as error:
                     result = {"error": type(error).__name__, "message": str(error)}
+                if self.resource_budget is not None:
+                    self.resource_budget.settle_tool_call(tool_budget_operation_id)
                 elapsed = int((time.monotonic() - started_at) * 1000)
                 succeeded = not (isinstance(result, dict) and "error" in result)
                 terminal_event = self._append_ledger_event(
