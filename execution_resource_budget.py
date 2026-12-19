@@ -121,7 +121,7 @@ class ResourceBudget:
             """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS resource_budget_operations (
-                    operation_id TEXT PRIMARY KEY,
+                    operation_id TEXT NOT NULL,
                     budget_id TEXT NOT NULL,
                     kind TEXT NOT NULL,
                     reserved_json TEXT NOT NULL,
@@ -130,6 +130,7 @@ class ResourceBudget:
                     usage_known INTEGER NOT NULL DEFAULT 1 CHECK(usage_known IN (0,1)),
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     settled_at TEXT,
+                    PRIMARY KEY(budget_id,operation_id),
                     FOREIGN KEY(budget_id) REFERENCES resource_budget_policies(budget_id)
                 )
             """)
@@ -173,8 +174,8 @@ class ResourceBudget:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute(
-                "SELECT 1 FROM resource_budget_operations WHERE operation_id=?",
-                (operation_id,),
+                "SELECT 1 FROM resource_budget_operations WHERE operation_id=? AND budget_id=?",
+                (operation_id, self.budget_id),
             ).fetchone():
                 db.rollback()
                 raise ResourceBudgetError("Operation ID already exists; automatic replay is forbidden.")
@@ -217,9 +218,9 @@ class ResourceBudget:
             reserved = json.loads(row["reserved_json"])
             charged = reserved if normalized is None else normalized
             db.execute(
-                "UPDATE resource_budget_operations SET actual_json=?,status='settled',usage_known=?,settled_at=CURRENT_TIMESTAMP WHERE operation_id=?",
+                "UPDATE resource_budget_operations SET actual_json=?,status='settled',usage_known=?,settled_at=CURRENT_TIMESTAMP WHERE operation_id=? AND budget_id=?",
                 (json.dumps(charged, sort_keys=True, separators=(",", ":")),
-                 0 if normalized is None else 1, operation_id),
+                 0 if normalized is None else 1, operation_id, self.budget_id),
             )
             db.commit()
         return {"operation_id": operation_id, "status": "settled",
