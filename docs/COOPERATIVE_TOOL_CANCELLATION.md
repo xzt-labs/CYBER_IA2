@@ -21,7 +21,7 @@ El handler debe comprobar el contexto en límites seguros antes y después de op
 - Cancelación detectada antes de entrar al handler: el handler no comienza.
 - Cancelación cooperativa durante el handler: `ToolExecutionCancelled` se propaga.
 - Si el handler hizo efectos antes de comprobar la cancelación, el resultado externo puede ser incierto. El agente devuelve `blocked` con `tool_execution_cancelled`; no lo presenta como fallo seguro ni reintenta.
-- Con presupuesto global, la reserva de la operación no se liquida en esta ruta; permanece en vuelo y sigue consumiendo capacidad hasta reconciliación explícita.
+- Si la cancelación se detecta antes de entrar al handler, el agente confirma que no comenzó y devuelve la reserva de llamada. Si el handler ya comenzó, la reserva permanece en vuelo y sigue consumiendo capacidad hasta reconciliación explícita.
 - Los handlers legacy continúan funcionando sin contexto, pero no son cancelables cooperativamente. El deadline solo se comprueba antes/después de la invocación para esos handlers.
 
 ## Limitaciones
