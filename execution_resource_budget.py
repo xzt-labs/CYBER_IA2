@@ -154,7 +154,8 @@ class ResourceBudget:
 
     @staticmethod
     def _amounts(value: dict[str, int] | None, *, label: str) -> dict[str, int]:
-        value = value or {}
+        if value is None:
+            value = {}
         if not isinstance(value, dict) or set(value) - set(DIMENSIONS):
             raise ResourceBudgetError(f"{label} contains unsupported dimensions.")
         result = {key: value.get(key, 0) for key in DIMENSIONS}
