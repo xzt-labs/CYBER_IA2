@@ -195,6 +195,12 @@ class TaskPlanner:
                 total = metadata.get("total_tokens") if isinstance(metadata, dict) else None
                 if total is None and isinstance(metadata, dict) and isinstance(metadata.get("usage"), dict):
                     total = metadata["usage"].get("total_tokens")
+                if total is None:
+                    prompt_tokens = metadata.get("prompt_eval_count", metadata.get("prompt_tokens")) if isinstance(metadata, dict) else None
+                    completion_tokens = metadata.get("eval_count", metadata.get("completion_tokens")) if isinstance(metadata, dict) else None
+                    if (isinstance(prompt_tokens, int) and not isinstance(prompt_tokens, bool)
+                            and isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool)):
+                        total = prompt_tokens + completion_tokens
                 if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
                     usage = {"tokens": total}
                 else:
