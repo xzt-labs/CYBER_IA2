@@ -388,12 +388,17 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     else:
                         result = self.runtime.invoke(self.agent_id, call.name, call.arguments)
                 except ToolExecutionCancelled as error:
+                    if self.resource_budget is not None and not error.handler_started:
+                        self.resource_budget.settle(
+                            tool_budget_operation_id, {"tool_calls": 0}
+                        )
                     elapsed = int((time.monotonic() - started_at) * 1000)
                     cancelled_event = self._append_ledger_event(
                         task=task, step_id=step_id, status="interrupted",
                         tool=call.name, duration_ms=elapsed,
                         evidence={"phase": "tool_execution_cancelled", "call_id": call.id,
-                                  "reason": error.reason, "outcome": "unknown"},
+                                  "reason": error.reason,
+                                  "outcome": "unknown" if error.handler_started else "confirmed_not_started"},
                         metadata={"phase": "tool_execution_cancelled", "call_id": call.id,
                                   "model_turn": model_turn, "task_id": task_id,
                                   "step_id": step_id,
