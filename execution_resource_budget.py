@@ -127,6 +127,7 @@ class ResourceBudget:
                     reserved_json TEXT NOT NULL,
                     actual_json TEXT,
                     status TEXT NOT NULL CHECK(status IN ('reserved','settled')),
+                    usage_known INTEGER NOT NULL DEFAULT 1 CHECK(usage_known IN (0,1)),
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     settled_at TEXT,
                     FOREIGN KEY(budget_id) REFERENCES resource_budget_policies(budget_id)
@@ -215,8 +216,9 @@ class ResourceBudget:
             reserved = json.loads(row["reserved_json"])
             charged = reserved if normalized is None else normalized
             db.execute(
-                "UPDATE resource_budget_operations SET actual_json=?,status='settled',settled_at=CURRENT_TIMESTAMP WHERE operation_id=?",
-                (json.dumps(charged, sort_keys=True, separators=(",", ":")), operation_id),
+                "UPDATE resource_budget_operations SET actual_json=?,status='settled',usage_known=?,settled_at=CURRENT_TIMESTAMP WHERE operation_id=?",
+                (json.dumps(charged, sort_keys=True, separators=(",", ":")),
+                 0 if normalized is None else 1, operation_id),
             )
             db.commit()
         return {"operation_id": operation_id, "status": "settled",
@@ -236,15 +238,18 @@ class ResourceBudget:
     def snapshot(self) -> dict[str, Any]:
         with self._connect() as db:
             rows = db.execute(
-                "SELECT operation_id,kind,reserved_json,actual_json,status,created_at FROM resource_budget_operations WHERE budget_id=? ORDER BY created_at,operation_id",
+                "SELECT operation_id,kind,reserved_json,actual_json,status,usage_known,created_at FROM resource_budget_operations WHERE budget_id=? ORDER BY created_at,operation_id",
                 (self.budget_id,),
             ).fetchall()
         used = {key: 0 for key in DIMENSIONS}
         inflight = []
+        unmetered_token_operations = 0
         for row in rows:
             charged = json.loads(row["actual_json"] or row["reserved_json"])
             for key in DIMENSIONS:
                 used[key] += charged[key]
+            if row["kind"] == "model_turn" and row["status"] == "settled" and row["usage_known"] == 0:
+                unmetered_token_operations += 1
             if row["status"] == "reserved":
                 inflight.append({"operation_id": row["operation_id"], "kind": row["kind"],
                                  "reserved": charged, "created_at": row["created_at"]})
@@ -254,7 +259,7 @@ class ResourceBudget:
         }
         return {"budget_id": self.budget_id, "limits": dict(self.limits),
                 "used": used, "remaining": remaining, "inflight": inflight,
-                "operation_count": len(rows)}
+                "operation_count": len(rows), "unmetered_token_operations": unmetered_token_operations}
 
     def reserve_model_turn(self, operation_id: str) -> dict[str, Any]:
         return self.reserve(operation_id, "model_turn", {
