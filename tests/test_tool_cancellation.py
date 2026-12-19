@@ -84,6 +84,16 @@ class ToolCancellationTests(unittest.TestCase):
                 supports_cancellation=1,
             )
 
+    def test_cancellation_handler_must_accept_context_keyword(self):
+        with self.assertRaisesRegex(ValueError, "must accept"):
+            ToolSpec(
+                name="test.invalid",
+                description="Invalid cancellation handler.",
+                input_schema={"type": "object"},
+                handler=lambda args: {},
+                supports_cancellation=True,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
