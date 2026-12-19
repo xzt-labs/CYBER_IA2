@@ -155,5 +155,27 @@ class TaskPlannerTests(unittest.TestCase):
 
 
 
+    def test_global_resource_budget_counts_planner_turn(self):
+        import tempfile
+        from pathlib import Path
+        from execution_resource_budget import ResourceBudget
+        class Gateway:
+            provider = "fake"
+            model = "planner-budget"
+            def generate(self, messages, *, tools=None, options=None):
+                from model_gateway import ModelResponse
+                return ModelResponse(content=json.dumps(sample_plan()), provider=self.provider, model=self.model)
+        with tempfile.TemporaryDirectory() as root:
+            budget = ResourceBudget(
+                "planner-budget", {"model_turns": 1, "tool_calls": 0, "tokens": None},
+                path=Path(root) / "budget.sqlite3",
+            )
+            planner = TaskPlanner(Gateway(), available_tools={"workspace.read_text"},
+                                  resource_budget=budget)
+            planner.create_plan("Inspect a local source file and report its structure")
+            self.assertEqual(budget.snapshot()["used"]["model_turns"], 1)
+            with self.assertRaises(TaskPlanningError):
+                planner.create_plan("Inspect a local source file and report its structure")
+
 if __name__ == "__main__":
     unittest.main()
