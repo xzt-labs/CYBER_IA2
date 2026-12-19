@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 
 from system_composition import build_autonomous_controller
@@ -99,15 +100,19 @@ class SystemCompositionTests(unittest.TestCase):
                 return ModelResponse(content=json.dumps(plan), provider=self.provider, model=self.model)
 
         executor = FakeExecutor()
-        controller = build_autonomous_controller(
-            planner_gateway=PlanningGateway(),
-            executors_by_role={"executor": executor},
-            evidence_verifier=FakeVerifier(),
-            investigator=lambda data: {"findings": ["not needed in successful path"]},
-            available_tools={"workspace.read_text"},
-            controller_options={"max_actions": 2},
-        )
-        result = controller.run("composition-e2e-001", plan["objective"])
+        with tempfile.TemporaryDirectory() as checkpoint_root:
+            controller = build_autonomous_controller(
+                planner_gateway=PlanningGateway(),
+                executors_by_role={"executor": executor},
+                evidence_verifier=FakeVerifier(),
+                investigator=lambda data: {"findings": ["not needed in successful path"]},
+                available_tools={"workspace.read_text"},
+                controller_options={
+                    "max_actions": 2,
+                    "checkpoint_root": checkpoint_root,
+                },
+            )
+            result = controller.run("composition-e2e-001", plan["objective"])
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual(result["stop_reason"], "all_steps_independently_verified")
         self.assertEqual(executor.calls, 1)

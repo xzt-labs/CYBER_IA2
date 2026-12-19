@@ -68,7 +68,14 @@ class _HTTPSJSONClient:
             or not 0 < timeout_seconds <= 10
         ):
             raise TrustedTimeHTTPError("HTTPS timeout must be greater than 0 and at most 10 seconds.")
-        context = ssl_context or ssl.create_default_context()
+        if ssl_context is None:
+            context = ssl.create_default_context()
+            # Some supported OpenSSL/Python builds leave this at MINIMUM_SUPPORTED.
+            # Set an explicit floor without lowering a stronger system default.
+            if context.minimum_version < ssl.TLSVersion.TLSv1_2:
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
+        else:
+            context = ssl_context
         if (
             not isinstance(context, ssl.SSLContext)
             or context.verify_mode != ssl.CERT_REQUIRED

@@ -16,8 +16,10 @@ from typing import Any
 
 from safe_io import SafeWriteError, atomic_write_text, ensure_private_directory, read_regular_file
 
-PROJECT = Path(__file__).resolve().parent
-DEFAULT_ROOT = PROJECT / "data" / "recovery_checkpoints"
+STATE_HOME = Path(
+    os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")
+)
+DEFAULT_ROOT = STATE_HOME / "cyber_ia2" / "recovery_checkpoints"
 SCHEMA = "cyber-ai-recovery-checkpoint-v1"
 REGISTRY_SCHEMA = "cyber-ai-active-model-registry-v1"
 MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024
