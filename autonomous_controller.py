@@ -23,6 +23,7 @@ from recovery_checkpoint import RecoveryCheckpointError
 from result_comparator import compare_result
 from task_orchestrator import run_task, resume_task
 from task_supervisor import SupervisedStepExecutor
+from execution_resource_budget import ResourceBudgetError
 
 
 class AutonomousControllerError(ValueError):
@@ -200,6 +201,10 @@ class AutonomousTaskController:
 
         outcome = proof["outcome"]
         budget_operation_id = intent.get("resource_budget_operation_id")
+        if self.resource_budget is not None and not isinstance(budget_operation_id, str):
+            raise AutonomousControllerError(
+                "Investigation checkpoint lacks its durable resource reservation identity."
+            )
         if self.resource_budget is not None and isinstance(budget_operation_id, str):
             budget_status = self.resource_budget.operation_status(budget_operation_id)
             if outcome == "confirmed_completed":
@@ -820,6 +825,7 @@ class AutonomousTaskController:
             planning_context = {
                 **previous_context,
                 "autonomous_iteration": iteration_number,
+                "planner_call_number": state["planner_call_count"],
                 "prior_iterations": state["iterations"],
                 "investigations": state["investigations"],
                 "instruction": (
