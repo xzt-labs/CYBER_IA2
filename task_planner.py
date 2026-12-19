@@ -10,6 +10,7 @@ from audit_skill_registry import load_audit_skill_candidates
 from model_gateway import ModelGateway
 from plan_contract import PLAN_SCHEMA
 from plan_validator import PlanValidationError, load_skill_catalog, validate_plan
+from execution_resource_budget import ResourceBudgetError
 
 
 class TaskPlanningError(RuntimeError):
@@ -38,6 +39,7 @@ class TaskPlanner:
         max_execution_seconds: int = 3600,
         skill_catalog: dict[str, dict] | None = None,
         audit_skill_root=None,
+        resource_budget=None,
     ):
         if gateway is None or not callable(getattr(gateway, "generate", None)):
             raise TaskPlanningError("gateway must implement generate(messages, ...).")
@@ -65,6 +67,7 @@ class TaskPlanner:
         if any(not isinstance(name, str) or not name.strip() for name in tool_names + research_names):
             raise TaskPlanningError("Tool allowlists must contain non-empty string names.")
         self.gateway = gateway
+        self.resource_budget = resource_budget
         self.available_tools = tool_names
         self.research_tools = research_names
         if allowed_tools_by_role is None:
@@ -169,6 +172,16 @@ class TaskPlanner:
                      or not isinstance(timeout_seconds, (int, float))
                      or not math.isfinite(timeout_seconds) or timeout_seconds <= 0)):
             raise TaskPlanningError("timeout_seconds must be positive when supplied.")
+        budget_operation_id = None
+        if self.resource_budget is not None:
+            task_id = (context or {}).get("autonomous_parent_task_id", "standalone")
+            iteration = (context or {}).get("autonomous_iteration", 1)
+            call_number = (context or {}).get("planner_call_number", 1)
+            budget_operation_id = f"planner:{task_id}:iteration{iteration}:call{call_number}"
+            try:
+                self.resource_budget.reserve_model_turn(budget_operation_id)
+            except ResourceBudgetError as error:
+                raise TaskPlanningError("Global resource budget exhausted before planning.") from error
         try:
             timed_generate = getattr(self.gateway, "generate_with_timeout", None)
             if timeout_seconds is not None and callable(timed_generate):
@@ -177,6 +190,16 @@ class TaskPlanner:
                 )
             else:
                 response = self.gateway.generate(messages, tools=None)
+            if self.resource_budget is not None:
+                metadata = getattr(response, "raw_metadata", {}) or {}
+                total = metadata.get("total_tokens") if isinstance(metadata, dict) else None
+                if total is None and isinstance(metadata, dict) and isinstance(metadata.get("usage"), dict):
+                    total = metadata["usage"].get("total_tokens")
+                if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
+                    usage = {"tokens": total}
+                else:
+                    usage = None
+                self.resource_budget.settle_model_turn(budget_operation_id, usage)
         except Exception as error:
             raise TaskPlanningError(f"Planner gateway failed: {type(error).__name__}.") from error
         if response.tool_calls:
