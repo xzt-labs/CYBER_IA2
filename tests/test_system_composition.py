@@ -166,5 +166,24 @@ class SystemCompositionTests(unittest.TestCase):
             )
 
 
+    def test_resource_budget_requires_compatible_specialist_accounting(self):
+        import tempfile
+        from pathlib import Path
+        from execution_resource_budget import ResourceBudget
+        with tempfile.TemporaryDirectory() as root:
+            budget = ResourceBudget(
+                "composition-budget",
+                {"model_turns": 10, "tool_calls": 10, "tokens": None},
+                path=Path(root) / "budget.sqlite3",
+            )
+            with self.assertRaisesRegex(ValueError, "does not expose resource_budget"):
+                build_autonomous_controller(
+                    planner_gateway=FakeGateway(),
+                    executors_by_role={"executor": FakeExecutor()},
+                    evidence_verifier=FakeVerifier(),
+                    investigator=lambda data: {"findings": ["fixture"]},
+                    resource_budget=budget,
+                )
+
 if __name__ == "__main__":
     unittest.main()
