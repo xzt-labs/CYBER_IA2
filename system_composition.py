@@ -110,12 +110,23 @@ def build_autonomous_controller(
         **dict(planner_options or {}),
     )
     if resource_budget is not None:
-        for specialist in executors_by_role.values():
-            if hasattr(specialist, "resource_budget"):
-                configured = getattr(specialist, "resource_budget")
-                if configured is not None and configured is not resource_budget:
-                    raise ValueError("All specialists must share the composition resource_budget.")
-                specialist.resource_budget = resource_budget
+        required_budget_methods = (
+            "reserve_model_turn", "settle_model_turn",
+            "reserve_tool_call", "settle_tool_call",
+        )
+        if any(not callable(getattr(resource_budget, name, None))
+               for name in required_budget_methods):
+            raise ValueError("resource_budget does not implement the required reservation contract.")
+        for role, specialist in executors_by_role.items():
+            if not hasattr(specialist, "resource_budget"):
+                raise ValueError(
+                    f"Specialist role {role!r} does not expose resource_budget; "
+                    "global accounting cannot be guaranteed."
+                )
+            configured = getattr(specialist, "resource_budget")
+            if configured is not None and configured is not resource_budget:
+                raise ValueError("All specialists must share the composition resource_budget.")
+            specialist.resource_budget = resource_budget
     dispatcher = RoleBasedStepExecutor(executors_by_role)
     controller_kwargs = dict(controller_options or {})
     configured_budget = controller_kwargs.pop("resource_budget", resource_budget)
