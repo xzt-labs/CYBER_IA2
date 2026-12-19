@@ -53,6 +53,7 @@ def build_autonomous_controller(
     allowed_tools_by_role: Mapping[str, Any] | None = None,
     planner_options: dict | None = None,
     controller_options: dict | None = None,
+    resource_budget=None,
 ) -> AutonomousTaskController:
     """Compose existing components without creating a second orchestration path.
 
@@ -105,8 +106,16 @@ def build_autonomous_controller(
         available_tools=global_tools,
         research_tools=research_tools,
         allowed_tools_by_role=role_allowlists,
+        resource_budget=resource_budget,
         **dict(planner_options or {}),
     )
+    if resource_budget is not None:
+        for specialist in executors_by_role.values():
+            if hasattr(specialist, "resource_budget"):
+                configured = getattr(specialist, "resource_budget")
+                if configured is not None and configured is not resource_budget:
+                    raise ValueError("All specialists must share the composition resource_budget.")
+                specialist.resource_budget = resource_budget
     dispatcher = RoleBasedStepExecutor(executors_by_role)
     return AutonomousTaskController(
         planner=planner,
