@@ -122,6 +122,7 @@ def build_autonomous_controller(
         executor=dispatcher,
         evidence_verifier=evidence_verifier,
         investigator=investigator,
+        resource_budget=resource_budget,
         **dict(controller_options or {}),
     )
 
