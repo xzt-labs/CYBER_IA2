@@ -68,6 +68,11 @@ class HTTPSAdapterTests(unittest.TestCase):
         challenge = "ab" * 32
         self.assertEqual(provider(challenge), envelope)
         self.assertEqual(opener.timeout, 2.0)
+        self.assertEqual(provider._client._context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(provider._client._context.check_hostname)
+        self.assertGreaterEqual(
+            provider._client._context.minimum_version, ssl.TLSVersion.TLSv1_2,
+        )
         self.assertEqual(opener.request.full_url, "https://time.example/v1/time/sample")
         payload = json.loads(opener.request.data)
         self.assertEqual(payload, {
