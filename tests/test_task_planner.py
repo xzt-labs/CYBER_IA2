@@ -177,5 +177,15 @@ class TaskPlannerTests(unittest.TestCase):
             with self.assertRaises(TaskPlanningError):
                 planner.create_plan("Inspect a local source file and report its structure")
 
+    def test_resource_budget_policy_cannot_be_reset_on_reopen(self):
+        import tempfile
+        from pathlib import Path
+        from execution_resource_budget import ResourceBudget, ResourceBudgetError
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "budget.sqlite3"
+            ResourceBudget("immutable", {"model_turns": 3, "tool_calls": 2, "tokens": None}, path=path)
+            with self.assertRaisesRegex(ResourceBudgetError, "differs"):
+                ResourceBudget("immutable", {"model_turns": 30, "tool_calls": 2, "tokens": None}, path=path)
+
 if __name__ == "__main__":
     unittest.main()
