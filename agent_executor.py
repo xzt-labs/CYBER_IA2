@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+import threading
 from typing import Any
 
 from execution_ledger import ExecutionLedger
@@ -11,7 +12,8 @@ from plan_validator import load_skill_catalog
 
 from model_gateway import ModelGateway
 from task_orchestrator import StepExecutor
-from tool_runtime import ToolApprovalRequired, ToolError, ToolRuntime
+from tool_runtime import (ToolApprovalRequired, ToolError, ToolRuntime,
+                          ToolExecutionCancelled)
 from execution_resource_budget import ResourceBudgetError
 
 
@@ -36,7 +38,8 @@ class ToolEnabledAgentExecutor(StepExecutor):
     def __init__(self, agent_id: str, gateway: ModelGateway, runtime: ToolRuntime, *,
                  max_model_turns: int = 6, max_tool_calls: int = 12,
                  system_prompt: str = "You are a task execution agent. Use only the supplied tools.",
-                 ledger: ExecutionLedger | None = None, resource_budget=None):
+                 ledger: ExecutionLedger | None = None, resource_budget=None,
+                 cancellation_event: threading.Event | None = None):
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("agent_id is required.")
         if max_model_turns < 1 or max_tool_calls < 0:
@@ -49,6 +52,9 @@ class ToolEnabledAgentExecutor(StepExecutor):
         self.system_prompt = system_prompt
         self.ledger = ledger
         self.resource_budget = resource_budget
+        if cancellation_event is not None and not isinstance(cancellation_event, threading.Event):
+            raise ValueError("cancellation_event must be a threading.Event.")
+        self.cancellation_event = cancellation_event
         self.provider = gateway.provider
         self.model = gateway.model
 
@@ -374,7 +380,34 @@ class ToolEnabledAgentExecutor(StepExecutor):
                               "arguments": call.arguments},
                 )
                 try:
-                    result = self.runtime.invoke(self.agent_id, call.name, call.arguments)
+                    if isinstance(self.runtime, ToolRuntime):
+                        result = self.runtime.invoke(
+                            self.agent_id, call.name, call.arguments,
+                            deadline=deadline, cancellation_event=self.cancellation_event,
+                        )
+                    else:
+                        result = self.runtime.invoke(self.agent_id, call.name, call.arguments)
+                except ToolExecutionCancelled as error:
+                    elapsed = int((time.monotonic() - started_at) * 1000)
+                    cancelled_event = self._append_ledger_event(
+                        task=task, step_id=step_id, status="interrupted",
+                        tool=call.name, duration_ms=elapsed,
+                        evidence={"phase": "tool_execution_cancelled", "call_id": call.id,
+                                  "reason": error.reason, "outcome": "unknown"},
+                        metadata={"phase": "tool_execution_cancelled", "call_id": call.id,
+                                  "model_turn": model_turn, "task_id": task_id,
+                                  "step_id": step_id,
+                                  "start_event_id": start_event.get("event_id") if start_event else None},
+                    )
+                    if cancelled_event:
+                        evidence.append({"type": "tool_invocation", "tool": call.name,
+                                         "call_id": call.id, "success": False,
+                                         "status": "interrupted", **cancelled_event})
+                    return {
+                        "status": "blocked", "reason": "tool_execution_cancelled",
+                        "output": error.reason, "provider": self.provider,
+                        "model": self.model, "evidence_refs": evidence,
+                    }
                 except ToolApprovalRequired as error:
                     if self.resource_budget is not None:
                         self.resource_budget.settle_tool_call(tool_budget_operation_id)
