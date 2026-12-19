@@ -14,7 +14,7 @@ def read_remote_resource(arguments, *, context):
     return {"payload": payload}
 ```
 
-El handler debe comprobar el contexto en límites seguros antes y después de operaciones bloqueantes, y entre unidades de trabajo. La API no mata threads, no interrumpe llamadas nativas y no cancela automáticamente sockets o procesos externos. Los adaptadores deben propagar el deadline a sus propias APIs de timeout/cancelación.
+El handler debe comprobar el contexto en límites seguros antes y después de operaciones bloqueantes, y entre unidades de trabajo. La API no mata threads ni interrumpe llamadas nativas. Cada adaptador debe propagar el deadline a sus APIs nativas de timeout/cancelación. El adaptador `network_diagnostics` sí usa esa señal dentro de su bucle de captura: al detectarla termina el subproceso hijo que él mismo inició, espera su salida y propaga `ToolExecutionCancelled`. La cancelación se comprueba también entre comandos del snapshot y las sondas de conectividad.
 
 ## Semántica de resultado
 
@@ -26,4 +26,4 @@ El handler debe comprobar el contexto en límites seguros antes y después de op
 
 ## Limitaciones
 
-Esto es cancelación cooperativa, no una garantía de terminación forzada. No debe ejecutarse un handler no cooperativo en un thread y declararlo cancelado al vencer un timer: el trabajo podría seguir produciendo efectos después de que el llamador creyera que terminó. Para I/O, los adaptadores deben usar timeouts nativos; para trabajo CPU, deben comprobar el contexto periódicamente o aislarse en un proceso que pueda terminarse con garantías específicas del sistema operativo.
+Esto no es una garantía universal de terminación forzada. El adaptador de red solo termina el proceso hijo directo que creó; no promete matar procesos descendientes, threads, llamadas nativas ni operaciones externas arbitrarias. Los handlers no cooperativos no deben ejecutarse en un thread y declararse cancelados al vencer un timer. Para I/O, los adaptadores deben usar timeouts/cancelación nativos; para trabajo CPU, deben comprobar el contexto periódicamente o usar aislamiento de procesos con límites explícitos del sistema operativo.

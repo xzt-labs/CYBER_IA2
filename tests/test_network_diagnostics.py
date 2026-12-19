@@ -2,6 +2,10 @@
 import subprocess
 import sys
 import unittest
+import threading
+import time
+import tempfile
+from pathlib import Path
 import hashlib
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -15,7 +19,8 @@ from network_diagnostics import (
     SNAPSHOT_COMMANDS,
     register_network_diagnostic_tools,
 )
-from tool_runtime import ToolApprovalGrant, ToolApprovalRequired, ToolPermissionError, ToolRegistry, ToolRuntime
+from tool_runtime import (ToolApprovalGrant, ToolApprovalRequired, ToolExecutionCancelled,
+                          ToolExecutionContext, ToolPermissionError, ToolRegistry, ToolRuntime)
 
 
 class FakeCompleted:
@@ -162,6 +167,53 @@ class NetworkDiagnosticTests(unittest.TestCase):
         self.assertEqual(len(result["stdout"]), MAX_OUTPUT_CHARS)
         self.assertEqual(len(result["stderr"]), MAX_OUTPUT_CHARS)
         self.assertTrue(result["truncated"])
+
+
+    def test_network_snapshot_checks_cancellation_between_commands(self):
+        calls = []
+        cancelled = threading.Event()
+
+        def runner(argv, **_kwargs):
+            calls.append(argv)
+            cancelled.set()
+            return FakeCompleted(argv, stdout="fixture")
+
+        registry = ToolRegistry()
+        register_network_diagnostic_tools(registry, {"network-auditor"}, runner=runner)
+        spec = registry.get("network.snapshot")
+        self.assertTrue(spec.supports_cancellation)
+        with self.assertRaises(ToolExecutionCancelled):
+            ToolRuntime(registry).invoke(
+                "network-auditor", "network.snapshot", {},
+                cancellation_event=cancelled,
+            )
+        self.assertEqual(len(calls), 1)
+
+    def test_production_child_is_terminated_when_cancelled(self):
+        cancelled = threading.Event()
+        context = ToolExecutionContext(cancellation_event=cancelled)
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "child-finished"
+            command = [
+                "python", "-c",
+                "import time; time.sleep(0.6); open(%r, 'w').write('alive')" % str(marker),
+            ]
+
+            def cancel_soon():
+                time.sleep(0.1)
+                cancelled.set()
+
+            worker = threading.Thread(target=cancel_soon)
+            worker.start()
+            started = time.monotonic()
+            with patch("network_diagnostics._resolve_executable", return_value=sys.executable):
+                with self.assertRaises(ToolExecutionCancelled):
+                    _bounded_process(command, timeout=5, context=context)
+            worker.join(timeout=1)
+            self.assertFalse(worker.is_alive())
+            self.assertLess(time.monotonic() - started, 1.5)
+            time.sleep(0.7)
+            self.assertFalse(marker.exists(), "cancelled child continued running after invoke returned")
 
     def test_real_executor_discovers_invokes_and_returns_snapshot_to_model(self):
         calls = []
