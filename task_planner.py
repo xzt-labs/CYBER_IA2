@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import uuid
 from typing import Any, Iterable
 from collections.abc import Mapping
 
@@ -174,10 +175,13 @@ class TaskPlanner:
             raise TaskPlanningError("timeout_seconds must be positive when supplied.")
         budget_operation_id = None
         if self.resource_budget is not None:
-            task_id = (context or {}).get("autonomous_parent_task_id", "standalone")
+            task_id = (context or {}).get("autonomous_parent_task_id")
             iteration = (context or {}).get("autonomous_iteration", 1)
             call_number = (context or {}).get("planner_call_number", 1)
-            budget_operation_id = f"planner:{task_id}:iteration{iteration}:call{call_number}"
+            if isinstance(task_id, str) and task_id:
+                budget_operation_id = f"planner:{task_id}:iteration{iteration}:call{call_number}"
+            else:
+                budget_operation_id = f"planner:standalone:{uuid.uuid4().hex}"
             try:
                 self.resource_budget.reserve_model_turn(budget_operation_id)
             except ResourceBudgetError as error:
