@@ -73,6 +73,15 @@ class ResourceBudget:
             or (os.name == "posix" and (info.st_uid != os.geteuid() or info.st_nlink != 1))
         ):
             raise ResourceBudgetError("Resource budget database must be a private regular file.")
+        if info is None:
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                descriptor = os.open(self.path, flags, 0o600)
+                os.close(descriptor)
+            except FileExistsError as error:
+                raise ResourceBudgetError("Resource budget database appeared during initialization.") from error
+            except OSError as error:
+                raise ResourceBudgetError("Cannot create private resource budget database.") from error
         self._initialize()
 
     @contextmanager
