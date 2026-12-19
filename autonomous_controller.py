@@ -172,6 +172,8 @@ class AutonomousTaskController:
             raise AutonomousControllerError("Controller checkpoint is missing or invalid.") from error
         if state.get("status") != "running" or state.get("phase") != "investigating":
             raise AutonomousControllerError("Controller is not waiting for investigation reconciliation.")
+        if state.get("resource_budget_id") != getattr(self.resource_budget, "budget_id", None):
+            raise AutonomousControllerError("Investigation reconciliation must use the same persisted global resource budget ID.")
         intent = state.get("investigation_intent")
         if not isinstance(intent, dict):
             raise AutonomousControllerError("Investigation intent is missing or malformed.")
