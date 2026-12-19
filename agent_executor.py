@@ -180,6 +180,10 @@ class ToolEnabledAgentExecutor(StepExecutor):
         finalization_only = False
         finalization_start = None
         for model_turn in range(1, step_max_model_turns + 1):
+            if self.cancellation_event is not None and self.cancellation_event.is_set():
+                return {"status": "blocked", "reason": "execution_cancelled",
+                        "provider": self.provider, "model": self.model,
+                        "evidence_refs": evidence}
             if deadline is not None and time.monotonic() >= deadline:
                 return {"status": "blocked", "reason": "step_time_budget_exhausted",
                         "provider": self.provider, "model": self.model,
@@ -227,6 +231,13 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
                         usage = {"tokens": total}
                 self.resource_budget.settle_model_turn(budget_operation_id, usage)
+            # In-flight inference may not be interruptible by every provider.
+            # Discard its response after cancellation so it cannot trigger tools
+            # or be accepted as a completed result; account for the turn first.
+            if self.cancellation_event is not None and self.cancellation_event.is_set():
+                return {"status": "blocked", "reason": "execution_cancelled",
+                        "provider": self.provider, "model": self.model,
+                        "evidence_refs": evidence}
             for recovered in pending_recovery:
                 event = self._append_ledger_event(
                     task=task, step_id=step_id, status="completed",

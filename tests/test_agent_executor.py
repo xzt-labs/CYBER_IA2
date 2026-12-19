@@ -114,10 +114,58 @@ class AgentExecutorTests(unittest.TestCase):
                 {"id": "cancel-step", "description": "Search once"},
             )
             self.assertEqual(result["status"], "blocked")
-            self.assertEqual(result["reason"], "tool_execution_cancelled")
-            self.assertEqual(gateway.turn, 1)
+            self.assertEqual(result["reason"], "execution_cancelled")
+            self.assertEqual(gateway.turn, 0)
             self.assertEqual(invoked, [])
             snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 0)
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(len(snapshot["inflight"]), 0)
+
+    def test_cancellation_during_model_call_discards_response_and_tool_calls(self):
+        from execution_resource_budget import ResourceBudget
+
+        cancelled = threading.Event()
+        invoked = []
+        registry = ToolRegistry()
+        registry.register(ToolSpec(
+            name="notes.search", description="Search notes.",
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            handler=lambda _args: invoked.append(True) or {"ok": True},
+            allowed_agents=frozenset({"researcher"}),
+        ))
+
+        class CancellingGateway:
+            provider = "fake"
+            model = "cancelling"
+
+            def generate(self, messages, *, tools=None, options=None):
+                cancelled.set()
+                return ModelResponse(
+                    tool_calls=(ToolCall("cancelled-call", "notes.search", {}),),
+                    provider=self.provider, model=self.model,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "cancel-during-inference",
+                {"model_turns": 2, "tool_calls": 2, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", CancellingGateway(), ToolRuntime(registry),
+                resource_budget=budget, cancellation_event=cancelled,
+            )
+            result = executor.execute(
+                {"task_id": "cancel-task", "objective": "Search", "scope": {}, "constraints": []},
+                {"id": "cancel-step", "description": "Search once"},
+            )
+
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["reason"], "execution_cancelled")
+            self.assertEqual(invoked, [])
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
             self.assertEqual(snapshot["used"]["tool_calls"], 0)
             self.assertEqual(len(snapshot["inflight"]), 0)
     def test_model_can_use_only_registered_authorized_tool(self):
