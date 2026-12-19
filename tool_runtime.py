@@ -8,8 +8,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
+import inspect
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -42,6 +45,48 @@ class ToolInputError(ToolError):
 
 class ToolExecutionError(ToolError):
     pass
+
+
+class ToolExecutionCancelled(ToolExecutionError):
+    """Cooperative cancellation; handler must check its execution context."""
+
+    def __init__(self, reason: str = "tool execution cancelled", *,
+                 handler_started: bool = False):
+        self.reason = reason
+        self.handler_started = handler_started
+        super().__init__(reason)
+
+
+class ToolExecutionContext:
+    """Cooperative deadline/cancellation signal passed only to opted-in handlers."""
+
+    def __init__(self, *, deadline: float | None = None,
+                 cancellation_event: threading.Event | None = None):
+        if deadline is not None and (
+            isinstance(deadline, bool) or not isinstance(deadline, (int, float))
+            or not math.isfinite(deadline)
+        ):
+            raise ValueError("deadline must be a monotonic timestamp.")
+        if cancellation_event is not None and not isinstance(cancellation_event, threading.Event):
+            raise ValueError("cancellation_event must be a threading.Event.")
+        self.deadline = float(deadline) if deadline is not None else None
+        self.cancellation_event = cancellation_event
+        self.handler_started = False
+
+    def mark_handler_started(self) -> None:
+        self.handler_started = True
+
+    def check_cancelled(self) -> None:
+        if self.cancellation_event is not None and self.cancellation_event.is_set():
+            raise ToolExecutionCancelled(
+                "tool execution cancelled by caller",
+                handler_started=self.handler_started,
+            )
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise ToolExecutionCancelled(
+                "tool execution deadline exceeded",
+                handler_started=self.handler_started,
+            )
 
 
 @dataclass(frozen=True)
@@ -88,6 +133,7 @@ class ToolSpec:
     approval_reason: str = ""
     risk: str = "low"
     source: str = "builtin"
+    supports_cancellation: bool = False
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not _TOOL_NAME.fullmatch(self.name):
@@ -96,6 +142,15 @@ class ToolSpec:
             raise ValueError("Tool description is required.")
         if not callable(self.handler):
             raise ValueError("Tool handler must be callable.")
+        if not isinstance(self.supports_cancellation, bool):
+            raise ValueError("supports_cancellation must be a boolean.")
+        if self.supports_cancellation:
+            try:
+                inspect.signature(self.handler).bind({}, context=object())
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    "A cancellation-aware handler must accept (arguments, *, context)."
+                ) from error
         if self.risk not in {"low", "medium", "high", "critical"}:
             raise ValueError("Unsupported risk level.")
         if not isinstance(self.input_schema, dict) or self.input_schema.get("type") != "object":
@@ -106,8 +161,9 @@ class ToolSpec:
             raise ValueError("allowed_agents must be a collection of agent IDs.")
         if any(not isinstance(agent, str) or not agent.strip() for agent in self.allowed_agents):
             raise ValueError("allowed_agents must contain non-empty agent IDs.")
-        if not isinstance(self.enabled, bool) or not isinstance(self.approval_required, bool):
-            raise ValueError("enabled and approval_required must be booleans.")
+        if (not isinstance(self.enabled, bool) or not isinstance(self.approval_required, bool)
+                or not isinstance(self.supports_cancellation, bool)):
+            raise ValueError("enabled, approval_required and supports_cancellation must be booleans.")
         if not isinstance(self.approval_reason, str) or not isinstance(self.source, str):
             raise ValueError("approval_reason and source must be strings.")
 
@@ -189,6 +245,7 @@ class ToolRegistry:
             allowed_agents=frozenset(spec.allowed_agents),
             enabled=spec.enabled, approval_required=spec.approval_required,
             approval_reason=spec.approval_reason, risk=spec.risk, source=spec.source,
+            supports_cancellation=spec.supports_cancellation,
         )
 
     def register(self, spec: ToolSpec) -> None:
@@ -237,7 +294,9 @@ class ToolRuntime:
         self._approval_lock = threading.Lock()
 
     def invoke(self, agent_id: str, name: str, arguments: dict[str, Any], *,
-               approval_grant: ToolApprovalGrant | None = None) -> Any:
+               approval_grant: ToolApprovalGrant | None = None,
+               deadline: float | None = None,
+               cancellation_event: threading.Event | None = None) -> Any:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ToolPermissionError("A designated agent_id is required.")
         spec = self.registry.get(name)
@@ -278,8 +337,15 @@ class ToolRuntime:
         elif approval_grant is not None:
             raise ToolPermissionError("An approval grant was supplied for a tool that does not require it.")
         validate_json_schema(arguments, spec.input_schema)
+        context = ToolExecutionContext(deadline=deadline, cancellation_event=cancellation_event)
+        context.check_cancelled()
         try:
-            result = spec.handler(copy.deepcopy(arguments))
+            context.mark_handler_started()
+            if spec.supports_cancellation:
+                result = spec.handler(copy.deepcopy(arguments), context=context)
+            else:
+                result = spec.handler(copy.deepcopy(arguments))
+            context.check_cancelled()
             encoded = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
             if len(encoded) > self.max_result_bytes:
                 raise ToolExecutionError("Tool result exceeds configured size limit.")
@@ -295,5 +361,6 @@ class ToolRuntime:
 __all__ = [
     "ToolSpec", "ToolRegistry", "ToolRuntime", "ToolError", "ToolNotFoundError",
     "ToolPermissionError", "ToolApprovalRequired", "ToolApprovalGrant", "ToolInputError",
-    "ToolExecutionError", "validate_json_schema",
+    "ToolExecutionError", "ToolExecutionCancelled", "ToolExecutionContext",
+    "validate_json_schema",
 ]

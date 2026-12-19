@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -81,6 +82,44 @@ class AgentExecutorTests(unittest.TestCase):
         self.assertGreater(gateway.timeouts[0], 0)
         self.assertLessEqual(gateway.timeouts[0], 5)
 
+    def test_cooperative_cancellation_blocks_without_retry_and_keeps_budget_reserved(self):
+        from execution_resource_budget import ResourceBudget
+        with tempfile.TemporaryDirectory() as tmp:
+            invoked = []
+            registry = ToolRegistry()
+            def handler(args, *, context):
+                invoked.append(True)
+                context.check_cancelled()
+                return {"ok": True}
+            registry.register(ToolSpec(
+                name="notes.search", description="Search notes.",
+                input_schema={"type": "object", "properties": {"query": {"type": "string"}},
+                              "required": ["query"], "additionalProperties": False},
+                handler=handler, allowed_agents=frozenset({"researcher"}),
+                supports_cancellation=True,
+            ))
+            budget = ResourceBudget(
+                "cancelled-agent", {"model_turns": 2, "tool_calls": 2, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            cancelled = threading.Event()
+            cancelled.set()
+            gateway = FakeGateway()
+            executor = ToolEnabledAgentExecutor(
+                "researcher", gateway, ToolRuntime(registry),
+                resource_budget=budget, cancellation_event=cancelled,
+            )
+            result = executor.execute(
+                {"task_id": "cancel-task", "objective": "Search", "scope": {}, "constraints": []},
+                {"id": "cancel-step", "description": "Search once"},
+            )
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["reason"], "tool_execution_cancelled")
+            self.assertEqual(gateway.turn, 1)
+            self.assertEqual(invoked, [])
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(len(snapshot["inflight"]), 0)
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
