@@ -118,8 +118,8 @@ class AgentExecutorTests(unittest.TestCase):
             self.assertEqual(gateway.turn, 1)
             self.assertEqual(invoked, [])
             snapshot = budget.snapshot()
-            self.assertEqual(snapshot["used"]["tool_calls"], 1)
-            self.assertEqual(len(snapshot["inflight"]), 1)
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(len(snapshot["inflight"]), 0)
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
