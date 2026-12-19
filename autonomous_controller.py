@@ -760,6 +760,7 @@ class AutonomousTaskController:
             state = {
                 "schema": "cyber-ia2-autonomous-controller-v1",
                 "task_id": task_id, "objective": objective.strip(),
+                "resource_budget_id": getattr(self.resource_budget, "budget_id", None),
                 "status": "running", "phase": "ready", "iteration": 0,
                 "action_count": 0, "executor_attempt_count": 0,
                 "action_count_unit": "executor_invocations",
@@ -775,6 +776,8 @@ class AutonomousTaskController:
             state = _resume_state
             if state.get("task_id") != task_id or state.get("objective") != objective.strip() or state.get("config") != config:
                 raise AutonomousControllerError("Resume parameters do not match the saved objective or budgets.")
+            if state.get("resource_budget_id") != getattr(self.resource_budget, "budget_id", None):
+                raise AutonomousControllerError("Resume must use the same persisted global resource budget ID.")
             if state.get("phase") not in {"ready", "planning"} or state.get("status") != "running":
                 raise AutonomousControllerError("Checkpoint is not at a safe iteration boundary; reconcile in-flight work first.")
             if scope is not None and scope != state.get("scope"):
