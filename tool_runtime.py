@@ -8,6 +8,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
+import inspect
 import re
 import threading
 import time
@@ -60,6 +62,7 @@ class ToolExecutionContext:
                  cancellation_event: threading.Event | None = None):
         if deadline is not None and (
             isinstance(deadline, bool) or not isinstance(deadline, (int, float))
+            or not math.isfinite(deadline)
         ):
             raise ValueError("deadline must be a monotonic timestamp.")
         if cancellation_event is not None and not isinstance(cancellation_event, threading.Event):
@@ -127,6 +130,15 @@ class ToolSpec:
             raise ValueError("Tool description is required.")
         if not callable(self.handler):
             raise ValueError("Tool handler must be callable.")
+        if not isinstance(self.supports_cancellation, bool):
+            raise ValueError("supports_cancellation must be a boolean.")
+        if self.supports_cancellation:
+            try:
+                inspect.signature(self.handler).bind({}, context=object())
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    "A cancellation-aware handler must accept (arguments, *, context)."
+                ) from error
         if self.risk not in {"low", "medium", "high", "critical"}:
             raise ValueError("Unsupported risk level.")
         if not isinstance(self.input_schema, dict) or self.input_schema.get("type") != "object":
