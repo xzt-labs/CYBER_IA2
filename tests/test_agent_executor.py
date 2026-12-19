@@ -381,5 +381,39 @@ executor.execute(
         self.assertEqual(result["pending_approval"]["tool"], "system.deploy")
 
 
+    def test_global_resource_budget_blocks_extra_model_turn_and_persists_usage(self):
+        import tempfile
+        from pathlib import Path
+        from execution_resource_budget import ResourceBudget
+        registry = ToolRegistry()
+        invoked = []
+        registry.register(ToolSpec(
+            name="notes.search", description="Search notes.",
+            input_schema={"type": "object", "properties": {"query": {"type": "string"}},
+                          "required": ["query"], "additionalProperties": False},
+            handler=lambda args: invoked.append(args) or {"items": []},
+            allowed_agents=frozenset({"researcher"}),
+        ))
+        with tempfile.TemporaryDirectory() as root:
+            budget = ResourceBudget(
+                "agent-budget", {"model_turns": 1, "tool_calls": 1, "tokens": None},
+                path=Path(root) / "budget.sqlite3",
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", FakeGateway(), ToolRuntime(registry),
+                max_model_turns=3, resource_budget=budget,
+            )
+            result = executor.execute(
+                {"task_id": "budget-task", "objective": "Search", "scope": {}, "constraints": []},
+                {"id": "budget-step", "description": "Search once"},
+            )
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["reason"], "global_resource_budget_exhausted")
+            self.assertEqual(len(invoked), 1)
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tool_calls"], 1)
+            self.assertEqual(snapshot["remaining"]["model_turns"], 0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,7 +21,7 @@ class OllamaGatewayTests(unittest.TestCase):
         captured = {}
         payload = {"message": {"content": "Need a tool", "tool_calls": [
             {"id": "c1", "function": {"name": "notes.search", "arguments": {"query": "x"}}}
-        ]}, "done": True, "eval_count": 3}
+        ]}, "done": True, "prompt_eval_count": 7, "eval_count": 3}
         def opener(request, timeout):
             captured["url"] = request.full_url
             captured["body"] = json.loads(request.data)
@@ -32,6 +32,8 @@ class OllamaGatewayTests(unittest.TestCase):
         self.assertEqual(response.content, "Need a tool")
         self.assertEqual(response.tool_calls[0].name, "notes.search")
         self.assertEqual(response.tool_calls[0].arguments, {"query": "x"})
+        self.assertEqual(response.raw_metadata["prompt_eval_count"], 7)
+        self.assertEqual(response.raw_metadata["eval_count"], 3)
         self.assertEqual(captured["url"], "http://127.0.0.1:11434/api/chat")
         self.assertEqual(captured["body"]["model"], "qwen3.5:9b")
         self.assertFalse(captured["body"]["stream"])

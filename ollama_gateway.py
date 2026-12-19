@@ -89,7 +89,7 @@ class OllamaGateway:
             return ModelResponse(
                 content=content, tool_calls=tuple(calls), provider=self.provider,
                 model=self.model,
-                raw_metadata={k: data[k] for k in ("done", "total_duration", "eval_count") if k in data},
+                raw_metadata={k: data[k] for k in ("done", "total_duration", "eval_count", "prompt_eval_count") if k in data},
             )
         except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ModelGatewayError("Ollama returned an invalid chat response.") from error

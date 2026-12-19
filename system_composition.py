@@ -53,6 +53,7 @@ def build_autonomous_controller(
     allowed_tools_by_role: Mapping[str, Any] | None = None,
     planner_options: dict | None = None,
     controller_options: dict | None = None,
+    resource_budget=None,
 ) -> AutonomousTaskController:
     """Compose existing components without creating a second orchestration path.
 
@@ -105,15 +106,39 @@ def build_autonomous_controller(
         available_tools=global_tools,
         research_tools=research_tools,
         allowed_tools_by_role=role_allowlists,
+        resource_budget=resource_budget,
         **dict(planner_options or {}),
     )
+    if resource_budget is not None:
+        required_budget_methods = (
+            "reserve_model_turn", "settle_model_turn",
+            "reserve_tool_call", "settle_tool_call",
+        )
+        if any(not callable(getattr(resource_budget, name, None))
+               for name in required_budget_methods):
+            raise ValueError("resource_budget does not implement the required reservation contract.")
+        for role, specialist in executors_by_role.items():
+            if not hasattr(specialist, "resource_budget"):
+                raise ValueError(
+                    f"Specialist role {role!r} does not expose resource_budget; "
+                    "global accounting cannot be guaranteed."
+                )
+            configured = getattr(specialist, "resource_budget")
+            if configured is not None and configured is not resource_budget:
+                raise ValueError("All specialists must share the composition resource_budget.")
+            specialist.resource_budget = resource_budget
     dispatcher = RoleBasedStepExecutor(executors_by_role)
+    controller_kwargs = dict(controller_options or {})
+    configured_budget = controller_kwargs.pop("resource_budget", None)
+    if configured_budget is not None and configured_budget is not resource_budget:
+        raise ValueError("Planner, controller and specialists must share one resource_budget instance.")
     return AutonomousTaskController(
         planner=planner,
         executor=dispatcher,
         evidence_verifier=evidence_verifier,
         investigator=investigator,
-        **dict(controller_options or {}),
+        resource_budget=resource_budget,
+        **controller_kwargs,
     )
 
 
