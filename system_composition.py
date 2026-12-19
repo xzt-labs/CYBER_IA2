@@ -129,8 +129,8 @@ def build_autonomous_controller(
             specialist.resource_budget = resource_budget
     dispatcher = RoleBasedStepExecutor(executors_by_role)
     controller_kwargs = dict(controller_options or {})
-    configured_budget = controller_kwargs.pop("resource_budget", resource_budget)
-    if configured_budget is not resource_budget:
+    configured_budget = controller_kwargs.pop("resource_budget", None)
+    if configured_budget is not None and configured_budget is not resource_budget:
         raise ValueError("Planner, controller and specialists must share one resource_budget instance.")
     return AutonomousTaskController(
         planner=planner,
