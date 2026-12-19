@@ -376,6 +376,8 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 try:
                     result = self.runtime.invoke(self.agent_id, call.name, call.arguments)
                 except ToolApprovalRequired as error:
+                    if self.resource_budget is not None:
+                        self.resource_budget.settle_tool_call(tool_budget_operation_id)
                     elapsed = int((time.monotonic() - started_at) * 1000)
                     denied_event = self._append_ledger_event(
                         task=task, step_id=step_id, status="denied",
