@@ -118,5 +118,13 @@ class ResourceBudgetTests(unittest.TestCase):
         with self.assertRaises(ResourceBudgetExhausted):
             reopened.reserve_tool_call("tool:two")
 
+    def test_operation_ids_are_scoped_to_budget_identity(self):
+        first = self.make_budget("first-budget", model_turns=1)
+        second = self.make_budget("second-budget", model_turns=1)
+        first.reserve_model_turn("same-operation")
+        second.reserve_model_turn("same-operation")
+        self.assertEqual(first.snapshot()["used"]["model_turns"], 1)
+        self.assertEqual(second.snapshot()["used"]["model_turns"], 1)
+
 if __name__ == "__main__":
     unittest.main()
