@@ -14,7 +14,7 @@ import subprocess
 import time
 from typing import Callable, Iterable
 
-from tool_runtime import ToolRegistry, ToolSpec
+from tool_runtime import ToolExecutionContext, ToolRegistry, ToolSpec
 
 MAX_OUTPUT_CHARS = 16_000
 DEFAULT_TIMEOUT = 8
@@ -49,8 +49,12 @@ def _resolve_executable(name: str) -> str | None:
     return resolved
 
 
-def _bounded_process(argv: list[str], *, timeout: int) -> dict:
-    """Capture at most MAX_OUTPUT_CHARS bytes per stream while draining both pipes."""
+def _bounded_process(
+    argv: list[str], *, timeout: int, context: ToolExecutionContext | None = None,
+) -> dict:
+    """Capture bounded output and terminate this child when cancellation is observed."""
+    if context is not None:
+        context.check_cancelled()
     executable = _resolve_executable(argv[0])
     if executable is None:
         return {"status": "unavailable", "error": "executable_not_found"}
@@ -71,9 +75,13 @@ def _bounded_process(argv: list[str], *, timeout: int) -> dict:
         selector.register(pipe, selectors.EVENT_READ, name)
 
     deadline = time.monotonic() + timeout
+    if context is not None and context.deadline is not None:
+        deadline = min(deadline, context.deadline)
     timed_out = False
     try:
         while selector.get_map():
+            if context is not None:
+                context.check_cancelled()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 timed_out = True
@@ -119,11 +127,16 @@ def _bounded_process(argv: list[str], *, timeout: int) -> dict:
     }
 
 
-def _run_command(runner: Callable | None, argv: list[str], *, timeout: int) -> dict:
-    """Run fixed argv and return bounded, explicit evidence."""
+def _run_command(
+    runner: Callable | None, argv: list[str], *, timeout: int,
+    context: ToolExecutionContext | None = None,
+) -> dict:
+    """Run fixed argv with native child-process cancellation where available."""
+    if context is not None:
+        context.check_cancelled()
     if runner is None:
         try:
-            return _bounded_process(argv, timeout=timeout)
+            return _bounded_process(argv, timeout=timeout, context=context)
         except FileNotFoundError:
             return {"status": "unavailable", "error": "executable_not_found"}
         except subprocess.TimeoutExpired:
@@ -146,6 +159,8 @@ def _run_command(runner: Callable | None, argv: list[str], *, timeout: int) -> d
     except OSError as error:
         return {"status": "error", "error": type(error).__name__}
 
+    if context is not None:
+        context.check_cancelled()
     raw_stdout = result.stdout or ""
     raw_stderr = result.stderr or ""
     return {
@@ -158,18 +173,29 @@ def _run_command(runner: Callable | None, argv: list[str], *, timeout: int) -> d
     }
 
 
-def _snapshot(runner: Callable | None) -> dict:
+def _snapshot(
+    runner: Callable | None, context: ToolExecutionContext | None = None,
+) -> dict:
+    checks = {}
+    for name, argv in SNAPSHOT_COMMANDS.items():
+        if context is not None:
+            context.check_cancelled()
+        checks[name] = _run_command(
+            runner, argv, timeout=DEFAULT_TIMEOUT, context=context,
+        )
     return {
-        "checks": {
-            name: _run_command(runner, argv, timeout=DEFAULT_TIMEOUT)
-            for name, argv in SNAPSHOT_COMMANDS.items()
-        },
+        "checks": checks,
         "scope": "local_read_only",
     }
 
 
-def _connectivity(runner: Callable | None) -> dict:
-    route = _run_command(runner, ["ip", "route", "show", "default"], timeout=DEFAULT_TIMEOUT)
+def _connectivity(
+    runner: Callable | None, context: ToolExecutionContext | None = None,
+) -> dict:
+    route = _run_command(
+        runner, ["ip", "route", "show", "default"],
+        timeout=DEFAULT_TIMEOUT, context=context,
+    )
     match = GATEWAY_PATTERN.search(route.get("stdout", ""))
     checks = {"default_route": route}
 
@@ -182,7 +208,8 @@ def _connectivity(runner: Callable | None) -> dict:
 
     if gateway:
         checks["gateway_ping"] = _run_command(
-            runner, ["ping", "-c", "3", "-W", "2", gateway], timeout=9
+            runner, ["ping", "-c", "3", "-W", "2", gateway], timeout=9,
+            context=context,
         )
     else:
         checks["gateway_ping"] = {
@@ -191,15 +218,17 @@ def _connectivity(runner: Callable | None) -> dict:
         }
 
     checks["external_ip_ping"] = _run_command(
-        runner, ["ping", "-c", "3", "-W", "2", "1.1.1.1"], timeout=9
+        runner, ["ping", "-c", "3", "-W", "2", "1.1.1.1"], timeout=9,
+        context=context,
     )
     checks["dns_lookup"] = _run_command(
-        runner, ["dig", "+time=3", "+tries=1", "example.com"], timeout=5
+        runner, ["dig", "+time=3", "+tries=1", "example.com"], timeout=5,
+        context=context,
     )
     checks["https_head"] = _run_command(
         runner,
         ["curl", "-I", "--connect-timeout", "5", "--max-time", "10", "https://example.com"],
-        timeout=12,
+        timeout=12, context=context,
     )
     return {
         "checks": checks,
@@ -232,7 +261,8 @@ def register_network_diagnostic_tools(
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         output_schema={"type": "object", "required": ["checks", "scope"]},
-        handler=lambda _args: _snapshot(runner),
+        handler=lambda _args, *, context: _snapshot(runner, context),
+        supports_cancellation=True,
         allowed_agents=allowed,
         risk="low",
         source="network_diagnostics",
@@ -247,7 +277,8 @@ def register_network_diagnostic_tools(
             ),
             input_schema={"type": "object", "properties": {}, "additionalProperties": False},
             output_schema={"type": "object", "required": ["checks", "scope", "external_targets"]},
-            handler=lambda _args: _connectivity(runner),
+            handler=lambda _args, *, context: _connectivity(runner, context),
+            supports_cancellation=True,
             allowed_agents=allowed,
             approval_required=True,
             approval_reason="Sends bounded ICMP, DNS, and HTTPS probes to fixed diagnostic targets.",
