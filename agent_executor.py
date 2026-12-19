@@ -190,7 +190,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
                         "evidence_refs": evidence}
             timed_generate = getattr(self.gateway, "generate_with_timeout", None)
             budget_operation_id = (
-                f"agent:{task_id}:{step_id}:attempt{step.get('supervision_attempt', 1)}:turn{model_turn}"
+                f"agent:{task_id}:{step_id}:attempt{step.get('supervision_attempt', 1) if isinstance(step, dict) else 1}:turn{model_turn}"
             )
             if self.resource_budget is not None:
                 try:
@@ -352,7 +352,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
                             "provider": self.provider, "model": self.model,
                             "evidence_refs": evidence}
                 tool_budget_operation_id = (
-                    f"agent:{task_id}:{step_id}:attempt{step.get('supervision_attempt', 1)}:"
+                    f"agent:{task_id}:{step_id}:attempt{step.get('supervision_attempt', 1) if isinstance(step, dict) else 1}:"
                     f"turn{model_turn}:tool:{call.id}"
                 )
                 if self.resource_budget is not None:
