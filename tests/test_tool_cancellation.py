@@ -43,10 +43,16 @@ class ToolCancellationTests(unittest.TestCase):
             return {"ok": True}
         runtime = self._runtime(handler)
         cancelled = threading.Event()
-        cancelled.set()
+        def cancel_at_checkpoint(args, *, context: ToolExecutionContext):
+            effects.append("started")
+            cancelled.set()
+            context.check_cancelled()
+            effects.append("committed")
+            return {"ok": True}
+        runtime = self._runtime(cancel_at_checkpoint)
         with self.assertRaises(ToolExecutionCancelled):
             runtime.invoke("tester", "test.cooperative", {}, cancellation_event=cancelled)
-        self.assertEqual(effects, [])
+        self.assertEqual(effects, ["started"])
 
     def test_expired_deadline_prevents_handler_invocation(self):
         invoked = []
