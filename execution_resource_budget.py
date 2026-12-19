@@ -8,6 +8,7 @@ external anti-rollback trust anchor.
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 import os
 import sqlite3
 import stat
@@ -74,6 +75,7 @@ class ResourceBudget:
             raise ResourceBudgetError("Resource budget database must be a private regular file.")
         self._initialize()
 
+    @contextmanager
     def _connect(self):
         try:
             info = self.path.lstat()
@@ -89,7 +91,11 @@ class ResourceBudget:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA secure_delete=ON")
             db.execute("PRAGMA trusted_schema=OFF")
-            return db
+            db.execute("PRAGMA foreign_keys=ON")
+            try:
+                yield db
+            finally:
+                db.close()
         except ResourceBudgetError:
             raise
         except (OSError, sqlite3.Error) as error:
@@ -206,6 +212,17 @@ class ResourceBudget:
             db.commit()
         return {"operation_id": operation_id, "status": "settled",
                 "actual": charged, "usage_unknown": actual is None}
+
+    def operation_status(self, operation_id: str):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT status,actual_json,reserved_json,kind FROM resource_budget_operations WHERE operation_id=? AND budget_id=?",
+                (operation_id, self.budget_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"status": row["status"], "kind": row["kind"],
+                "charged": json.loads(row["actual_json"] or row["reserved_json"])}
 
     def snapshot(self) -> dict[str, Any]:
         with self._connect() as db:
