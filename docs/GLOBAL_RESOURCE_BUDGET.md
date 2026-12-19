@@ -60,3 +60,17 @@ Los investigadores arbitrarios solo se contabilizan como una llamada a herramien
 - No proporciona exactamente-una-vez para efectos externos.
 - No recupera automáticamente reservas inciertas.
 - No constituye una fuente confiable de tiempo, almacenamiento anti-rollback externo ni prueba de uso facturado por el proveedor.
+
+## Reanudación del controlador autónomo
+
+Cuando se compone el controlador con un presupuesto, el checkpoint exterior
+guarda el `budget_id`. `resume()` y `reconcile_investigation()` exigen la
+misma identidad; el constructor de `ResourceBudget` vuelve a comprobar que la
+política persistida no cambió. No se puede reanudar una tarea creando un
+presupuesto nuevo para recuperar capacidad.
+
+Los especialistas deben exponer el atributo `resource_budget`; la raíz de
+composición rechaza especialistas que no implementen esa contabilidad en vez
+de afirmar que el límite global está aplicado parcialmente. Los investigadores
+se contabilizan como invocaciones de herramienta, no como turnos/tokens de
+modelo internos.
