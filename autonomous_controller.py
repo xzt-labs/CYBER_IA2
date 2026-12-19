@@ -85,6 +85,7 @@ class AutonomousTaskController:
         max_iterations: int = 3, max_actions: int = 24,
         max_wall_seconds: float = 1800, max_attempts: int = 2,
         max_planner_calls: int = 10, max_investigation_calls: int = 8,
+        resource_budget=None,
     ):
         if not callable(getattr(planner, "create_plan", None)) or not callable(
             getattr(planner, "to_task_steps", None)
@@ -124,6 +125,7 @@ class AutonomousTaskController:
         self.max_attempts = max_attempts
         self.max_planner_calls = max_planner_calls
         self.max_investigation_calls = max_investigation_calls
+        self.resource_budget = resource_budget
 
     def resume(self, task_id: str) -> dict[str, Any]:
         """Resume at a safe boundary or adopt a fully committed verified child task."""
@@ -197,6 +199,19 @@ class AutonomousTaskController:
             raise AutonomousControllerError("Investigation reconciliation proof is invalid or unbound.")
 
         outcome = proof["outcome"]
+        budget_operation_id = intent.get("resource_budget_operation_id")
+        if self.resource_budget is not None and isinstance(budget_operation_id, str):
+            budget_status = self.resource_budget.operation_status(budget_operation_id)
+            if outcome == "confirmed_completed":
+                if budget_status is None:
+                    raise AutonomousControllerError(
+                        "Completed investigation has no durable resource reservation."
+                    )
+                if budget_status["status"] == "reserved":
+                    self.resource_budget.settle_tool_call(budget_operation_id)
+            elif outcome == "confirmed_not_started" and budget_status is not None:
+                if budget_status["status"] == "reserved":
+                    self.resource_budget.settle(budget_operation_id, {"tool_calls": 0})
         if outcome == "unknown":
             state["status"] = "blocked"
             state["phase"] = "terminal"
@@ -225,9 +240,20 @@ class AutonomousTaskController:
             state["investigation_intent"]["status"] = "started"
             state["investigation_intent"]["reconciled_not_started_by"] = resolver_id
             state["investigation_intent"]["reconciliation_evidence"] = copy.deepcopy(proof["evidence"])
+            retry_number = int(state["investigation_intent"].get("resource_retry_count", 0)) + 1
+            state["investigation_intent"]["resource_retry_count"] = retry_number
+            retry_operation_id = f"investigator:{task_id}:{intent_id}:retry{retry_number}"
+            state["investigation_intent"]["resource_budget_operation_id"] = retry_operation_id
             save_controller_checkpoint(task_id, state, root=self.checkpoint_root)
+            if self.resource_budget is not None:
+                try:
+                    self.resource_budget.reserve_tool_call(retry_operation_id)
+                except ResourceBudgetError as error:
+                    raise AutonomousControllerError("Global resource budget exhausted before investigation retry.") from error
             try:
                 investigation = self.investigator(copy.deepcopy(input_data))
+                if self.resource_budget is not None:
+                    self.resource_budget.settle_tool_call(retry_operation_id)
             except Exception as error:
                 raise AutonomousControllerError(
                     "Investigator failed after confirmed-not-started reconciliation; resolve the same intent again."
@@ -926,6 +952,7 @@ class AutonomousTaskController:
                 "child_task_id": iteration_task_id,
                 "input": investigation_input,
             })
+            investigation_operation_id = f"investigator:{task_id}:{investigation_id}"
             state["investigation_intent"] = {
                 "id": investigation_id,
                 "iteration": iteration_number,
@@ -933,11 +960,21 @@ class AutonomousTaskController:
                 "input_sha256": _fingerprint(investigation_input),
                 "input": copy.deepcopy(investigation_input),
                 "status": "started",
+                "resource_budget_operation_id": investigation_operation_id,
             }
-            # Commit intent before invoking a callback that may perform external
-            # research. A crash after this point must never trigger blind replay.
+            # Commit intent and budget identity before invoking external research.
             persist("investigating")
+            if self.resource_budget is not None:
+                try:
+                    self.resource_budget.reserve_tool_call(investigation_operation_id)
+                except ResourceBudgetError as error:
+                    state.update(status="blocked", phase="terminal",
+                                 stop_reason="global_resource_budget_exhausted")
+                    persist()
+                    return state
             investigation = self.investigator(investigation_input)
+            if self.resource_budget is not None:
+                self.resource_budget.settle_tool_call(investigation_operation_id)
             if not isinstance(investigation, dict) or not investigation.get("findings"):
                 state["investigation_intent"]["status"] = "returned_without_findings"
                 state.update(status="blocked", stop_reason="investigation_produced_no_findings")
