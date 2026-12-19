@@ -117,13 +117,17 @@ def build_autonomous_controller(
                     raise ValueError("All specialists must share the composition resource_budget.")
                 specialist.resource_budget = resource_budget
     dispatcher = RoleBasedStepExecutor(executors_by_role)
+    controller_kwargs = dict(controller_options or {})
+    configured_budget = controller_kwargs.pop("resource_budget", resource_budget)
+    if configured_budget is not resource_budget:
+        raise ValueError("Planner, controller and specialists must share one resource_budget instance.")
     return AutonomousTaskController(
         planner=planner,
         executor=dispatcher,
         evidence_verifier=evidence_verifier,
         investigator=investigator,
         resource_budget=resource_budget,
-        **dict(controller_options or {}),
+        **controller_kwargs,
     )
 
 
