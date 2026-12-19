@@ -50,8 +50,10 @@ class ToolExecutionError(ToolError):
 class ToolExecutionCancelled(ToolExecutionError):
     """Cooperative cancellation; handler must check its execution context."""
 
-    def __init__(self, reason: str = "tool execution cancelled"):
+    def __init__(self, reason: str = "tool execution cancelled", *,
+                 handler_started: bool = False):
         self.reason = reason
+        self.handler_started = handler_started
         super().__init__(reason)
 
 
@@ -69,12 +71,22 @@ class ToolExecutionContext:
             raise ValueError("cancellation_event must be a threading.Event.")
         self.deadline = float(deadline) if deadline is not None else None
         self.cancellation_event = cancellation_event
+        self.handler_started = False
+
+    def mark_handler_started(self) -> None:
+        self.handler_started = True
 
     def check_cancelled(self) -> None:
         if self.cancellation_event is not None and self.cancellation_event.is_set():
-            raise ToolExecutionCancelled("tool execution cancelled by caller")
+            raise ToolExecutionCancelled(
+                "tool execution cancelled by caller",
+                handler_started=self.handler_started,
+            )
         if self.deadline is not None and time.monotonic() >= self.deadline:
-            raise ToolExecutionCancelled("tool execution deadline exceeded")
+            raise ToolExecutionCancelled(
+                "tool execution deadline exceeded",
+                handler_started=self.handler_started,
+            )
 
 
 @dataclass(frozen=True)
@@ -328,6 +340,7 @@ class ToolRuntime:
         context = ToolExecutionContext(deadline=deadline, cancellation_event=cancellation_event)
         context.check_cancelled()
         try:
+            context.mark_handler_started()
             if spec.supports_cancellation:
                 result = spec.handler(copy.deepcopy(arguments), context=context)
             else:
