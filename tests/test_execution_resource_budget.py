@@ -109,5 +109,14 @@ class ResourceBudgetTests(unittest.TestCase):
             budget.settle_tool_call("missing")
 
 
+    def test_reopen_preserves_usage_and_does_not_reset_remaining_capacity(self):
+        budget = self.make_budget(model_turns=1, tool_calls=1)
+        budget.reserve_tool_call("tool:one")
+        budget.settle_tool_call("tool:one")
+        reopened = self.make_budget(model_turns=1, tool_calls=1)
+        self.assertEqual(reopened.snapshot()["used"]["tool_calls"], 1)
+        with self.assertRaises(ResourceBudgetExhausted):
+            reopened.reserve_tool_call("tool:two")
+
 if __name__ == "__main__":
     unittest.main()
