@@ -290,6 +290,62 @@ class AgentExecutorTests(unittest.TestCase):
             self.assertEqual(snapshot["used"]["tool_calls"], 0)
             self.assertEqual(snapshot["inflight"], [])
 
+    def test_cancellation_during_provider_exception_settles_budget_and_blocks(self):
+        from execution_resource_budget import ResourceBudget
+
+        for timed in (False, True):
+            with self.subTest(timed=timed), tempfile.TemporaryDirectory() as tmp:
+                cancelled = threading.Event()
+
+                class FailingGateway:
+                    provider = "fake"
+                    model = "cancelled-provider-failure"
+
+                    def generate(self, messages, *, tools=None, options=None):
+                        if not timed:
+                            cancelled.set()
+                            raise RuntimeError("provider failed after cancellation")
+                        raise AssertionError("timed method should be selected")
+
+                    def generate_with_timeout(self, messages, *, tools=None, options=None,
+                                              timeout_seconds):
+                        if timed:
+                            cancelled.set()
+                            raise RuntimeError("timed provider failed after cancellation")
+                        raise AssertionError("untimed method should be selected")
+
+                budget = ResourceBudget(
+                    f"cancel-provider-error-{timed}",
+                    {"model_turns": 2, "tool_calls": 0, "tokens": 256},
+                    path=Path(tmp) / "budget.sqlite3",
+                    max_tokens_per_call=128,
+                )
+                executor = ToolEnabledAgentExecutor(
+                    "researcher", FailingGateway(), ToolRuntime(ToolRegistry()),
+                    resource_budget=budget, cancellation_event=cancelled,
+                )
+                step = {"id": "cancel-provider-step", "description": "Generate",
+                        "budget": {"time_limit_seconds": 5}} if timed else {
+                            "id": "cancel-provider-step", "description": "Generate"
+                        }
+                result = executor.execute(
+                    {"task_id": "cancel-provider-task", "objective": "Generate",
+                     "scope": {}, "constraints": []},
+                    step,
+                )
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(result["reason"], "execution_cancelled")
+                snapshot = budget.snapshot()
+                self.assertEqual(snapshot["used"]["model_turns"], 1)
+                self.assertEqual(snapshot["used"]["tokens"], 128)
+                self.assertEqual(snapshot["inflight"], [])
+                self.assertEqual(
+                    budget.operation_status(
+                        "agent:cancel-provider-task:cancel-provider-step:attempt1:turn1"
+                    )["status"],
+                    "settled",
+                )
+
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
