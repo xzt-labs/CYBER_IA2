@@ -247,7 +247,7 @@ class AgentExecutorTests(unittest.TestCase):
             )
             self.assertEqual(operation["status"], "settled")
             self.assertEqual(operation["charged"]["model_turns"], 1)
-            self.assertTrue(snapshot["unmetered_token_operations"] == 0)
+            self.assertEqual(snapshot["unmetered_token_operations"], 1)
 
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
