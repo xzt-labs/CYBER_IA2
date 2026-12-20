@@ -168,6 +168,48 @@ class AgentExecutorTests(unittest.TestCase):
             self.assertEqual(snapshot["used"]["model_turns"], 1)
             self.assertEqual(snapshot["used"]["tool_calls"], 0)
             self.assertEqual(len(snapshot["inflight"]), 0)
+    def test_cancellation_during_model_call_discards_final_text(self):
+        from execution_resource_budget import ResourceBudget
+
+        cancelled = threading.Event()
+
+        class CancellingFinalGateway:
+            provider = "fake"
+            model = "cancelling-final"
+
+            def generate(self, messages, *, tools=None, options=None):
+                cancelled.set()
+                return ModelResponse(
+                    content='{"claims":[{"id":"c1","statement":"must not be accepted","evidence":[]}]}',
+                    provider=self.provider,
+                    model=self.model,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "cancel-during-final-text",
+                {"model_turns": 2, "tool_calls": 2, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", CancellingFinalGateway(), ToolRuntime(ToolRegistry()),
+                resource_budget=budget, cancellation_event=cancelled,
+            )
+            result = executor.execute(
+                {"task_id": "cancel-final-task", "objective": "Return a final answer",
+                 "scope": {}, "constraints": []},
+                {"id": "cancel-final-step", "description": "Produce final text"},
+            )
+
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["reason"], "execution_cancelled")
+            self.assertNotIn("output", result)
+            self.assertNotIn("claims", result)
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(len(snapshot["inflight"]), 0)
+
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
