@@ -249,6 +249,48 @@ class AgentExecutorTests(unittest.TestCase):
             self.assertEqual(operation["charged"]["model_turns"], 1)
             self.assertEqual(snapshot["unmetered_token_operations"], 1)
 
+    def test_timeout_gateway_exception_settles_model_turn_reservation(self):
+        from execution_resource_budget import ResourceBudget
+
+        class FailingTimedGateway:
+            provider = "fake"
+            model = "timed-gateway-failure"
+
+            def generate(self, messages, *, tools=None, options=None):
+                self.fail("generate() must not be used when timeout support is available")
+
+            def generate_with_timeout(self, messages, *, tools=None, options=None, timeout_seconds):
+                raise RuntimeError("simulated timeout-aware provider failure")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "timed-gateway-exception-settlement",
+                {"model_turns": 2, "tool_calls": 0, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", FailingTimedGateway(), ToolRuntime(ToolRegistry()),
+                resource_budget=budget,
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "timeout-aware provider failure"):
+                executor.execute(
+                    {"task_id": "timed-gateway-error-task", "objective": "Return a report",
+                     "scope": {}, "constraints": []},
+                    {"id": "timed-gateway-error-step", "description": "Generate a report",
+                     "budget": {"time_limit_seconds": 5}},
+                )
+
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["inflight"], [])
+            self.assertEqual(
+                budget.operation_status(
+                    "agent:timed-gateway-error-task:timed-gateway-error-step:attempt1:turn1"
+                )["status"],
+                "settled",
+            )
+
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
