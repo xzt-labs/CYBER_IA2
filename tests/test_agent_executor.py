@@ -168,6 +168,75 @@ class AgentExecutorTests(unittest.TestCase):
             self.assertEqual(snapshot["used"]["model_turns"], 1)
             self.assertEqual(snapshot["used"]["tool_calls"], 0)
             self.assertEqual(len(snapshot["inflight"]), 0)
+    def test_concurrent_cancellation_while_model_call_is_blocked_discards_response(self):
+        from execution_resource_budget import ResourceBudget
+
+        entered = threading.Event()
+        release = threading.Event()
+        cancelled = threading.Event()
+        invoked = []
+
+        class BlockingGateway:
+            provider = "fake"
+            model = "blocking-cancellation"
+
+            def generate(self, messages, *, tools=None, options=None):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test gateway release timed out")
+                return ModelResponse(
+                    tool_calls=(ToolCall("late-call", "notes.search", {}),),
+                    provider=self.provider, model=self.model,
+                )
+
+        registry = ToolRegistry()
+        registry.register(ToolSpec(
+            name="notes.search", description="Search notes.",
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            handler=lambda _args: invoked.append(True) or {"ok": True},
+            allowed_agents=frozenset({"researcher"}),
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "concurrent-cancel-during-inference",
+                {"model_turns": 2, "tool_calls": 2, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", BlockingGateway(), ToolRuntime(registry),
+                resource_budget=budget, cancellation_event=cancelled,
+            )
+            results = []
+            failures = []
+
+            def run_executor():
+                try:
+                    results.append(executor.execute(
+                        {"task_id": "concurrent-cancel-task", "objective": "Search",
+                         "scope": {}, "constraints": []},
+                        {"id": "concurrent-cancel-step", "description": "Search once"},
+                    ))
+                except Exception as error:
+                    failures.append(error)
+
+            worker = threading.Thread(target=run_executor)
+            worker.start()
+            self.assertTrue(entered.wait(timeout=2), "model call did not start")
+            cancelled.set()
+            release.set()
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive(), "executor did not return after model response")
+            self.assertEqual(failures, [])
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]["status"], "blocked")
+            self.assertEqual(results[0]["reason"], "execution_cancelled")
+            self.assertNotIn("output", results[0])
+            self.assertEqual(invoked, [])
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(snapshot["inflight"], [])
+
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
