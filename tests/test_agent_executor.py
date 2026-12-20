@@ -237,6 +237,59 @@ class AgentExecutorTests(unittest.TestCase):
             self.assertEqual(snapshot["used"]["tool_calls"], 0)
             self.assertEqual(snapshot["inflight"], [])
 
+    def test_cancellation_before_dispatch_blocks_legacy_runtime_adapter(self):
+        from execution_resource_budget import ResourceBudget
+
+        cancelled = threading.Event()
+        invoked = []
+
+        class LegacyRuntimeAdapter:
+            def __init__(self):
+                self.registry = ToolRegistry()
+
+            def invoke(self, agent_id, name, arguments):
+                invoked.append((agent_id, name, arguments))
+                return {"ok": True}
+
+        class CancellingLedgerExecutor(ToolEnabledAgentExecutor):
+            def _append_ledger_event(self, **kwargs):
+                if kwargs.get("evidence", {}).get("phase") == "model_requested_tool":
+                    cancelled.set()
+                return None
+
+        class ToolRequestGateway:
+            provider = "fake"
+            model = "legacy-runtime-cancel"
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(
+                    tool_calls=(ToolCall("legacy-call", "notes.search", {}),),
+                    provider=self.provider, model=self.model,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "legacy-runtime-cancel",
+                {"model_turns": 2, "tool_calls": 2, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = CancellingLedgerExecutor(
+                "researcher", ToolRequestGateway(), LegacyRuntimeAdapter(),
+                resource_budget=budget, cancellation_event=cancelled,
+            )
+            result = executor.execute(
+                {"task_id": "legacy-cancel-task", "objective": "Search",
+                 "scope": {}, "constraints": []},
+                {"id": "legacy-cancel-step", "description": "Search once"},
+            )
+
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["reason"], "execution_cancelled")
+            self.assertEqual(invoked, [])
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(snapshot["inflight"], [])
+
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
