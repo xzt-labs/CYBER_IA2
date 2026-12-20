@@ -209,12 +209,24 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     return {"status": "blocked", "reason": "global_resource_budget_exhausted",
                             "output": str(error), "provider": self.provider,
                             "model": self.model, "evidence_refs": evidence}
-            if remaining is not None and callable(timed_generate):
-                response = timed_generate(
-                    messages, tools=available_tools, timeout_seconds=remaining,
-                )
-            else:
-                response = self.gateway.generate(messages, tools=available_tools)
+            try:
+                if remaining is not None and callable(timed_generate):
+                    response = timed_generate(
+                        messages, tools=available_tools, timeout_seconds=remaining,
+                    )
+                else:
+                    response = self.gateway.generate(messages, tools=available_tools)
+            except Exception:
+                # The provider may have consumed compute before failing. Settle
+                # conservatively; cancellation takes precedence over the provider
+                # error because no result from this turn can be accepted.
+                if self.resource_budget is not None:
+                    self.resource_budget.settle_model_turn(budget_operation_id, None)
+                if self.cancellation_event is not None and self.cancellation_event.is_set():
+                    return {"status": "blocked", "reason": "execution_cancelled",
+                            "provider": self.provider, "model": self.model,
+                            "evidence_refs": evidence}
+                raise
             if self.resource_budget is not None:
                 metadata = getattr(response, "raw_metadata", {}) or {}
                 usage = None
