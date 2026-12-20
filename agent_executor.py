@@ -390,6 +390,35 @@ class ToolEnabledAgentExecutor(StepExecutor):
                               "task_id": task_id, "step_id": step_id,
                               "arguments": call.arguments},
                 )
+                # Recheck immediately before dispatch. Non-ToolRuntime adapters
+                # cannot receive the cancellation event, so this closes the
+                # post-inference/pre-dispatch window for that compatibility path.
+                if self.cancellation_event is not None and self.cancellation_event.is_set():
+                    if self.resource_budget is not None:
+                        self.resource_budget.settle(
+                            tool_budget_operation_id, {"tool_calls": 0}
+                        )
+                    elapsed = int((time.monotonic() - started_at) * 1000)
+                    cancelled_event = self._append_ledger_event(
+                        task=task, step_id=step_id, status="interrupted",
+                        tool=call.name, duration_ms=elapsed,
+                        evidence={"phase": "tool_execution_cancelled", "call_id": call.id,
+                                  "reason": "execution_cancelled",
+                                  "outcome": "confirmed_not_started"},
+                        metadata={"phase": "tool_execution_cancelled", "call_id": call.id,
+                                  "model_turn": model_turn, "task_id": task_id,
+                                  "step_id": step_id,
+                                  "start_event_id": start_event.get("event_id") if start_event else None},
+                    )
+                    if cancelled_event:
+                        evidence.append({"type": "tool_invocation", "tool": call.name,
+                                         "call_id": call.id, "success": False,
+                                         "status": "interrupted", **cancelled_event})
+                    return {
+                        "status": "blocked", "reason": "execution_cancelled",
+                        "provider": self.provider, "model": self.model,
+                        "evidence_refs": evidence,
+                    }
                 try:
                     if isinstance(self.runtime, ToolRuntime):
                         result = self.runtime.invoke(
