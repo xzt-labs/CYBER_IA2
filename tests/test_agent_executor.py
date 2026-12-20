@@ -223,8 +223,9 @@ class AgentExecutorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             budget = ResourceBudget(
                 "gateway-exception-settlement",
-                {"model_turns": 2, "tool_calls": 0, "tokens": None},
+                {"model_turns": 2, "tool_calls": 0, "tokens": 256},
                 path=Path(tmp) / "budget.sqlite3",
+                max_tokens_per_call=128,
             )
             executor = ToolEnabledAgentExecutor(
                 "researcher", FailingGateway(), ToolRuntime(ToolRegistry()),
@@ -241,6 +242,8 @@ class AgentExecutorTests(unittest.TestCase):
             snapshot = budget.snapshot()
             self.assertEqual(snapshot["used"]["model_turns"], 1)
             self.assertEqual(snapshot["remaining"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tokens"], 128)
+            self.assertEqual(snapshot["remaining"]["tokens"], 128)
             self.assertEqual(snapshot["inflight"], [])
             operation = budget.operation_status(
                 "agent:gateway-error-task:gateway-error-step:attempt1:turn1"
@@ -265,8 +268,9 @@ class AgentExecutorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             budget = ResourceBudget(
                 "timed-gateway-exception-settlement",
-                {"model_turns": 2, "tool_calls": 0, "tokens": None},
+                {"model_turns": 2, "tool_calls": 0, "tokens": 256},
                 path=Path(tmp) / "budget.sqlite3",
+                max_tokens_per_call=128,
             )
             executor = ToolEnabledAgentExecutor(
                 "researcher", FailingTimedGateway(), ToolRuntime(ToolRegistry()),
@@ -283,6 +287,7 @@ class AgentExecutorTests(unittest.TestCase):
 
             snapshot = budget.snapshot()
             self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tokens"], 128)
             self.assertEqual(snapshot["inflight"], [])
             self.assertEqual(
                 budget.operation_status(
