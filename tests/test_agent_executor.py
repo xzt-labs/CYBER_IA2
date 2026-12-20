@@ -210,6 +210,45 @@ class AgentExecutorTests(unittest.TestCase):
             self.assertEqual(snapshot["used"]["tool_calls"], 0)
             self.assertEqual(len(snapshot["inflight"]), 0)
 
+    def test_gateway_exception_settles_model_turn_reservation(self):
+        from execution_resource_budget import ResourceBudget
+
+        class FailingGateway:
+            provider = "fake"
+            model = "gateway-failure"
+
+            def generate(self, messages, *, tools=None, options=None):
+                raise RuntimeError("simulated provider failure")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "gateway-exception-settlement",
+                {"model_turns": 2, "tool_calls": 0, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", FailingGateway(), ToolRuntime(ToolRegistry()),
+                resource_budget=budget,
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "simulated provider failure"):
+                executor.execute(
+                    {"task_id": "gateway-error-task", "objective": "Return a report",
+                     "scope": {}, "constraints": []},
+                    {"id": "gateway-error-step", "description": "Generate a report"},
+                )
+
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["remaining"]["model_turns"], 1)
+            self.assertEqual(snapshot["inflight"], [])
+            operation = budget.operation_status(
+                "agent:gateway-error-task:gateway-error-step:attempt1:turn1"
+            )
+            self.assertEqual(operation["status"], "settled")
+            self.assertEqual(operation["charged"]["model_turns"], 1)
+            self.assertTrue(snapshot["unmetered_token_operations"] == 0)
+
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(
