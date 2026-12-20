@@ -22,6 +22,16 @@ jobs:
           python-version: "3.12"
       - name: Install security test dependency
         run: python -m pip install -r requirements-security.txt
+      - name: Activation keyring tests
+        run: python -m unittest discover -s tests -p 'test_activation_keyring.py' -v
+      - name: Activation trust root tests
+        run: python -m unittest discover -s tests -p 'test_activation_trust_root.py' -v
+      - name: Audit skill registry tests
+        run: python -m unittest discover -s tests -p 'test_audit_skill_registry.py' -v
+      - name: Global resource budget tests
+        run: python -m unittest discover -s tests -p 'test_execution_resource_budget.py' -v
+      - name: Tool cancellation contract tests
+        run: python -m unittest discover -s tests -p 'test_tool_cancellation.py' -v
       - name: Secret redaction tests
         run: python -m unittest discover -s tests -p 'test_secret_redaction.py' -v
       - name: Execution ledger tests

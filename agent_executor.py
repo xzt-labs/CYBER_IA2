@@ -180,6 +180,10 @@ class ToolEnabledAgentExecutor(StepExecutor):
         finalization_only = False
         finalization_start = None
         for model_turn in range(1, step_max_model_turns + 1):
+            if self.cancellation_event is not None and self.cancellation_event.is_set():
+                return {"status": "blocked", "reason": "execution_cancelled",
+                        "provider": self.provider, "model": self.model,
+                        "evidence_refs": evidence}
             if deadline is not None and time.monotonic() >= deadline:
                 return {"status": "blocked", "reason": "step_time_budget_exhausted",
                         "provider": self.provider, "model": self.model,
@@ -205,12 +209,24 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     return {"status": "blocked", "reason": "global_resource_budget_exhausted",
                             "output": str(error), "provider": self.provider,
                             "model": self.model, "evidence_refs": evidence}
-            if remaining is not None and callable(timed_generate):
-                response = timed_generate(
-                    messages, tools=available_tools, timeout_seconds=remaining,
-                )
-            else:
-                response = self.gateway.generate(messages, tools=available_tools)
+            try:
+                if remaining is not None and callable(timed_generate):
+                    response = timed_generate(
+                        messages, tools=available_tools, timeout_seconds=remaining,
+                    )
+                else:
+                    response = self.gateway.generate(messages, tools=available_tools)
+            except Exception:
+                # The provider may have consumed compute before failing. Settle
+                # conservatively; cancellation takes precedence over the provider
+                # error because no result from this turn can be accepted.
+                if self.resource_budget is not None:
+                    self.resource_budget.settle_model_turn(budget_operation_id, None)
+                if self.cancellation_event is not None and self.cancellation_event.is_set():
+                    return {"status": "blocked", "reason": "execution_cancelled",
+                            "provider": self.provider, "model": self.model,
+                            "evidence_refs": evidence}
+                raise
             if self.resource_budget is not None:
                 metadata = getattr(response, "raw_metadata", {}) or {}
                 usage = None
@@ -227,6 +243,13 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
                         usage = {"tokens": total}
                 self.resource_budget.settle_model_turn(budget_operation_id, usage)
+            # In-flight inference may not be interruptible by every provider.
+            # Discard its response after cancellation so it cannot trigger tools
+            # or be accepted as a completed result; account for the turn first.
+            if self.cancellation_event is not None and self.cancellation_event.is_set():
+                return {"status": "blocked", "reason": "execution_cancelled",
+                        "provider": self.provider, "model": self.model,
+                        "evidence_refs": evidence}
             for recovered in pending_recovery:
                 event = self._append_ledger_event(
                     task=task, step_id=step_id, status="completed",
@@ -379,6 +402,35 @@ class ToolEnabledAgentExecutor(StepExecutor):
                               "task_id": task_id, "step_id": step_id,
                               "arguments": call.arguments},
                 )
+                # Recheck immediately before dispatch. Non-ToolRuntime adapters
+                # cannot receive the cancellation event, so this closes the
+                # post-inference/pre-dispatch window for that compatibility path.
+                if self.cancellation_event is not None and self.cancellation_event.is_set():
+                    if self.resource_budget is not None:
+                        self.resource_budget.settle(
+                            tool_budget_operation_id, {"tool_calls": 0}
+                        )
+                    elapsed = int((time.monotonic() - started_at) * 1000)
+                    cancelled_event = self._append_ledger_event(
+                        task=task, step_id=step_id, status="interrupted",
+                        tool=call.name, duration_ms=elapsed,
+                        evidence={"phase": "tool_execution_cancelled", "call_id": call.id,
+                                  "reason": "execution_cancelled",
+                                  "outcome": "confirmed_not_started"},
+                        metadata={"phase": "tool_execution_cancelled", "call_id": call.id,
+                                  "model_turn": model_turn, "task_id": task_id,
+                                  "step_id": step_id,
+                                  "start_event_id": start_event.get("event_id") if start_event else None},
+                    )
+                    if cancelled_event:
+                        evidence.append({"type": "tool_invocation", "tool": call.name,
+                                         "call_id": call.id, "success": False,
+                                         "status": "interrupted", **cancelled_event})
+                    return {
+                        "status": "blocked", "reason": "execution_cancelled",
+                        "provider": self.provider, "model": self.model,
+                        "evidence_refs": evidence,
+                    }
                 try:
                     if isinstance(self.runtime, ToolRuntime):
                         result = self.runtime.invoke(
