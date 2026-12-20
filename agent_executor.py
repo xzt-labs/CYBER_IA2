@@ -205,12 +205,20 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     return {"status": "blocked", "reason": "global_resource_budget_exhausted",
                             "output": str(error), "provider": self.provider,
                             "model": self.model, "evidence_refs": evidence}
-            if remaining is not None and callable(timed_generate):
-                response = timed_generate(
-                    messages, tools=available_tools, timeout_seconds=remaining,
-                )
-            else:
-                response = self.gateway.generate(messages, tools=available_tools)
+            try:
+                if remaining is not None and callable(timed_generate):
+                    response = timed_generate(
+                        messages, tools=available_tools, timeout_seconds=remaining,
+                    )
+                else:
+                    response = self.gateway.generate(messages, tools=available_tools)
+            except Exception:
+                # The provider may have consumed compute before failing. Settle
+                # conservatively so a failed call cannot leave a permanent
+                # in-flight reservation or make its budget available again.
+                if self.resource_budget is not None:
+                    self.resource_budget.settle_model_turn(budget_operation_id, None)
+                raise
             if self.resource_budget is not None:
                 metadata = getattr(response, "raw_metadata", {}) or {}
                 usage = None
