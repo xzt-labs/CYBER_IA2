@@ -257,7 +257,7 @@ class AgentExecutorTests(unittest.TestCase):
             model = "timed-gateway-failure"
 
             def generate(self, messages, *, tools=None, options=None):
-                self.fail("generate() must not be used when timeout support is available")
+                raise AssertionError("generate() must not be used when timeout support is available")
 
             def generate_with_timeout(self, messages, *, tools=None, options=None, timeout_seconds):
                 raise RuntimeError("simulated timeout-aware provider failure")
