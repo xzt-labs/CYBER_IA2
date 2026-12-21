@@ -96,6 +96,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_skill_system.py' -v
       - name: Persistent Skill quarantine tests
         run: python -m unittest discover -s tests -p 'test_skill_quarantine.py' -v
+      - name: Deterministic capability acquisition tests
+        run: python -m unittest discover -s tests -p 'test_capability_acquisition.py' -v
       - name: Audit finding and report contract tests
         run: python -m unittest discover -s tests -p 'test_audit_finding_contract.py' -v
       - name: Team A synthetic end-to-end evidence tests
