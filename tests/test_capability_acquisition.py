@@ -10,6 +10,8 @@ from capability_acquisition import (
 )
 from skill_contract import SKILL_SCHEMA
 from skill_quarantine import SkillQuarantineStore
+from model_gateway import ModelResponse
+from task_planner import TaskPlanner, TaskPlanningError
 
 
 def skill_spec():
@@ -114,6 +116,74 @@ class CapabilityAcquisitionTests(unittest.TestCase):
         self.assertFalse(result["activation_performed"])
         self.assertFalse(result["tool_registration_performed"])
         self.assertFalse(result["permissions_granted"])
+
+    def test_end_to_end_planner_gap_quarantines_candidate_and_keeps_task_blocked(self):
+        plan = {
+            "schema": "cyber-ia2-plan-v1",
+            "schema_version": 1,
+            "plan_id": "capability-gap-integration-001",
+            "objective": "Audit a local workspace using the declared capability",
+            "assumptions": [],
+            "knowledge_assessment": {"available_skills": ["IMPLEMENTATION"], "gaps": []},
+            "research": {"required": False, "questions": []},
+            "subtasks": [{
+                "id": "inspect",
+                "objective": "Inspect the workspace",
+                "description": "Use the local reader to inspect the requested workspace.",
+                "depends_on": [],
+                "skill_ids": ["IMPLEMENTATION"],
+                "agent_role": "workspace_executor",
+                "required_capabilities": ["linux.audit"],
+                "allowed_tools": ["workspace.read_text"],
+                "expected_evidence": ["A source excerpt from the workspace"],
+                "acceptance": {"checks": [
+                    {"path": "status", "operator": "equals", "value": "completed"},
+                    {"path": "output", "operator": "non_empty"},
+                ]},
+                "budget": {
+                    "max_attempts": 2, "max_model_turns": 4,
+                    "max_tool_calls": 5, "time_limit_seconds": 120,
+                },
+                "stop_conditions": ["The requested source is unavailable."],
+            }],
+        }
+        class PlannerGateway:
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(content=__import__("json").dumps(plan))
+
+        catalog = {"linux.audit": catalog_entry()}
+        handler = create_capability_gap_handler(
+            capability_catalog=catalog,
+            candidate_specs={"LOCAL_AUDIT": skill_spec()},
+            provenance_by_skill={"LOCAL_AUDIT": provenance()},
+            store=self.store,
+        )
+        planner = TaskPlanner(
+            PlannerGateway(),
+            available_tools={"workspace.read_text"},
+            allowed_tools_by_role={"workspace_executor": {"workspace.read_text"}},
+            skill_catalog={
+                "IMPLEMENTATION": {
+                    "id": "IMPLEMENTATION", "name": "Implementation",
+                    "goal": "Inspect source with evidence.",
+                    "steps": ["Inspect the supplied source."],
+                    "acceptance": ["Claims cite inspected evidence."],
+                    "allowed_tools": [],
+                },
+            },
+            capability_catalog=catalog,
+            capability_gap_handler=handler,
+        )
+
+        with self.assertRaisesRegex(TaskPlanningError, "plan remains blocked"):
+            planner.create_plan(plan["objective"])
+
+        stored = self.store.get("LOCAL_AUDIT", "0.1.0")
+        self.assertEqual(stored["state"], "acquired")
+        self.assertEqual([event["to_state"] for event in stored["events"]], ["proposed", "acquired"])
+        self.assertFalse(stored["selectable"])
+        self.assertFalse(stored["grants_permissions"])
+        self.assertEqual(len(self.store.list_candidates()), 1)
 
     def test_missing_tool_blocks_skill_acquisition(self):
         result = self.acquire({
