@@ -187,6 +187,12 @@ class OpenAIGatewayTests(unittest.TestCase):
         with self.assertRaises(OpenAIGatewayError):
             gateway.generate([{"role": "user", "content": "test"}])
 
+    def test_rejects_failed_response_status(self):
+        payload = {"status": "failed", "output": []}
+        gateway = self.gateway(lambda *args, **kwargs: FakeResponse(json.dumps(payload).encode()))
+        with self.assertRaisesRegex(OpenAIGatewayError, "status failed"):
+            gateway.generate([{"role": "user", "content": "test"}])
+
     def test_rejects_incomplete_response(self):
         payload = {
             "status": "incomplete",
