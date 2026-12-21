@@ -79,13 +79,13 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
     def test_https_transport_disables_proxy_inheritance_and_reads_bounded_body(self):
         class Response:
             status = 200
-            headers = {
-                "Content-Type": "application/json; charset=utf-8",
-                "Content-Length": str(len(self.raw)),
-            }
 
             def __init__(self, raw):
                 self.raw = raw
+                self.headers = {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Content-Length": str(len(raw)),
+                }
 
             def __enter__(self):
                 return self
@@ -119,7 +119,7 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
         self.assertEqual(raw, self.raw)
         self.assertEqual(response.read_limit, len(self.raw) + 1)
         self.assertEqual(opener.timeout, 4.0)
-        self.assertEqual(opener.request.get_header("Accept_encoding"), "identity")
+        self.assertEqual(opener.request.get_header("Accept-encoding"), "identity")
         self.assertEqual(len(build.call_args.args), 3)
         self.assertIsInstance(build.call_args.args[0], __import__("urllib.request").request.ProxyHandler)
         self.assertEqual(build.call_args.args[0].proxies, {})
