@@ -154,4 +154,50 @@ def acquire_missing_skills(
     }
 
 
-__all__ = ["CapabilityAcquisitionError", "acquire_missing_skills"]
+def create_capability_gap_handler(
+    *,
+    capability_catalog: Mapping[str, Any],
+    candidate_specs: Mapping[str, Any],
+    provenance_by_skill: Mapping[str, Any],
+    store: SkillQuarantineStore,
+    actor: str = "local-capability-acquisition",
+):
+    """Bind local candidates and quarantine storage to a TaskPlanner gap callback.
+
+    The callback is invoked only after the planner detects a capability gap. It
+    may quarantine eligible local Skill specifications, but it cannot make the
+    plan executable or change runtime permissions.
+    """
+    if not isinstance(store, SkillQuarantineStore):
+        raise CapabilityAcquisitionError("store must be a SkillQuarantineStore.")
+    try:
+        catalog = validate_capability_catalog(dict(capability_catalog))
+    except (TypeError, ValueError) as error:
+        raise CapabilityAcquisitionError("Capability catalog is invalid.") from error
+    if not isinstance(candidate_specs, Mapping) or not isinstance(provenance_by_skill, Mapping):
+        raise CapabilityAcquisitionError("Candidate specifications and provenance must be mappings.")
+
+    def handle(assessment, *, step_id, agent_role, available_tools):
+        if not isinstance(step_id, str) or not step_id.strip():
+            raise CapabilityAcquisitionError("step_id must be non-empty text.")
+        if not isinstance(agent_role, str) or not agent_role.strip():
+            raise CapabilityAcquisitionError("agent_role must be non-empty text.")
+        if isinstance(available_tools, (str, bytes)):
+            raise CapabilityAcquisitionError("available_tools must be an iterable of tool names.")
+        capability_ids = [
+            item.get("id") for item in assessment.get("missing", [])
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ]
+        tool_allowlists = {identifier: tuple(available_tools) for identifier in capability_ids}
+        result = acquire_missing_skills(
+            assessment, capability_catalog=catalog, candidate_specs=candidate_specs,
+            provenance_by_skill=provenance_by_skill,
+            available_tools_by_capability=tool_allowlists, store=store, actor=actor,
+        )
+        result["trigger"] = {"step_id": step_id, "agent_role": agent_role}
+        return result
+
+    return handle
+
+
+__all__ = ["CapabilityAcquisitionError", "acquire_missing_skills", "create_capability_gap_handler"]
