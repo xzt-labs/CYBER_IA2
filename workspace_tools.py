@@ -20,7 +20,21 @@ class WorkspaceToolError(RuntimeError):
 def _workspace_path(root: Path, relative: str) -> Path:
     if not isinstance(relative, str) or not relative or "\x00" in relative:
         raise WorkspaceToolError("A valid relative workspace path is required.")
-    candidate = (root / relative).resolve()
+    relative_path = Path(relative)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise WorkspaceToolError("Only non-traversing relative workspace paths are allowed.")
+
+    # Check every lexical component before resolving: checking is_symlink()
+    # after resolve() would hide an in-workspace symlink's original path.
+    candidate = root
+    for part in relative_path.parts:
+        if part in {"", "."}:
+            continue
+        candidate = candidate / part
+        if candidate.is_symlink():
+            raise WorkspaceToolError("Symbolic links are not allowed in workspace paths.")
+
+    candidate = candidate.resolve()
     try:
         candidate.relative_to(root)
     except ValueError as error:
