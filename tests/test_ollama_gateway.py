@@ -127,5 +127,22 @@ class OllamaGatewayTests(unittest.TestCase):
             OllamaGateway("model").generate([])
 
 
+    def test_stream_chunk_observer_receives_content_and_thinking_fragments(self):
+        observed = []
+        chunks = [
+            {"message": {"content": "", "thinking": "plan"}, "done": False},
+            {"message": {"content": "{\\"a\\":", "thinking": ""}, "done": False},
+            {"message": {"content": "1}", "thinking": ""}, "done": True, "eval_count": 2},
+        ]
+        payload = b"".join((json.dumps(chunk) + "\\n").encode() for chunk in chunks)
+        gateway = OllamaGateway("fixture", opener=lambda *a, **k: FakeResponse(payload))
+        response = gateway.generate_with_timeout(
+            [{"role": "user", "content": "test"}], timeout_seconds=5,
+            on_chunk=lambda thinking, content: observed.append((thinking, content)),
+        )
+        self.assertEqual(observed, [("plan", ""), ("", "{\\"a\\":"), ("", "1}")])
+        self.assertEqual(response.content, '{"a":1}')
+
+
 if __name__ == "__main__":
     unittest.main()
