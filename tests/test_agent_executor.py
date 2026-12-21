@@ -237,6 +237,73 @@ class AgentExecutorTests(unittest.TestCase):
             self.assertEqual(snapshot["used"]["tool_calls"], 0)
             self.assertEqual(snapshot["inflight"], [])
 
+    def test_cancellation_at_final_response_acceptance_discards_output(self):
+        cancelled = threading.Event()
+
+        class CancellingContent(str):
+            def strip(self, *args, **kwargs):
+                # Trigger after the post-inference cancellation check, during
+                # final-response processing, to reproduce the acceptance race.
+                cancelled.set()
+                return super().strip(*args, **kwargs)
+
+        class FinalGateway:
+            provider = "fake"
+            model = "final-cancel-race"
+
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(
+                    content=CancellingContent("Final answer must be discarded."),
+                    provider=self.provider, model=self.model,
+                )
+
+        executor = ToolEnabledAgentExecutor(
+            "researcher", FinalGateway(), ToolRuntime(ToolRegistry()),
+            cancellation_event=cancelled,
+        )
+        result = executor.execute(
+            {"objective": "Return a final answer", "scope": {}, "constraints": []},
+            {"id": "final-cancel-race", "description": "Generate the answer"},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "execution_cancelled")
+        self.assertNotIn("output", result)
+        self.assertTrue(cancelled.is_set())
+
+    def test_cancellation_during_finalization_ledger_write_discards_output(self):
+        cancelled = threading.Event()
+
+        class EmptyThenFinalGateway:
+            provider = "fake"
+            model = "finalization-cancel-race"
+
+            def __init__(self):
+                self.calls = 0
+
+            def generate(self, messages, *, tools=None, options=None):
+                self.calls += 1
+                content = "" if self.calls == 1 else "Late final answer."
+                return ModelResponse(content=content, provider=self.provider, model=self.model)
+
+        class CancellingFinalizationExecutor(ToolEnabledAgentExecutor):
+            def _append_ledger_event(self, **kwargs):
+                if kwargs.get("evidence", {}).get("phase") == "final_response_retry_result":
+                    cancelled.set()
+                return None
+
+        executor = CancellingFinalizationExecutor(
+            "researcher", EmptyThenFinalGateway(), ToolRuntime(ToolRegistry()),
+            max_model_turns=2, cancellation_event=cancelled,
+        )
+        result = executor.execute(
+            {"objective": "Recover a final answer", "scope": {}, "constraints": []},
+            {"id": "finalization-cancel-race", "description": "Finalize"},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "execution_cancelled")
+        self.assertNotIn("output", result)
+        self.assertTrue(cancelled.is_set())
+
     def test_cancellation_before_dispatch_blocks_legacy_runtime_adapter(self):
         from execution_resource_budget import ResourceBudget
 

@@ -317,6 +317,12 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 claims = _claims_from_output(response.content)
                 if claims is not None:
                     result["claims"] = claims
+                # This is the final acceptance boundary: cancellation that arrives
+                # while finalization/ledger work is running must still discard output.
+                if self.cancellation_event is not None and self.cancellation_event.is_set():
+                    return {"status": "blocked", "reason": "execution_cancelled",
+                            "provider": self.provider, "model": self.model,
+                            "evidence_refs": evidence}
                 return result
             if not response.tool_calls:
                 if response.content.strip():
@@ -328,6 +334,11 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     claims = _claims_from_output(response.content)
                     if claims is not None:
                         result["claims"] = claims
+                    # Recheck at the point where the final response becomes accepted.
+                    if self.cancellation_event is not None and self.cancellation_event.is_set():
+                        return {"status": "blocked", "reason": "execution_cancelled",
+                                "provider": self.provider, "model": self.model,
+                                "evidence_refs": evidence}
                     return result
                 if model_turn < step_max_model_turns:
                     finalization_only = True
