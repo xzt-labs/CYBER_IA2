@@ -9,7 +9,7 @@ from unittest.mock import patch
 from external_skill_acquisition import (
     ExternalSkillAcquisitionError,
     acquire_external_skill_candidate,
-    _fetch_https_json,
+    _fetch_https_source,
 )
 from skill_quarantine import SkillQuarantineStore
 
