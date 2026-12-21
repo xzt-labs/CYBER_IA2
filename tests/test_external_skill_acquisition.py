@@ -2,12 +2,14 @@ import hashlib
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
 from external_skill_acquisition import (
     ExternalSkillAcquisitionError,
     acquire_external_skill_candidate,
+    _fetch_https_json,
 )
 from skill_quarantine import SkillQuarantineStore
 
@@ -73,6 +75,129 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
             [event["to_state"] for event in stored["events"]],
             ["proposed", "acquired"],
         )
+
+    def test_https_transport_disables_proxy_inheritance_and_reads_bounded_body(self):
+        class Response:
+            status = 200
+            headers = {
+                "Content-Type": "application/json; charset=utf-8",
+                "Content-Length": str(len(self.raw)),
+            }
+
+            def __init__(self, raw):
+                self.raw = raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def getcode(self):
+                return self.status
+
+            def geturl(self):
+                return SOURCE_URL
+
+            def read(self, limit):
+                self.read_limit = limit
+                return self.raw[:limit]
+
+        class Opener:
+            def __init__(self, response):
+                self.response = response
+
+            def open(self, request, timeout):
+                self.request = request
+                self.timeout = timeout
+                return self.response
+
+        response = Response(self.raw)
+        opener = Opener(response)
+        with patch("external_skill_acquisition.urllib.request.build_opener", return_value=opener) as build:
+            raw = _fetch_https_json(SOURCE_URL, max_bytes=len(self.raw), timeout_seconds=4.0)
+        self.assertEqual(raw, self.raw)
+        self.assertEqual(response.read_limit, len(self.raw) + 1)
+        self.assertEqual(opener.timeout, 4.0)
+        self.assertEqual(opener.request.get_header("Accept_encoding"), "identity")
+        self.assertEqual(len(build.call_args.args), 3)
+        self.assertIsInstance(build.call_args.args[0], __import__("urllib.request").request.ProxyHandler)
+        self.assertEqual(build.call_args.args[0].proxies, {})
+
+    def test_https_transport_rejects_redirects(self):
+        class Opener:
+            def open(self, request, timeout):
+                raise urllib.error.HTTPError(SOURCE_URL, 302, "Found", {}, None)
+
+        with patch("external_skill_acquisition.urllib.request.build_opener", return_value=Opener()):
+            with self.assertRaisesRegex(ExternalSkillAcquisitionError, "redirects"):
+                _fetch_https_json(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
+
+    def test_https_transport_rejects_wrong_content_type_and_changed_url(self):
+        class Response:
+            status = 200
+
+            def __init__(self, content_type, final_url):
+                self.headers = {"Content-Type": content_type}
+                self.final_url = final_url
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def getcode(self):
+                return self.status
+
+            def geturl(self):
+                return self.final_url
+
+            def read(self, limit):
+                return b"{}"
+
+        for content_type, final_url in (
+            ("application/zip", SOURCE_URL),
+            ("application/json", SOURCE_URL + "/redirected"),
+        ):
+            with self.subTest(content_type=content_type, final_url=final_url):
+                with patch(
+                    "external_skill_acquisition.urllib.request.build_opener",
+                    return_value=type("Opener", (), {
+                        "open": lambda self, request, timeout: Response(content_type, final_url)
+                    })(),
+                ):
+                    with self.assertRaises(ExternalSkillAcquisitionError):
+                        _fetch_https_json(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
+
+    def test_https_transport_rejects_declared_oversize_before_reading(self):
+        class Response:
+            status = 200
+            headers = {"Content-Type": "application/json", "Content-Length": "5000"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def getcode(self):
+                return self.status
+
+            def geturl(self):
+                return SOURCE_URL
+
+            def read(self, limit):
+                raise AssertionError("Oversized response must not be read.")
+
+        with patch(
+            "external_skill_acquisition.urllib.request.build_opener",
+            return_value=type("Opener", (), {
+                "open": lambda self, request, timeout: Response()
+            })(),
+        ):
+            with self.assertRaisesRegex(ExternalSkillAcquisitionError, "byte limit"):
+                _fetch_https_json(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
 
     def test_non_https_and_unlisted_hosts_are_rejected_before_fetch(self):
         invalid_urls = [
