@@ -165,12 +165,12 @@ class ChromeBridgeWebTests(unittest.TestCase):
             "text": "Respuesta visible de prueba.",
             "title": "ChatGPT",
             "url": "https://chatgpt.com/c/abc",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
         }
         headers = {
             "Origin": "chrome-extension://test-extension-id",
-            "X-CYBER-Extension-ID": "test-extension-id",
-            "Authorization": "Bearer local-test-token",
-            "Content-Type": "application/json",
+            "Content-Type": "text/plain",
         }
         status, body = self.request(
             "POST", "/api/capture", body=json.dumps(payload), headers=headers,
@@ -187,9 +187,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
     def test_extension_capture_rejects_wrong_origin_or_token(self):
         headers = {
             "Origin": "chrome-extension://other-extension",
-            "X-CYBER-Extension-ID": "test-extension-id",
-            "Authorization": "Bearer wrong-token",
-            "Content-Type": "application/json",
+            "Content-Type": "text/plain",
         }
         status, _ = self.request(
             "POST", "/api/capture",
@@ -197,6 +195,8 @@ class ChromeBridgeWebTests(unittest.TestCase):
                 "text": "No debe aceptarse.",
                 "title": "ChatGPT",
                 "url": "https://chatgpt.com/",
+                "extension_id": "test-extension-id",
+                "token": "wrong-token",
             }),
             headers=headers,
         )
@@ -205,9 +205,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
     def test_extension_capture_rejects_non_chatgpt_source(self):
         headers = {
             "Origin": "chrome-extension://test-extension-id",
-            "X-CYBER-Extension-ID": "test-extension-id",
-            "Authorization": "Bearer local-test-token",
-            "Content-Type": "application/json",
+            "Content-Type": "text/plain",
         }
         status, _ = self.request(
             "POST", "/api/capture",
@@ -215,6 +213,8 @@ class ChromeBridgeWebTests(unittest.TestCase):
                 "text": "Contenido.",
                 "title": "Other",
                 "url": "https://example.com/",
+                "extension_id": "test-extension-id",
+                "token": "local-test-token",
             }),
             headers=headers,
         )
