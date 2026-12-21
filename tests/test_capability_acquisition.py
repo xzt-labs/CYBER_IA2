@@ -6,6 +6,7 @@ from pathlib import Path
 from capability_acquisition import (
     CapabilityAcquisitionError,
     acquire_missing_skills,
+    create_capability_gap_handler,
 )
 from skill_contract import SKILL_SCHEMA
 from skill_quarantine import SkillQuarantineStore
@@ -88,6 +89,31 @@ class CapabilityAcquisitionTests(unittest.TestCase):
         self.assertEqual(result["acquired_candidates"][0]["state"], "acquired")
         self.assertFalse(result["acquired_candidates"][0]["selectable"])
         self.assertEqual(self.store.get("LOCAL_AUDIT", "0.1.0")["state"], "acquired")
+
+    def test_planner_gap_handler_quarantines_local_candidate_without_unblocking(self):
+        handler = create_capability_gap_handler(
+            capability_catalog={"linux.audit": catalog_entry()},
+            candidate_specs={"LOCAL_AUDIT": skill_spec()},
+            provenance_by_skill={"LOCAL_AUDIT": provenance()},
+            store=self.store,
+        )
+        result = handler({
+            "available": [],
+            "missing": [{
+                "id": "linux.audit", "reason": "capability_not_active",
+                "lifecycle": "approved",
+            }],
+            "unknown": [],
+        }, step_id="inspect", agent_role="workspace_executor",
+           available_tools=("workspace.read_text",))
+        self.assertEqual(result["acquired_candidates"][0]["state"], "acquired")
+        self.assertEqual(result["trigger"], {
+            "step_id": "inspect", "agent_role": "workspace_executor",
+        })
+        self.assertFalse(result["plan_unblocked"])
+        self.assertFalse(result["activation_performed"])
+        self.assertFalse(result["tool_registration_performed"])
+        self.assertFalse(result["permissions_granted"])
 
     def test_missing_tool_blocks_skill_acquisition(self):
         result = self.acquire({
