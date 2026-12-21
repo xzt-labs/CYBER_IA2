@@ -23,11 +23,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   fetch("http://127.0.0.1:8765/api/capture", {
     method: "POST",
     headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${token}`,
-      "X-CYBER-Extension-ID": chrome.runtime.id
+      "Content-Type": "text/plain;charset=UTF-8"
     },
-    body: JSON.stringify(capture),
+    body: JSON.stringify({ ...capture, extension_id: chrome.runtime.id, token }),
     cache: "no-store"
   }).then(async (response) => {
     const body = await response.json().catch(() => ({}));
