@@ -202,7 +202,7 @@ def acquire_external_skill_candidate(
         except Exception as error:
             raise ExternalSkillAcquisitionError("Trusted source adapter rejected the external content.") from error
     if not isinstance(candidate, dict):
-        raise ExternalSkillAcquisitionError("External source adapter must return one Skill object.")
+        raise ExternalSkillAcquisitionError("External source adapter must return one object representing a Skill.")
 
     digest = hashlib.sha256(raw).hexdigest()
     provenance = {
