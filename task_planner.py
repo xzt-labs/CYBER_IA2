@@ -1,6 +1,7 @@
 """Model-backed planner that emits proposals but never executes tools."""
 from __future__ import annotations
 
+import copy
 import json
 import math
 import uuid
