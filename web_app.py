@@ -9,6 +9,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 from agent_executor import ToolEnabledAgentExecutor
 from execution_ledger import ExecutionLedger
@@ -142,7 +143,8 @@ def create_server(
         def do_GET(self):
             if not self._local_request():
                 return
-            if self.path == "/api/status":
+            route_path = urlsplit(self.path).path
+            if route_path == "/api/status":
                 self._send_json(200, {
                     "ready": bool(
                         os.environ.get("OPENAI_API_KEY", "").strip()
@@ -158,7 +160,7 @@ def create_server(
                 "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                 "/style.css": ("style.css", "text/css; charset=utf-8"),
             }
-            asset = assets.get(self.path)
+            asset = assets.get(route_path)
             if asset is None:
                 self._send_json(404, {"error": "Not found."})
                 return
@@ -175,7 +177,8 @@ def create_server(
             if self.headers.get("Origin") != expected_origin:
                 self._send_json(403, {"error": "Same-origin requests only."})
                 return
-            if self.path != "/api/run":
+            route_path = urlsplit(self.path).path
+            if route_path != "/api/run":
                 self._send_json(404, {"error": "Not found."})
                 return
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
