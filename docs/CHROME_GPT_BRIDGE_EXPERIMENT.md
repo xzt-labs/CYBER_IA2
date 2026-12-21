@@ -18,7 +18,8 @@ El gateway usa OpenAI Responses API por HTTPS y `store: false`. Como no se deleg
 - El modelo se selecciona mediante `OPENAI_MODEL`.
 - El objetivo se limita a 2.000 caracteres y el cuerpo HTTP a 8 KiB.
 - Una sola tarea puede ejecutarse a la vez.
-- Límite por tarea: 4 turnos de modelo, 6 llamadas de herramientas y 120 segundos.
+- Límite por tarea: 4 turnos de modelo, 6 llamadas de herramientas y 120 segundos. Cada turno limita la salida a 1.200 tokens.
+- Cada resultado de herramienta se limita a 32.000 bytes antes de devolverse al modelo.
 - La allowlist contiene exclusivamente `workspace.list_files`, `workspace.read_text`, `workspace.search_text`, `git.status`, `git.diff_stat` y `git.recent_commits`.
 - No se registra shell arbitraria, escritura de archivos, operaciones Git de escritura ni herramientas de red.
 - Los resultados se anotan en un ledger local bajo `~/.local/state/cyber_ia2/chrome-gpt-bridge/ledger.sqlite3`.
