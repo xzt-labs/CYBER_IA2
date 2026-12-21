@@ -12,11 +12,9 @@ The upstream project describes source-first analysis, evidence tied to trust bou
 
 The candidate `SOURCE_FIRST_REVIEW` is therefore a **narrow declarative adaptation**, not an installation or wholesale import of the upstream Skill. It retains only read-only source inspection and evidence discipline. It removes shell execution, scripts, scanners, sub-agent orchestration, network research, file creation, dependency operations, and any ability to extend permissions. Its only declared tool is the existing `workspace.read_text`.
 
-The adaptation artifact is pinned at an immutable CYBER_IA2 commit:
+The acquisition wrapper retrieves the **upstream Markdown itself** from the pinned Cloudflare commit URL above. A trusted local adapter checks that the expected source markers are present, then loads the locally authored adaptation at `skills/candidates/SOURCE_FIRST_REVIEW.json`. It does not convert arbitrary remote prose into executable instructions or interpret the downloaded text as an agent prompt.
 
-`https://raw.githubusercontent.com/xzt-labs/CYBER_IA2/c5af41869b635cbde7b94e7b312708ace2876378/skills/candidates/SOURCE_FIRST_REVIEW.json`
-
-The downloader hashes the exact bytes it receives. The quarantine store separately hashes its canonical validated Skill specification. These are different digests with different purposes.
+The downloader hashes the exact upstream bytes it receives. The quarantine store separately hashes its canonical validated Skill specification. These are different digests with different purposes.
 
 ## Acquisition contract
 
@@ -26,10 +24,11 @@ The downloader hashes the exact bytes it receives. The quarantine store separate
 - HTTP 200 responses with JSON or plain-text content types;
 - responses no larger than 64 KiB by default (hard maximum 1 MiB);
 - a bounded timeout (10 seconds by default; hard maximum 30 seconds);
-- strict UTF-8 JSON containing one object that satisfies `cyber-ia2-skill-v1`;
+- bounded response bodies (64 KiB by default; hard maximum 1 MiB) and a 10-second timeout by default (hard maximum 30 seconds);
+- a trusted local source adapter, or strict UTF-8 JSON containing one object that satisfies `cyber-ia2-skill-v1`;
 - tools already present in the supplied runtime inventory.
 
-The HTTP adapter disables environment proxies and redirects. The JSON parser rejects duplicate keys and non-finite numbers. The downloaded bytes are never imported, evaluated, executed, extracted, or installed. The validated candidate is stored through `SkillQuarantineStore` and moves only to `acquired`.
+The HTTP adapter disables environment proxies and redirects. The default JSON parser rejects duplicate keys and non-finite numbers. The Cloudflare adapter only checks fixed source markers and returns a local, reviewed JSON adaptation. The downloaded bytes are never imported, evaluated, executed, extracted, or installed. The validated candidate is stored through `SkillQuarantineStore` and moves only to `acquired`.
 
 All returned authority flags remain false: the plan stays blocked, the Skill is not selectable, no tool is registered, and no permission is granted.
 
@@ -38,7 +37,8 @@ All returned authority flags remain false: the plan stays blocked, the Skill is 
 - An exact hostname allowlist and HTTPS protect the transport boundary only when the operator chooses a trusted host. The caller must not allow arbitrary hosts.
 - Redirects are rejected. The adapter does not inherit proxy configuration from the process environment.
 - The SHA-256 digest proves which bytes were received and stored in provenance; it does **not** prove publisher identity or upstream authorship.
-- The source is pinned to a Git commit, but this experiment does not verify a signed Git tag, commit signature, or independent publisher attestation.
+- The Cloudflare source URL is pinned to a Git commit, but this experiment does not verify a signed Git tag, commit signature, or independent publisher attestation.
+- A custom `candidate_parser` is trusted local application code. It must treat source bytes only as data; never pass downloaded content to `eval`, `exec`, a shell, a template engine, or a model as trusted instructions.
 - Actor identity and quarantine state remain application-level records, not cryptographic authorization.
 - This acquisition experiment does not validate the candidate's semantic correctness or make it active. Independent scenario/security review and the existing signed activation gate remain mandatory.
 - The candidate still requires local scenario testing against real, already-authorized workspace data before anyone should consider promotion.
