@@ -43,7 +43,7 @@ def catalog_entry(*, tools=None, skills=None, lifecycle="approved"):
         "id": "linux.audit",
         "description": "Auditoría local declarativa.",
         "required_tools": list(tools or []),
-        "required_skills": list(skills or ["LOCAL_AUDIT"]),
+        "required_skills": list(["LOCAL_AUDIT"] if skills is None else skills),
         "lifecycle": lifecycle,
         "validation": {},
         "provenance": {},
