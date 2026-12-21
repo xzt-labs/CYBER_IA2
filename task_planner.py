@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import math
 import uuid
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 from collections.abc import Mapping
 
 from audit_skill_registry import load_audit_skill_candidates
@@ -41,6 +41,7 @@ class TaskPlanner:
         max_execution_seconds: int = 3600,
         skill_catalog: dict[str, dict] | None = None,
         capability_catalog: Mapping[str, Any] | None = None,
+        capability_gap_handler: Callable[..., dict[str, Any]] | None = None,
         audit_skill_root=None,
         resource_budget=None,
     ):
@@ -99,6 +100,9 @@ class TaskPlanner:
             "max_tool_calls": max_execution_tool_calls,
             "time_limit_seconds": max_execution_seconds,
         }
+        if capability_gap_handler is not None and not callable(capability_gap_handler):
+            raise TaskPlanningError("capability_gap_handler must be callable when supplied.")
+        self.capability_gap_handler = capability_gap_handler
         self.audit_skill_candidates = load_audit_skill_candidates(audit_skill_root)
         self.skill_catalog = skill_catalog if skill_catalog is not None else load_skill_catalog(
             audit_skill_root=audit_skill_root
@@ -304,9 +308,39 @@ class TaskPlanner:
                     "unknown": assessment["unknown"],
                     "missing": assessment["missing"],
                 }
+                acquisition = None
+                if self.capability_gap_handler is not None:
+                    try:
+                        acquisition = self.capability_gap_handler(
+                            copy.deepcopy(assessment),
+                            step_id=step["id"],
+                            agent_role=role,
+                            available_tools=tuple(role_tools),
+                        )
+                    except Exception as error:
+                        raise TaskPlanningError(
+                            f"{step['id']} capability-gap handling failed closed: "
+                            f"{type(error).__name__}."
+                        ) from error
+                    if not isinstance(acquisition, dict):
+                        raise TaskPlanningError(
+                            f"{step['id']} capability-gap handler returned a malformed result."
+                        )
+                    safety_flags = (
+                        "plan_unblocked", "activation_performed",
+                        "tool_registration_performed", "permissions_granted",
+                    )
+                    if any(acquisition.get(flag) is not False for flag in safety_flags):
+                        raise TaskPlanningError(
+                            f"{step['id']} capability-gap handler violated the non-activation contract."
+                        )
+                details = json.dumps(
+                    {"gaps": unavailable, "acquisition": acquisition, "plan_unblocked": False},
+                    sort_keys=True, ensure_ascii=False,
+                )
                 raise TaskPlanningError(
-                    f"{step['id']} requires unknown or unavailable capabilities: "
-                    f"{json.dumps(unavailable, sort_keys=True)}"
+                    f"{step['id']} requires unknown or unavailable capabilities; "
+                    f"the plan remains blocked: {details}"
                 )
 
     def to_task_steps(self, plan: dict) -> list[dict]:
