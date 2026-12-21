@@ -42,6 +42,10 @@ class ChromeBridgeWebTests(unittest.TestCase):
     def setUp(self):
         self.previous_key = os.environ.get("OPENAI_API_KEY")
         self.previous_model = os.environ.get("OPENAI_MODEL")
+        self.previous_extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID")
+        self.previous_extension_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN")
+        os.environ["CYBER_CHROME_EXTENSION_ID"] = "test-extension-id"
+        os.environ["CYBER_CHROME_EXTENSION_TOKEN"] = "local-test-token"
         os.environ["OPENAI_API_KEY"] = "test-key-not-for-output"
         os.environ["OPENAI_MODEL"] = "gpt-test"
         self.tmp = tempfile.TemporaryDirectory()
@@ -71,6 +75,14 @@ class ChromeBridgeWebTests(unittest.TestCase):
             os.environ.pop("OPENAI_MODEL", None)
         else:
             os.environ["OPENAI_MODEL"] = self.previous_model
+        if self.previous_extension_id is None:
+            os.environ.pop("CYBER_CHROME_EXTENSION_ID", None)
+        else:
+            os.environ["CYBER_CHROME_EXTENSION_ID"] = self.previous_extension_id
+        if self.previous_extension_token is None:
+            os.environ.pop("CYBER_CHROME_EXTENSION_TOKEN", None)
+        else:
+            os.environ["CYBER_CHROME_EXTENSION_TOKEN"] = self.previous_extension_token
 
     def request(self, method, path, body=None, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -147,6 +159,66 @@ class ChromeBridgeWebTests(unittest.TestCase):
                 headers={"Origin": self.origin, "Content-Type": "application/json"},
             )
             self.assertEqual(status, 400)
+
+    def test_extension_capture_requires_exact_origin_id_and_token(self):
+        payload = {
+            "text": "Respuesta visible de prueba.",
+            "title": "ChatGPT",
+            "url": "https://chatgpt.com/c/abc",
+        }
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "X-CYBER-Extension-ID": "test-extension-id",
+            "Authorization": "Bearer local-test-token",
+            "Content-Type": "application/json",
+        }
+        status, body = self.request(
+            "POST", "/api/capture", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(json.loads(body)["accepted"])
+
+        status, body = self.request("GET", "/api/capture/latest")
+        self.assertEqual(status, 200)
+        capture = json.loads(body)["capture"]
+        self.assertEqual(capture["text"], payload["text"])
+        self.assertEqual(capture["url"], payload["url"])
+
+    def test_extension_capture_rejects_wrong_origin_or_token(self):
+        headers = {
+            "Origin": "chrome-extension://other-extension",
+            "X-CYBER-Extension-ID": "test-extension-id",
+            "Authorization": "Bearer wrong-token",
+            "Content-Type": "application/json",
+        }
+        status, _ = self.request(
+            "POST", "/api/capture",
+            body=json.dumps({
+                "text": "No debe aceptarse.",
+                "title": "ChatGPT",
+                "url": "https://chatgpt.com/",
+            }),
+            headers=headers,
+        )
+        self.assertEqual(status, 403)
+
+    def test_extension_capture_rejects_non_chatgpt_source(self):
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "X-CYBER-Extension-ID": "test-extension-id",
+            "Authorization": "Bearer local-test-token",
+            "Content-Type": "application/json",
+        }
+        status, _ = self.request(
+            "POST", "/api/capture",
+            body=json.dumps({
+                "text": "Contenido.",
+                "title": "Other",
+                "url": "https://example.com/",
+            }),
+            headers=headers,
+        )
+        self.assertEqual(status, 400)
 
     def test_refuses_non_loopback_bind(self):
         with self.assertRaises(ValueError):
