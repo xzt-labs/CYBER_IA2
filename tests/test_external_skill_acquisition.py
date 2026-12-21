@@ -38,7 +38,7 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
     def acquire(self, *, raw=None, url=SOURCE_URL, tools=("workspace.read_text",),
                 max_bytes=65536, allowed_hosts=("raw.githubusercontent.com",)):
         with patch(
-            "external_skill_acquisition._fetch_https_json",
+            "external_skill_acquisition._fetch_https_source",
             return_value=self.raw if raw is None else raw,
         ) as fetch:
             result = acquire_external_skill_candidate(
@@ -115,7 +115,7 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
         response = Response(self.raw)
         opener = Opener(response)
         with patch("external_skill_acquisition.urllib.request.build_opener", return_value=opener) as build:
-            raw = _fetch_https_json(SOURCE_URL, max_bytes=len(self.raw), timeout_seconds=4.0)
+            raw = _fetch_https_source(SOURCE_URL, max_bytes=len(self.raw), timeout_seconds=4.0)
         self.assertEqual(raw, self.raw)
         self.assertEqual(response.read_limit, len(self.raw) + 1)
         self.assertEqual(opener.timeout, 4.0)
@@ -131,7 +131,7 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
 
         with patch("external_skill_acquisition.urllib.request.build_opener", return_value=Opener()):
             with self.assertRaisesRegex(ExternalSkillAcquisitionError, "redirects"):
-                _fetch_https_json(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
+                _fetch_https_source(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
 
     def test_https_transport_rejects_wrong_content_type_and_changed_url(self):
         class Response:
@@ -168,7 +168,7 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
                     })(),
                 ):
                     with self.assertRaises(ExternalSkillAcquisitionError):
-                        _fetch_https_json(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
+                        _fetch_https_source(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
 
     def test_https_transport_rejects_declared_oversize_before_reading(self):
         class Response:
@@ -197,7 +197,7 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
             })(),
         ):
             with self.assertRaisesRegex(ExternalSkillAcquisitionError, "byte limit"):
-                _fetch_https_json(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
+                _fetch_https_source(SOURCE_URL, max_bytes=4096, timeout_seconds=2.0)
 
     def test_non_https_and_unlisted_hosts_are_rejected_before_fetch(self):
         invalid_urls = [
@@ -210,7 +210,7 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
         ]
         for url in invalid_urls:
             with self.subTest(url=url):
-                with patch("external_skill_acquisition._fetch_https_json") as fetch:
+                with patch("external_skill_acquisition._fetch_https_source") as fetch:
                     with self.assertRaises(ExternalSkillAcquisitionError):
                         acquire_external_skill_candidate(
                             url, allowed_hosts=("raw.githubusercontent.com",),
