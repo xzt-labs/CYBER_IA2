@@ -42,7 +42,8 @@ class OllamaGateway:
                               tools: list[dict[str, Any]] | None = None,
                               options: dict[str, Any] | None = None,
                               timeout_seconds: float,
-                              on_first_token: Callable[[], None] | None = None,\n                              on_chunk: Callable[[str, str], None] | None = None) -> ModelResponse:
+                              on_first_token: Callable[[], None] | None = None,
+                              on_chunk: Callable[[str, str], None] | None = None) -> ModelResponse:
         """Generate a response; observer fires on first non-empty thinking or content fragment.
 
         Thinking is only an activity signal and is never exposed as response content.
@@ -82,7 +83,8 @@ class OllamaGateway:
         except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ModelGatewayError("Ollama returned an invalid chat response.") from error
 
-    def _read_stream(self, response, on_first_token: Callable[[], None] | None,\n                     on_chunk: Callable[[str, str], None] | None = None) -> ModelResponse:
+    def _read_stream(self, response, on_first_token: Callable[[], None] | None,
+                     on_chunk: Callable[[str, str], None] | None = None) -> ModelResponse:
         total_bytes = 0
         content_parts = []
         tool_calls = []
