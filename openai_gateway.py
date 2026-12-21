@@ -90,7 +90,7 @@ class OpenAIGateway:
         }
         if tools:
             payload["tools"] = self._normalize_tools(tools)
-        if options:
+        if options is not None:
             if not isinstance(options, dict):
                 raise ValueError("options must be an object.")
             allowed = {"max_output_tokens", "temperature", "top_p", "reasoning", "text", "truncation"}
@@ -176,6 +176,12 @@ class OpenAIGateway:
                     if not isinstance(call_id, str) or not call_id:
                         raise ValueError("A tool result is missing its call ID.")
                     pending_call_ids.append(call_id)
+            elif message.get("role") in {"user", "system", "developer"}:
+                role = "developer" if message.get("role") in {"system", "developer"} else "user"
+                content = message.get("content", "")
+                if not isinstance(content, str):
+                    raise ValueError("Message content must be text.")
+                self._conversation_input.append({"role": role, "content": content})
             elif message.get("role") == "tool":
                 if not pending_call_ids:
                     raise ValueError("A tool result has no matching function call.")
