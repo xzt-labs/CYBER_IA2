@@ -10,6 +10,12 @@ import json
 import sys
 from pathlib import Path
 
+# Executing this file by path puts tools/ (not the repository root) on sys.path.
+# The project modules live at the repository root, so add that root explicitly.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from ollama_gateway import OllamaGateway
 from skill_contract import validate_skill_spec
 from skill_quarantine import SkillQuarantineStore
