@@ -236,7 +236,7 @@ class ExternalSkillAcquisitionTests(unittest.TestCase):
         self.assertEqual(self.store.list_candidates(), [])
 
     def test_oversized_source_is_rejected(self):
-        with self.assertRaisesRegex(ExternalSkillAcquisitionError, "byte limit"):
+        with self.assertRaisesRegex(ExternalSkillAcquisitionError, "oversized"):
             self.acquire(raw=self.raw, max_bytes=len(self.raw) - 1)
         self.assertEqual(self.store.list_candidates(), [])
 
