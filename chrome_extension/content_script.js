@@ -8,10 +8,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
-  const messages = Array.from(
-    document.querySelectorAll('[data-message-author-role="assistant"]')
+  // Current ChatGPT DOM: assistant turn -> response body.
+  // Keep the previous selector as a compatibility fallback.
+  const currentResponses = Array.from(
+    document.querySelectorAll(
+      '[data-chatgpt-assistant-response] [data-response-body]'
+    )
   );
-  const visible = messages.filter((node) => {
+  const legacyResponses = currentResponses.length
+    ? []
+    : Array.from(
+        document.querySelectorAll('[data-message-author-role="assistant"]')
+      );
+  const responses = currentResponses.length ? currentResponses : legacyResponses;
+
+  const visible = responses.filter((node) => {
     const rect = node.getBoundingClientRect();
     const style = getComputedStyle(node);
     return rect.width > 0 && rect.height > 0
