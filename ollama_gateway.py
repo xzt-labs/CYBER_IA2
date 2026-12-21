@@ -42,7 +42,7 @@ class OllamaGateway:
                               tools: list[dict[str, Any]] | None = None,
                               options: dict[str, Any] | None = None,
                               timeout_seconds: float,
-                              on_first_token: Callable[[], None] | None = None) -> ModelResponse:
+                              on_first_token: Callable[[], None] | None = None,\n                              on_chunk: Callable[[str, str], None] | None = None) -> ModelResponse:
         """Generate a response; observer fires on first non-empty thinking or content fragment.
 
         Thinking is only an activity signal and is never exposed as response content.
@@ -57,7 +57,7 @@ class OllamaGateway:
         effective_timeout = min(self.timeout, float(timeout_seconds))
         if not isinstance(messages, list) or not messages:
             raise ValueError("messages must be a non-empty list.")
-        payload = {"model": self.model, "messages": messages, "stream": on_first_token is not None}
+        payload = {"model": self.model, "messages": messages, "stream": on_first_token is not None or on_chunk is not None}
         if tools:
             payload["tools"] = tools
         if options:
@@ -76,13 +76,13 @@ class OllamaGateway:
                         raise ModelGatewayError("Ollama response exceeds the 8 MB limit.")
                     data = json.loads(body.decode("utf-8"))
                     return self._normalize_response(data)
-                return self._read_stream(response, on_first_token)
+                return self._read_stream(response, on_first_token, on_chunk)
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise ModelGatewayError(f"Ollama request failed: {type(error).__name__}") from error
         except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ModelGatewayError("Ollama returned an invalid chat response.") from error
 
-    def _read_stream(self, response, on_first_token: Callable[[], None]) -> ModelResponse:
+    def _read_stream(self, response, on_first_token: Callable[[], None] | None,\n                     on_chunk: Callable[[str, str], None] | None = None) -> ModelResponse:
         total_bytes = 0
         content_parts = []
         tool_calls = []
