@@ -82,14 +82,14 @@ class ChromeBridgeWebTests(unittest.TestCase):
         return status, data
 
     def test_serves_local_ui_with_security_headers(self):
-        status, body = self.request("GET", "/")
+        status, body = self.request("GET", "/?utm_source=chatgpt.com")
         self.assertEqual(status, 200)
         self.assertIn(b"GPT conectado a CYBER", body)
-        status, _ = self.request("GET", "/app.js")
+        status, _ = self.request("GET", "/app.js?utm_source=chatgpt.com")
         self.assertEqual(status, 200)
 
     def test_status_reports_configuration_without_disclosing_key(self):
-        status, body = self.request("GET", "/api/status")
+        status, body = self.request("GET", "/api/status?utm_source=chatgpt.com")
         self.assertEqual(status, 200)
         data = json.loads(body)
         self.assertTrue(data["ready"])
@@ -98,7 +98,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
 
     def test_same_origin_task_executes_real_read_only_workspace_tool(self):
         status, body = self.request(
-            "POST", "/api/run",
+            "POST", "/api/run?utm_source=chatgpt.com",
             body=json.dumps({"objective": "List the workspace files."}),
             headers={
                 "Origin": self.origin,
