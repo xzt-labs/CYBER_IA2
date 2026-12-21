@@ -8,6 +8,7 @@ from typing import Any, Iterable
 from collections.abc import Mapping
 
 from audit_skill_registry import load_audit_skill_candidates
+from capability_assessment import CapabilityAssessmentError, CapabilityInventory
 from model_gateway import ModelGateway
 from plan_contract import PLAN_SCHEMA
 from plan_validator import PlanValidationError, load_skill_catalog, validate_plan
@@ -39,6 +40,7 @@ class TaskPlanner:
         max_execution_tool_calls: int = 12,
         max_execution_seconds: int = 3600,
         skill_catalog: dict[str, dict] | None = None,
+        capability_catalog: Mapping[str, Any] | None = None,
         audit_skill_root=None,
         resource_budget=None,
     ):
@@ -101,6 +103,13 @@ class TaskPlanner:
         self.skill_catalog = skill_catalog if skill_catalog is not None else load_skill_catalog(
             audit_skill_root=audit_skill_root
         )
+        try:
+            self.capability_inventory = (
+                CapabilityInventory(capability_catalog)
+                if capability_catalog is not None else None
+            )
+        except (CapabilityAssessmentError, TypeError, ValueError) as error:
+            raise TaskPlanningError("Unable to load the capability catalog.") from error
 
     def _planning_prompt(self, objective: str, context: dict[str, Any] | None) -> str:
         skills = [
@@ -148,7 +157,9 @@ class TaskPlanner:
             f"ACTIVE SKILL TEMPLATES (selectable, not capability proof):\n"
             f"{json.dumps(skills, ensure_ascii=False)}\n\n"
             f"AUDIT SKILL CANDIDATES (informational only; NOT selectable):\n"
-            f"{json.dumps(candidates, ensure_ascii=False)}"
+            f"{json.dumps(candidates, ensure_ascii=False)}\n\n"
+            f"DECLARED CAPABILITY INVENTORY (metadata only; no permissions):\n"
+            f"{json.dumps(self.capability_inventory.list() if self.capability_inventory else [], ensure_ascii=False)}"
         )
 
     def create_plan(self, objective: str, *, context: dict[str, Any] | None = None,
@@ -230,6 +241,7 @@ class TaskPlanner:
         except PlanValidationError as error:
             raise TaskPlanningError(f"Plan rejected: {error}") from error
         self._validate_role_tool_assignments(checked)
+        self._validate_required_capabilities(checked)
 
         if len(checked["subtasks"]) > self.max_subtasks:
             raise TaskPlanningError("Plan exceeds configured max_subtasks.")
@@ -268,6 +280,35 @@ class TaskPlanner:
             if not set(step["allowed_tools"]).issubset(set(self.allowed_tools_by_role[role])):
                 raise TaskPlanningError(f"{step['id']} requests tools unavailable to role {role}.")
 
+    def _validate_required_capabilities(self, checked: dict) -> None:
+        """Reject unknown or unavailable capability claims against live allowlists."""
+        if self.capability_inventory is None:
+            return
+        active_skill_ids = {
+            identifier for identifier, item in self.skill_catalog.items()
+            if isinstance(item, dict) and item.get("lifecycle") == "active"
+        }
+        for step in checked["subtasks"]:
+            role = step["agent_role"]
+            if self.allowed_tools_by_role is None:
+                role_tools = self.available_tools
+            else:
+                role_tools = self.allowed_tools_by_role.get(role, ())
+            assessment = self.capability_inventory.assess(
+                step["required_capabilities"],
+                available_tools=role_tools,
+                active_skill_ids=active_skill_ids,
+            )
+            if assessment["unknown"] or assessment["missing"]:
+                unavailable = {
+                    "unknown": assessment["unknown"],
+                    "missing": assessment["missing"],
+                }
+                raise TaskPlanningError(
+                    f"{step['id']} requires unknown or unavailable capabilities: "
+                    f"{json.dumps(unavailable, sort_keys=True)}"
+                )
+
     def to_task_steps(self, plan: dict) -> list[dict]:
         """Revalidate and convert a proposal using this planner's actual capability allowlists."""
         try:
@@ -278,6 +319,7 @@ class TaskPlanner:
         except PlanValidationError as error:
             raise TaskPlanningError(f"Plan rejected before task creation: {error}") from error
         self._validate_role_tool_assignments(checked)
+        self._validate_required_capabilities(checked)
         for step in checked["subtasks"]:
             for budget_name, ceiling in self.execution_limits.items():
                 if step["budget"][budget_name] > ceiling:
