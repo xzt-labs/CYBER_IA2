@@ -64,8 +64,25 @@ class OllamaGatewayTests(unittest.TestCase):
         self.assertEqual(response.content, "first second")
         self.assertEqual(response.raw_metadata["eval_count"], 2)
 
-    def test_stream_without_generated_content_is_rejected(self):
-        payload = (json.dumps({"message": {"content": ""}, "done": True}) + "\n").encode()
+    def test_stream_observer_fires_on_thinking_without_exposing_it_as_content(self):
+        observed = []
+        chunks = [
+            {"message": {"content": "", "thinking": "reasoning"}, "done": False},
+            {"message": {"content": "", "thinking": " continues"}, "done": False},
+            {"message": {"content": ""}, "done": True, "eval_count": 4},
+        ]
+        payload = b"".join((json.dumps(chunk) + "\n").encode() for chunk in chunks)
+        gateway = OllamaGateway("fixture", opener=lambda *a, **k: FakeResponse(payload))
+        response = gateway.generate_with_timeout(
+            [{"role": "user", "content": "test"}], timeout_seconds=5,
+            on_first_token=lambda: observed.append("activity"),
+        )
+        self.assertEqual(observed, ["activity"])
+        self.assertEqual(response.content, "")
+        self.assertEqual(response.raw_metadata["eval_count"], 4)
+
+    def test_stream_without_thinking_or_content_is_rejected(self):
+        payload = (json.dumps({"message": {"content": "", "thinking": ""}, "done": True}) + "\n").encode()
         gateway = OllamaGateway("fixture", opener=lambda *a, **k: FakeResponse(payload))
         with self.assertRaises(ModelGatewayError):
             gateway.generate_with_timeout(
