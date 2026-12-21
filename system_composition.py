@@ -52,6 +52,7 @@ def build_autonomous_controller(
     research_tools=(),
     allowed_tools_by_role: Mapping[str, Any] | None = None,
     planner_options: dict | None = None,
+    capability_gap_handler=None,
     controller_options: dict | None = None,
     resource_budget=None,
 ) -> AutonomousTaskController:
@@ -106,6 +107,7 @@ def build_autonomous_controller(
         available_tools=global_tools,
         research_tools=research_tools,
         allowed_tools_by_role=role_allowlists,
+        capability_gap_handler=capability_gap_handler,
         resource_budget=resource_budget,
         **dict(planner_options or {}),
     )
