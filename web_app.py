@@ -51,7 +51,7 @@ def execute_objective(
     agent_id = "chrome-gpt-bridge"
     registry = ToolRegistry()
     register_workspace_tools(registry, root, {agent_id})
-    runtime = ToolRuntime(registry)
+    runtime = ToolRuntime(registry, max_result_bytes=32_000)
     gateway = gateway_factory(model)
     ledger = ExecutionLedger(ledger_path)
     executor = ToolEnabledAgentExecutor(
