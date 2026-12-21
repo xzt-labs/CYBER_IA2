@@ -69,6 +69,12 @@ No forma parte de la suite rápida de CI porque requiere Ollama y un modelo inst
 
 Esta prueba no demuestra la interrupción física de una inferencia que ya ha comenzado en Ollama.
 
+### Experimento GPT mediante Chrome
+
+La rama experimental `codex/chrome-gpt-bridge-experiment-2026-12-21` añade un gateway OpenAI Responses API y una interfaz local para Chrome. La interfaz se enlaza solo a loopback y expone únicamente herramientas de workspace/Git de solo lectura. No reemplaza el gateway Ollama ni amplía sus permisos.
+
+El experimento aún requiere pruebas locales en frío y una prueba real autorizada. Consulta [CHROME_GPT_BRIDGE_EXPERIMENT.md](docs/CHROME_GPT_BRIDGE_EXPERIMENT.md) para arquitectura, límites, configuración y criterios de aceptación.
+
 ### Validación local secuencial
 
 Para ejecutar automáticamente las pruebas por etapas, deteniéndose ante el primer fallo o resultado inconcluso:
