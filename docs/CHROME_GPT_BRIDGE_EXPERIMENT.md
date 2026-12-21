@@ -14,6 +14,7 @@ El gateway usa OpenAI Responses API por HTTPS y `store: false`. Como no se deleg
 - Se valida la dirección cliente, el encabezado Host y el Origin exacto en las solicitudes POST.
 - No se habilita CORS.
 - La clave API solo se lee en el backend desde `OPENAI_API_KEY`; no se envía al navegador ni se incluye en el endpoint de estado.
+- El contenido de archivos que GPT solicite leer se envía a OpenAI API como parte del contexto de la tarea. No ejecutar el experimento sobre workspaces con secretos, credenciales o datos sensibles.
 - El modelo se selecciona mediante `OPENAI_MODEL`.
 - El objetivo se limita a 2.000 caracteres y el cuerpo HTTP a 8 KiB.
 - Una sola tarea puede ejecutarse a la vez.
