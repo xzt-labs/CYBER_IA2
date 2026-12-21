@@ -1,43 +1,82 @@
 "use strict";
 
-const button = document.getElementById("capture");
+const captureButton = document.getElementById("capture");
+const sendButton = document.getElementById("send");
 const tokenInput = document.getElementById("token");
+const preview = document.getElementById("preview");
 const status = document.getElementById("status");
 
-button.addEventListener("click", async () => {
-  const token = tokenInput.value;
-  if (!token || token.length < 20 || token.length > 256) {
-    status.textContent = "Introduce el token local válido.";
-    return;
-  }
+let pendingCapture = null;
 
-  button.disabled = true;
+captureButton.addEventListener("click", async () => {
+  pendingCapture = null;
+  preview.value = "";
+  sendButton.disabled = true;
+  captureButton.disabled = true;
   status.textContent = "Leyendo la última respuesta visible…";
+
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://chatgpt.com/")) {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab || !tab.id || !tab.url) {
+      throw new Error("No se pudo identificar la pestaña activa.");
+    }
+
+    const source = new URL(tab.url);
+    if (source.protocol !== "https:" || source.hostname !== "chatgpt.com") {
       throw new Error("Abre una conversación en https://chatgpt.com/.");
     }
 
     const captured = await chrome.tabs.sendMessage(tab.id, { type: "CYBER_CAPTURE_VISIBLE" });
-    if (!captured || !captured.ok) {
+    if (!captured || !captured.ok || !captured.capture) {
       throw new Error(captured?.error || "No se pudo capturar la respuesta.");
     }
 
-    status.textContent = "Enviando captura al backend local…";
+    pendingCapture = captured.capture;
+    preview.value = pendingCapture.text;
+    sendButton.disabled = false;
+    status.textContent = "Captura preparada. Revisa el texto y confirma el envío.";
+  } catch (error) {
+    status.textContent = error.message || "Error al capturar la respuesta.";
+  } finally {
+    captureButton.disabled = false;
+  }
+});
+
+sendButton.addEventListener("click", async () => {
+  if (!pendingCapture) {
+    status.textContent = "Primero captura una respuesta.";
+    return;
+  }
+
+  const token = tokenInput.value.trim();
+  if (token.length < 20 || token.length > 256) {
+    status.textContent = "Introduce el token local válido.";
+    tokenInput.focus();
+    return;
+  }
+
+  sendButton.disabled = true;
+  captureButton.disabled = true;
+  status.textContent = "Enviando la captura confirmada al backend local…";
+
+  try {
     const delivered = await chrome.runtime.sendMessage({
       type: "CYBER_SEND_CAPTURE",
-      capture: captured.capture,
+      capture: pendingCapture,
       token
     });
     if (!delivered || !delivered.ok) {
       throw new Error(delivered?.error || "CYBER rechazó la captura.");
     }
-    status.textContent = delivered.message;
+
+    pendingCapture = null;
+    preview.value = "";
     tokenInput.value = "";
+    status.textContent = delivered.message;
   } catch (error) {
-    status.textContent = error.message || "Error al capturar o enviar.";
+    status.textContent = error.message || "No se pudo enviar la captura.";
+    sendButton.disabled = !pendingCapture;
   } finally {
-    button.disabled = false;
+    captureButton.disabled = false;
   }
 });
