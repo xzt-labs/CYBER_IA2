@@ -114,12 +114,387 @@ class AgentExecutorTests(unittest.TestCase):
                 {"id": "cancel-step", "description": "Search once"},
             )
             self.assertEqual(result["status"], "blocked")
-            self.assertEqual(result["reason"], "tool_execution_cancelled")
-            self.assertEqual(gateway.turn, 1)
+            self.assertEqual(result["reason"], "execution_cancelled")
+            self.assertEqual(gateway.turn, 0)
             self.assertEqual(invoked, [])
             snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 0)
             self.assertEqual(snapshot["used"]["tool_calls"], 0)
             self.assertEqual(len(snapshot["inflight"]), 0)
+
+    def test_cancellation_during_model_call_discards_response_and_tool_calls(self):
+        from execution_resource_budget import ResourceBudget
+
+        cancelled = threading.Event()
+        invoked = []
+        registry = ToolRegistry()
+        registry.register(ToolSpec(
+            name="notes.search", description="Search notes.",
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            handler=lambda _args: invoked.append(True) or {"ok": True},
+            allowed_agents=frozenset({"researcher"}),
+        ))
+
+        class CancellingGateway:
+            provider = "fake"
+            model = "cancelling"
+
+            def generate(self, messages, *, tools=None, options=None):
+                cancelled.set()
+                return ModelResponse(
+                    tool_calls=(ToolCall("cancelled-call", "notes.search", {}),),
+                    provider=self.provider, model=self.model,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "cancel-during-inference",
+                {"model_turns": 2, "tool_calls": 2, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", CancellingGateway(), ToolRuntime(registry),
+                resource_budget=budget, cancellation_event=cancelled,
+            )
+            result = executor.execute(
+                {"task_id": "cancel-task", "objective": "Search", "scope": {}, "constraints": []},
+                {"id": "cancel-step", "description": "Search once"},
+            )
+
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["reason"], "execution_cancelled")
+            self.assertEqual(invoked, [])
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(len(snapshot["inflight"]), 0)
+    def test_concurrent_cancellation_while_model_call_is_blocked_discards_response(self):
+        from execution_resource_budget import ResourceBudget
+
+        entered = threading.Event()
+        release = threading.Event()
+        cancelled = threading.Event()
+        invoked = []
+
+        class BlockingGateway:
+            provider = "fake"
+            model = "blocking-cancellation"
+
+            def generate(self, messages, *, tools=None, options=None):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test gateway release timed out")
+                return ModelResponse(
+                    tool_calls=(ToolCall("late-call", "notes.search", {}),),
+                    provider=self.provider, model=self.model,
+                )
+
+        registry = ToolRegistry()
+        registry.register(ToolSpec(
+            name="notes.search", description="Search notes.",
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            handler=lambda _args: invoked.append(True) or {"ok": True},
+            allowed_agents=frozenset({"researcher"}),
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "concurrent-cancel-during-inference",
+                {"model_turns": 2, "tool_calls": 2, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", BlockingGateway(), ToolRuntime(registry),
+                resource_budget=budget, cancellation_event=cancelled,
+            )
+            results = []
+            failures = []
+
+            def run_executor():
+                try:
+                    results.append(executor.execute(
+                        {"task_id": "concurrent-cancel-task", "objective": "Search",
+                         "scope": {}, "constraints": []},
+                        {"id": "concurrent-cancel-step", "description": "Search once"},
+                    ))
+                except Exception as error:
+                    failures.append(error)
+
+            worker = threading.Thread(target=run_executor)
+            worker.start()
+            self.assertTrue(entered.wait(timeout=2), "model call did not start")
+            cancelled.set()
+            release.set()
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive(), "executor did not return after model response")
+            self.assertEqual(failures, [])
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]["status"], "blocked")
+            self.assertEqual(results[0]["reason"], "execution_cancelled")
+            self.assertNotIn("output", results[0])
+            self.assertEqual(invoked, [])
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(snapshot["inflight"], [])
+
+    def test_cancellation_at_final_response_acceptance_discards_output(self):
+        cancelled = threading.Event()
+
+        class CancellingContent(str):
+            def strip(self, *args, **kwargs):
+                # Trigger after the post-inference cancellation check, during
+                # final-response processing, to reproduce the acceptance race.
+                cancelled.set()
+                return super().strip(*args, **kwargs)
+
+        class FinalGateway:
+            provider = "fake"
+            model = "final-cancel-race"
+
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(
+                    content=CancellingContent("Final answer must be discarded."),
+                    provider=self.provider, model=self.model,
+                )
+
+        executor = ToolEnabledAgentExecutor(
+            "researcher", FinalGateway(), ToolRuntime(ToolRegistry()),
+            cancellation_event=cancelled,
+        )
+        result = executor.execute(
+            {"objective": "Return a final answer", "scope": {}, "constraints": []},
+            {"id": "final-cancel-race", "description": "Generate the answer"},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "execution_cancelled")
+        self.assertNotIn("output", result)
+        self.assertTrue(cancelled.is_set())
+
+    def test_cancellation_during_finalization_ledger_write_discards_output(self):
+        cancelled = threading.Event()
+
+        class EmptyThenFinalGateway:
+            provider = "fake"
+            model = "finalization-cancel-race"
+
+            def __init__(self):
+                self.calls = 0
+
+            def generate(self, messages, *, tools=None, options=None):
+                self.calls += 1
+                content = "" if self.calls == 1 else "Late final answer."
+                return ModelResponse(content=content, provider=self.provider, model=self.model)
+
+        class CancellingFinalizationExecutor(ToolEnabledAgentExecutor):
+            def _append_ledger_event(self, **kwargs):
+                if kwargs.get("evidence", {}).get("phase") == "final_response_retry_result":
+                    cancelled.set()
+                return None
+
+        executor = CancellingFinalizationExecutor(
+            "researcher", EmptyThenFinalGateway(), ToolRuntime(ToolRegistry()),
+            max_model_turns=2, cancellation_event=cancelled,
+        )
+        result = executor.execute(
+            {"objective": "Recover a final answer", "scope": {}, "constraints": []},
+            {"id": "finalization-cancel-race", "description": "Finalize"},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "execution_cancelled")
+        self.assertNotIn("output", result)
+        self.assertTrue(cancelled.is_set())
+
+    def test_cancellation_before_dispatch_blocks_legacy_runtime_adapter(self):
+        from execution_resource_budget import ResourceBudget
+
+        cancelled = threading.Event()
+        invoked = []
+
+        class LegacyRuntimeAdapter:
+            def __init__(self):
+                self.registry = ToolRegistry()
+
+            def invoke(self, agent_id, name, arguments):
+                invoked.append((agent_id, name, arguments))
+                return {"ok": True}
+
+        class CancellingLedgerExecutor(ToolEnabledAgentExecutor):
+            def _append_ledger_event(self, **kwargs):
+                if kwargs.get("evidence", {}).get("phase") == "model_requested_tool":
+                    cancelled.set()
+                return None
+
+        class ToolRequestGateway:
+            provider = "fake"
+            model = "legacy-runtime-cancel"
+            def generate(self, messages, *, tools=None, options=None):
+                return ModelResponse(
+                    tool_calls=(ToolCall("legacy-call", "notes.search", {}),),
+                    provider=self.provider, model=self.model,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "legacy-runtime-cancel",
+                {"model_turns": 2, "tool_calls": 2, "tokens": None},
+                path=Path(tmp) / "budget.sqlite3",
+            )
+            executor = CancellingLedgerExecutor(
+                "researcher", ToolRequestGateway(), LegacyRuntimeAdapter(),
+                resource_budget=budget, cancellation_event=cancelled,
+            )
+            result = executor.execute(
+                {"task_id": "legacy-cancel-task", "objective": "Search",
+                 "scope": {}, "constraints": []},
+                {"id": "legacy-cancel-step", "description": "Search once"},
+            )
+
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["reason"], "execution_cancelled")
+            self.assertEqual(invoked, [])
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tool_calls"], 0)
+            self.assertEqual(snapshot["inflight"], [])
+
+    def test_cancellation_during_provider_exception_settles_budget_and_blocks(self):
+        from execution_resource_budget import ResourceBudget
+
+        for timed in (False, True):
+            with self.subTest(timed=timed), tempfile.TemporaryDirectory() as tmp:
+                cancelled = threading.Event()
+
+                class FailingGateway:
+                    provider = "fake"
+                    model = "cancelled-provider-failure"
+
+                    def generate(self, messages, *, tools=None, options=None):
+                        if not timed:
+                            cancelled.set()
+                            raise RuntimeError("provider failed after cancellation")
+                        raise AssertionError("timed method should be selected")
+
+                    def generate_with_timeout(self, messages, *, tools=None, options=None,
+                                              timeout_seconds):
+                        if timed:
+                            cancelled.set()
+                            raise RuntimeError("timed provider failed after cancellation")
+                        raise AssertionError("untimed method should be selected")
+
+                budget = ResourceBudget(
+                    f"cancel-provider-error-{timed}",
+                    {"model_turns": 2, "tool_calls": 0, "tokens": 256},
+                    path=Path(tmp) / "budget.sqlite3",
+                    max_tokens_per_call=128,
+                )
+                executor = ToolEnabledAgentExecutor(
+                    "researcher", FailingGateway(), ToolRuntime(ToolRegistry()),
+                    resource_budget=budget, cancellation_event=cancelled,
+                )
+                step = {"id": "cancel-provider-step", "description": "Generate",
+                        "budget": {"time_limit_seconds": 5}} if timed else {
+                            "id": "cancel-provider-step", "description": "Generate"
+                        }
+                result = executor.execute(
+                    {"task_id": "cancel-provider-task", "objective": "Generate",
+                     "scope": {}, "constraints": []},
+                    step,
+                )
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(result["reason"], "execution_cancelled")
+                snapshot = budget.snapshot()
+                self.assertEqual(snapshot["used"]["model_turns"], 1)
+                self.assertEqual(snapshot["used"]["tokens"], 128)
+                self.assertEqual(snapshot["inflight"], [])
+                self.assertEqual(
+                    budget.operation_status(
+                        "agent:cancel-provider-task:cancel-provider-step:attempt1:turn1"
+                    )["status"],
+                    "settled",
+                )
+
+    def test_gateway_exception_settles_model_turn_reservation(self):
+        from execution_resource_budget import ResourceBudget
+
+        class FailingGateway:
+            provider = "fake"
+            model = "gateway-failure"
+
+            def generate(self, messages, *, tools=None, options=None):
+                raise RuntimeError("simulated provider failure")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "gateway-exception-settlement",
+                {"model_turns": 2, "tool_calls": 0, "tokens": 256},
+                path=Path(tmp) / "budget.sqlite3",
+                max_tokens_per_call=128,
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", FailingGateway(), ToolRuntime(ToolRegistry()),
+                resource_budget=budget,
+            )
+            with self.assertRaisesRegex(RuntimeError, "simulated provider failure"):
+                executor.execute(
+                    {"task_id": "gateway-error-task", "objective": "Return a report",
+                     "scope": {}, "constraints": []},
+                    {"id": "gateway-error-step", "description": "Generate a report"},
+                )
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["remaining"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tokens"], 128)
+            self.assertEqual(snapshot["remaining"]["tokens"], 128)
+            self.assertEqual(snapshot["inflight"], [])
+            operation = budget.operation_status(
+                "agent:gateway-error-task:gateway-error-step:attempt1:turn1"
+            )
+            self.assertEqual(operation["status"], "settled")
+            self.assertEqual(operation["charged"]["model_turns"], 1)
+            self.assertEqual(snapshot["unmetered_token_operations"], 1)
+
+    def test_timeout_gateway_exception_settles_model_turn_reservation(self):
+        from execution_resource_budget import ResourceBudget
+
+        class FailingTimedGateway:
+            provider = "fake"
+            model = "timed-gateway-failure"
+
+            def generate(self, messages, *, tools=None, options=None):
+                raise AssertionError("generate() must not be used when timeout support is available")
+
+            def generate_with_timeout(self, messages, *, tools=None, options=None, timeout_seconds):
+                raise RuntimeError("simulated timeout-aware provider failure")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = ResourceBudget(
+                "timed-gateway-exception-settlement",
+                {"model_turns": 2, "tool_calls": 0, "tokens": 256},
+                path=Path(tmp) / "budget.sqlite3",
+                max_tokens_per_call=128,
+            )
+            executor = ToolEnabledAgentExecutor(
+                "researcher", FailingTimedGateway(), ToolRuntime(ToolRegistry()),
+                resource_budget=budget,
+            )
+            with self.assertRaisesRegex(RuntimeError, "timeout-aware provider failure"):
+                executor.execute(
+                    {"task_id": "timed-gateway-error-task", "objective": "Return a report",
+                     "scope": {}, "constraints": []},
+                    {"id": "timed-gateway-error-step", "description": "Generate a report",
+                     "budget": {"time_limit_seconds": 5}},
+                )
+            snapshot = budget.snapshot()
+            self.assertEqual(snapshot["used"]["model_turns"], 1)
+            self.assertEqual(snapshot["used"]["tokens"], 128)
+            self.assertEqual(snapshot["inflight"], [])
+            self.assertEqual(
+                budget.operation_status(
+                    "agent:timed-gateway-error-task:timed-gateway-error-step:attempt1:turn1"
+                )["status"],
+                "settled",
+            )
+
     def test_model_can_use_only_registered_authorized_tool(self):
         registry = ToolRegistry()
         registry.register(ToolSpec(

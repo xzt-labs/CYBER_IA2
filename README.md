@@ -60,3 +60,21 @@ La composición de tareas autónomas está disponible en `system_composition.py`
 Los resultados de supervisión se registran en el historial append-only mediante `experience_integration.py`. Solo se registra como éxito validado una subtarea que supera aceptación determinista y verificación independiente. Esto no modifica Skills ni entrena modelos.
 
 Consulta [el flujo de composición y sus límites](docs/SYSTEM_COMPOSITION_AND_RUNTIME_INTEGRATION.md). La composición no provisiona modelos, autenticadores de fuentes, servicios de confianza persistentes ni activa Equipo A.
+
+### Prueba de cancelación con Ollama real
+
+Existe una prueba de integración opcional que utiliza un servidor y un modelo Ollama reales. Comprueba el descarte de respuestas tardías después de cancelar una ejecución y la liquidación del presupuesto.
+
+No forma parte de la suite rápida de CI porque requiere Ollama y un modelo instalado. Consulta [la documentación de la prueba](docs/OLLAMA_CANCELLATION_INTEGRATION.md) para conocer los requisitos y el procedimiento de ejecución.
+
+Esta prueba no demuestra la interrupción física de una inferencia que ya ha comenzado en Ollama.
+
+### Validación local secuencial
+
+Para ejecutar automáticamente las pruebas por etapas, deteniéndose ante el primer fallo o resultado inconcluso:
+
+```bash
+bash scripts/run_local_validation.sh
+```
+
+El ejecutor comprueba primero la integración con Ollama real, después las regresiones específicas de presupuesto/cancelación/executor y finalmente la suite completa. Registra la salida y los resultados en `/tmp/cyber-ia2-validation/` (o en `CYBER_IA2_LOG_DIR` si se configura). El modelo predeterminado es `qwen3.5:4b-q4_K_M`; puede cambiarse con `OLLAMA_TEST_MODEL`.
