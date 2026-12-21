@@ -1,4 +1,5 @@
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -149,7 +150,7 @@ class CapabilityAcquisitionTests(unittest.TestCase):
         }
         class PlannerGateway:
             def generate(self, messages, *, tools=None, options=None):
-                return ModelResponse(content=__import__("json").dumps(plan))
+                return ModelResponse(content=json.dumps(plan))
 
         catalog = {"linux.audit": catalog_entry()}
         handler = create_capability_gap_handler(
