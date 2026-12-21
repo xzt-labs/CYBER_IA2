@@ -87,10 +87,10 @@ La captura requiere pulsar el icono de la extensión y luego **Capturar y enviar
 
 El endpoint `POST /api/capture` exige simultáneamente:
 - `Origin` exacto `chrome-extension://<extension-id>`.
-- `X-CYBER-Extension-ID` coincidente.
-- Token `Bearer` local configurado en el backend.
-- URL de origen bajo `https://chatgpt.com/`.
-- JSON con esquema exacto y límite de 20.000 caracteres.
+- ID de extensión incluido en el cuerpo y coincidente con el configurado.
+- Token local incluido en el cuerpo y comparado en tiempo constante.
+- URL de origen HTTPS cuyo hostname debe ser exactamente `chatgpt.com`.
+- JSON enviado como `text/plain` para evitar una solicitud preliminar por encabezados personalizados; esquema exacto y límite de 20.000 caracteres.
 
 La captura se mantiene solo en memoria del proceso. La interfaz local permite cargarla, revisarla y añadirla manualmente al objetivo. **No se ejecuta automáticamente** y el texto capturado se enmarca como contenido no confiable. La acción posterior «Ejecutar en CYBER» es independiente y puede consumir créditos API; no la uses en esta fase de captura.
 
