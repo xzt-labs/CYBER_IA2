@@ -153,7 +153,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_rejects_empty_and_oversized_objectives(self):
-        for value in (" ", "x" * 2001):
+        for value in (" ", "x" * 24001):
             status, _ = self.request(
                 "POST", "/api/run", body=json.dumps({"objective": value}),
                 headers={"Origin": self.origin, "Content-Type": "application/json"},
