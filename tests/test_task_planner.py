@@ -162,6 +162,95 @@ class TaskPlannerTests(unittest.TestCase):
             planner.to_task_steps(checked)
 
 
+    def test_capability_gap_handler_receives_read_only_assessment_and_plan_stays_blocked(self):
+        plan = sample_plan()
+        catalog = {
+            "read_files": {
+                "id": "read_files",
+                "description": "Read files through the registered workspace reader.",
+                "required_tools": ["workspace.read_text"],
+                "required_skills": [],
+                "lifecycle": "approved",
+                "validation": {},
+                "provenance": {"source": "test-fixture"},
+            }
+        }
+        calls = []
+        def handler(assessment, **context):
+            calls.append((assessment, context))
+            return {
+                "status": "candidates_quarantined",
+                "plan_unblocked": False,
+                "activation_performed": False,
+                "tool_registration_performed": False,
+                "permissions_granted": False,
+            }
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            capability_catalog=catalog,
+            capability_gap_handler=handler,
+        )
+        with self.assertRaisesRegex(TaskPlanningError, "plan remains blocked"):
+            planner.create_plan(plan["objective"])
+        self.assertEqual(len(calls), 1)
+        assessment, context = calls[0]
+        self.assertEqual(assessment["missing"][0]["id"], "read_files")
+        self.assertEqual(context["step_id"], "inspect")
+        self.assertEqual(context["agent_role"], "workspace_executor")
+        self.assertEqual(context["available_tools"], ("workspace.read_text",))
+
+    def test_capability_gap_handler_failure_fails_closed(self):
+        plan = sample_plan()
+        catalog = {
+            "read_files": {
+                "id": "read_files",
+                "description": "Read files through the registered workspace reader.",
+                "required_tools": ["workspace.read_text"],
+                "required_skills": [],
+                "lifecycle": "approved",
+                "validation": {},
+                "provenance": {},
+            }
+        }
+        def handler(assessment, **context):
+            raise RuntimeError("quarantine unavailable")
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            capability_catalog=catalog,
+            capability_gap_handler=handler,
+        )
+        with self.assertRaisesRegex(TaskPlanningError, "handling failed closed"):
+            planner.create_plan(plan["objective"])
+
+    def test_capability_gap_handler_cannot_claim_activation_or_unblock(self):
+        plan = sample_plan()
+        catalog = {
+            "read_files": {
+                "id": "read_files",
+                "description": "Read files through the registered workspace reader.",
+                "required_tools": ["workspace.read_text"],
+                "required_skills": [],
+                "lifecycle": "approved",
+                "validation": {},
+                "provenance": {},
+            }
+        }
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            capability_catalog=catalog,
+            capability_gap_handler=lambda assessment, **context: {
+                "plan_unblocked": True,
+                "activation_performed": False,
+                "tool_registration_performed": False,
+                "permissions_granted": False,
+            },
+        )
+        with self.assertRaisesRegex(TaskPlanningError, "non-activation contract"):
+            planner.create_plan(plan["objective"])
+
     def test_capability_inventory_rejects_unknown_capability(self):
         plan = sample_plan()
         planner = TaskPlanner(
