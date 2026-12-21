@@ -34,6 +34,24 @@ class WorkspaceToolsTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.runtime.invoke("builder", "workspace.read_text", {"path": "../outside.txt"})
 
+    def test_rejects_file_symlinks_inside_workspace(self):
+        outside = Path(self.temp.name) / "outside.txt"
+        outside.write_text("must not be read", encoding="utf-8")
+        link = self.root / "linked.txt"
+        link.symlink_to(outside)
+        with self.assertRaises(Exception):
+            self.runtime.invoke("builder", "workspace.read_text", {"path": "linked.txt"})
+
+    def test_rejects_symlinked_directory_components(self):
+        outside = Path(self.temp.name) / "outside-dir"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("must not be read", encoding="utf-8")
+        (self.root / "linked-dir").symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(Exception):
+            self.runtime.invoke(
+                "builder", "workspace.read_text", {"path": "linked-dir/secret.txt"}
+            )
+
     def test_git_tools_are_read_only(self):
         status = self.runtime.invoke("builder", "git.status", {})
         self.assertIsInstance(status["status"], str)
