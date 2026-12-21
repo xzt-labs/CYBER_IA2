@@ -49,6 +49,7 @@ class OpenAIGatewayTests(unittest.TestCase):
         self.assertEqual(response.raw_metadata["total_tokens"], 17)
         self.assertEqual(captured["url"], "https://api.openai.com/v1/responses")
         self.assertEqual(captured["body"]["store"], False)
+        self.assertEqual(captured["body"]["max_output_tokens"], 1200)
         self.assertEqual(captured["body"]["input"][0]["role"], "developer")
         self.assertEqual(captured["timeout"], 30)
         self.assertIn("Bearer test-secret", captured["headers"]["Authorization"])
@@ -208,6 +209,13 @@ class OpenAIGatewayTests(unittest.TestCase):
             OpenAIGateway("gpt-test", api_key="", opener=lambda *a, **k: None)
         with self.assertRaises(ValueError):
             OpenAIGateway("gpt-test", api_key="secret", base_url="http://localhost")
+
+    def test_validates_output_token_budget(self):
+        for value in (0, -1, 8193, True, 1.5):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    OpenAIGateway("gpt-test", api_key="secret",
+                                  max_output_tokens=value, opener=lambda *a, **k: None)
 
     def test_uses_shorter_call_timeout(self):
         observed = []
