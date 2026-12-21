@@ -117,7 +117,11 @@ def main():
             thread.join()
             print("INCONCLUSO: Ollama terminó o falló sin emitir contenido observable.", flush=True)
             return 2
-        print("INCONCLUSO: no llegó el primer token dentro de 180 segundos.", flush=True)
+        print("INCONCLUSO: no llegó el primer token dentro de 180 segundos; se solicita cancelación para liberar el ejecutor.", flush=True)
+        cancelled.set()
+        thread.join(240)
+        if thread.is_alive():
+            raise RuntimeError("El ejecutor no terminó después de cancelar la espera sin primer token.")
         return 2
 
     print("Primer token real recibido; esperando una ventana breve para cancelar durante el stream.", flush=True)
