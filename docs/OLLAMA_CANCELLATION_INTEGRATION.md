@@ -24,15 +24,25 @@ Para otro servidor:
 OLLAMA_BASE_URL=http://127.0.0.1:11434 OLLAMA_TEST_MODEL=qwen3.5:4b-q4_K_M python3 -u tests/integration/test_ollama_cancellation.py
 ```
 
-## Qué comprueba
+## Evidencia exigida
 
-- Que la petición llegue al proveedor.
-- Que la cancelación se active mientras la inferencia está en curso.
-- Que la respuesta llegue después de activar la cancelación.
-- Que el executor devuelva blocked / execution_cancelled.
-- Que no acepte una salida del modelo.
-- Que contabilice el turno y no ejecute herramientas.
-- Que no queden reservas pendientes.
+La prueba usa el modo streaming de Ollama únicamente para esta observación.
+El gateway notifica al test cuando recibe el primer fragmento con contenido
+generado no vacío. La cancelación se activa después de ese evento, no cuando
+el hilo entra en el método del gateway.
+
+Para aprobar, además se exige que:
+
+- El primer fragmento de contenido se reciba antes de activar la cancelación.
+- El stream termine normalmente y la respuesta completa llegue después de
+  activar la cancelación.
+- El executor devuelva `blocked / execution_cancelled` y no acepte salida.
+- Se contabilice el turno, no se ejecuten herramientas y no queden reservas
+  pendientes.
+
+Si el modelo termina antes de que pueda activarse la cancelación, si no llega
+contenido observable o si no puede establecerse el orden temporal, el resultado
+es `INCONCLUSO` (código 2), nunca `PASS`.
 
 ## Limitación importante
 
@@ -42,4 +52,5 @@ liquida el presupuesto correctamente después de la cancelación.
 
 La prueba es de integración y requiere un servidor y modelo reales.
 No debe incluirse en la suite rápida de CI como si fuera una prueba
-determinista.
+determinista. El modo normal del gateway sigue usando respuestas no streaming;
+el streaming se activa solo al proporcionar el callback de observación.
