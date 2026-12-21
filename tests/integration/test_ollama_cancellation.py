@@ -107,7 +107,7 @@ def main():
 
     print("PRUEBA DE INTEGRACION OLLAMA", flush=True)
     print("MODELO:", MODEL, flush=True)
-    print("Esperando el primer fragmento de contenido generado por Ollama...", flush=True)
+    print("Esperando el primer fragmento de actividad generativa (thinking o content) de Ollama...", flush=True)
 
     thread = threading.Thread(target=worker, name="ollama-cancellation-integration")
     thread.start()
@@ -124,7 +124,7 @@ def main():
             raise RuntimeError("El ejecutor no terminó después de cancelar la espera sin primer token.")
         return 2
 
-    print("Primer token real recibido; esperando una ventana breve para cancelar durante el stream.", flush=True)
+    print("Primer fragmento generativo real recibido; esperando una ventana breve para cancelar durante el stream.", flush=True)
     time.sleep(0.15)
 
     if returned.is_set():
