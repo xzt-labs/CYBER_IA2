@@ -1,0 +1,157 @@
+import http.client
+import json
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from model_gateway import ModelResponse, ToolCall
+from web_app import create_server
+
+
+class FakeGateway:
+    provider = "fake-openai"
+    model = "gpt-test"
+
+    def __init__(self, model):
+        self.model = model
+        self.turn = 0
+
+    def generate(self, messages, *, tools=None, options=None):
+        self.turn += 1
+        if self.turn == 1:
+            return ModelResponse(
+                tool_calls=(ToolCall("call-1", "workspace.list_files", {"path": "."}),),
+                provider=self.provider, model=self.model,
+            )
+        self.assert_tool_result(messages)
+        return ModelResponse(
+            content="CYBER consultó el workspace mediante una herramienta de solo lectura.",
+            provider=self.provider, model=self.model,
+        )
+
+    @staticmethod
+    def assert_tool_result(messages):
+        tool_messages = [message for message in messages if message.get("role") == "tool"]
+        if not tool_messages or '"entries"' not in tool_messages[0].get("content", ""):
+            raise AssertionError("The workspace tool result was not returned to the model.")
+
+
+class ChromeBridgeWebTests(unittest.TestCase):
+    def setUp(self):
+        self.previous_key = os.environ.get("OPENAI_API_KEY")
+        self.previous_model = os.environ.get("OPENAI_MODEL")
+        os.environ["OPENAI_API_KEY"] = "test-key-not-for-output"
+        os.environ["OPENAI_MODEL"] = "gpt-test"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.workspace = Path(self.tmp.name) / "workspace"
+        self.workspace.mkdir()
+        (self.workspace / "note.txt").write_text("read-only fixture", encoding="utf-8")
+        self.ledger_path = Path(self.tmp.name) / "ledger.sqlite3"
+        self.server = create_server(
+            self.workspace, port=0, gateway_factory=FakeGateway,
+            ledger_path=self.ledger_path,
+        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_port
+        self.origin = f"http://127.0.0.1:{self.port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.tmp.cleanup()
+        if self.previous_key is None:
+            os.environ.pop("OPENAI_API_KEY", None)
+        else:
+            os.environ["OPENAI_API_KEY"] = self.previous_key
+        if self.previous_model is None:
+            os.environ.pop("OPENAI_MODEL", None)
+        else:
+            os.environ["OPENAI_MODEL"] = self.previous_model
+
+    def request(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection.request(method, path, body=body, headers=headers or {})
+        response = connection.getresponse()
+        data = response.read()
+        status = response.status
+        connection.close()
+        return status, data
+
+    def test_serves_local_ui_with_security_headers(self):
+        status, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn(b"GPT conectado a CYBER", body)
+        status, _ = self.request("GET", "/app.js")
+        self.assertEqual(status, 200)
+
+    def test_status_reports_configuration_without_disclosing_key(self):
+        status, body = self.request("GET", "/api/status")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertTrue(data["ready"])
+        self.assertTrue(data["api_key_configured"])
+        self.assertNotIn(b"test-key-not-for-output", body)
+
+    def test_same_origin_task_executes_real_read_only_workspace_tool(self):
+        status, body = self.request(
+            "POST", "/api/run",
+            body=json.dumps({"objective": "List the workspace files."}),
+            headers={
+                "Origin": self.origin,
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(status, 200, body.decode())
+        result = json.loads(body)["result"]
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("consultó el workspace", result["output"])
+        self.assertTrue(any(
+            item.get("type") == "tool_invocation"
+            and item.get("tool") == "workspace.list_files"
+            and item.get("success") is True
+            for item in result["evidence_refs"]
+        ))
+
+    def test_rejects_cross_origin_post(self):
+        status, body = self.request(
+            "POST", "/api/run",
+            body=json.dumps({"objective": "List files"}),
+            headers={
+                "Origin": "http://attacker.invalid",
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(status, 403)
+        self.assertIn(b"Same-origin", body)
+
+    def test_rejects_invalid_content_type_and_payload(self):
+        status, _ = self.request(
+            "POST", "/api/run", body="{}",
+            headers={"Origin": self.origin, "Content-Type": "text/plain"},
+        )
+        self.assertEqual(status, 415)
+        status, _ = self.request(
+            "POST", "/api/run", body=json.dumps({"objective": "x", "extra": True}),
+            headers={"Origin": self.origin, "Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 400)
+
+    def test_rejects_empty_and_oversized_objectives(self):
+        for value in (" ", "x" * 2001):
+            status, _ = self.request(
+                "POST", "/api/run", body=json.dumps({"objective": value}),
+                headers={"Origin": self.origin, "Content-Type": "application/json"},
+            )
+            self.assertEqual(status, 400)
+
+    def test_refuses_non_loopback_bind(self):
+        with self.assertRaises(ValueError):
+            create_server(self.workspace, host="0.0.0.0", port=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
