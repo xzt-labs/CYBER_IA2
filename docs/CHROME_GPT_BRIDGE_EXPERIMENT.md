@@ -106,10 +106,10 @@ La captura se mantiene solo en memoria del proceso. La interfaz local permite ca
 cd /home/xero/Documents/Codex/ia_workspace/CYBER_IA2-chrome-gpt-experiment || exit 1
 export CYBER_CHROME_EXTENSION_ID="PEGA_AQUI_EL_ID_DE_CHROME"
 export CYBER_CHROME_EXTENSION_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-printf 'Token local (pégalo en el popup de la extensión): %s\\n' "$CYBER_CHROME_EXTENSION_TOKEN"
+printf 'Token local (pégalo en el popup de la extensión): %s\n' "$CYBER_CHROME_EXTENSION_TOKEN"
 install -d -m 700 "$HOME/.local/state/cyber_ia2/chrome-gpt-experiment"
-env -u OPENAI_API_KEY -u OPENAI_MODEL \\
-  CYBER_AI_LEDGER_PATH="$HOME/.local/state/cyber_ia2/chrome-gpt-experiment/ledger.sqlite3" \\
+env -u OPENAI_API_KEY -u OPENAI_MODEL \
+  CYBER_AI_LEDGER_PATH="$HOME/.local/state/cyber_ia2/chrome-gpt-experiment/ledger.sqlite3" \
   python3 web_app.py --workspace "$PWD"
 ```
 
