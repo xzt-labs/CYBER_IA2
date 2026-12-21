@@ -36,8 +36,8 @@ class OpenAIGateway:
     ):
         if not isinstance(model, str) or not model.strip():
             raise ValueError("An OpenAI model name is required.")
-        if not isinstance(base_url, str) or not base_url.startswith("https://"):
-            raise ValueError("base_url must use HTTPS.")
+        if base_url != "https://api.openai.com/v1":
+            raise ValueError("The OpenAI API endpoint is fixed; custom base URLs are not permitted.")
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
                 or not math.isfinite(timeout) or timeout <= 0):
             raise ValueError("timeout must be a positive finite number.")
@@ -45,8 +45,8 @@ class OpenAIGateway:
         if not isinstance(key, str) or not key.strip():
             raise ValueError("OPENAI_API_KEY is not configured.")
         self.model = model.strip()
-        self.api_key = key.strip()
-        self.base_url = base_url.rstrip("/")
+        self._api_key = key.strip()
+        self.base_url = "https://api.openai.com/v1"
         if (isinstance(max_output_tokens, bool) or not isinstance(max_output_tokens, int)
                 or max_output_tokens < 1 or max_output_tokens > 8192):
             raise ValueError("max_output_tokens must be an integer from 1 to 8192.")
@@ -104,12 +104,16 @@ class OpenAIGateway:
             if unknown:
                 raise ValueError("Unsupported OpenAI options: " + ", ".join(sorted(unknown)))
             payload.update(copy.deepcopy(options))
+            output_limit = payload.get("max_output_tokens")
+            if (isinstance(output_limit, bool) or not isinstance(output_limit, int)
+                    or output_limit < 1 or output_limit > 8192):
+                raise ValueError("max_output_tokens must be an integer from 1 to 8192.")
 
         request = urllib.request.Request(
             self.base_url + "/responses",
             data=json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"),
             headers={
-                "Authorization": "Bearer " + self.api_key,
+                "Authorization": "Bearer " + self._api_key,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
