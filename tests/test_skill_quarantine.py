@@ -141,7 +141,8 @@ class SkillQuarantineTests(unittest.TestCase):
     def test_list_filter(self):
         self.propose()
         self.assertEqual(len(self.store.list_candidates(states=["proposed"])), 1)
-        self.assertEqual(self.store.list_candidates(states=["active"]), [])
+        with self.assertRaisesRegex(SkillQuarantineError, "Unsupported lifecycle filter"):
+            self.store.list_candidates(states=["active"])
 
     def test_unknown_candidate_rejected(self):
         with self.assertRaisesRegex(SkillQuarantineError, "Unknown candidate"):
