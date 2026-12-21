@@ -8,12 +8,15 @@ from ollama_gateway import ModelGatewayError, OllamaGateway
 class FakeResponse:
     def __init__(self, payload):
         self.payload = payload
+        self.stream = io.BytesIO(payload)
     def __enter__(self):
         return self
     def __exit__(self, *args):
         return False
     def read(self, size=-1):
         return self.payload[:size]
+    def readline(self, size=-1):
+        return self.stream.readline(size)
 
 
 class OllamaGatewayTests(unittest.TestCase):
@@ -37,6 +40,38 @@ class OllamaGatewayTests(unittest.TestCase):
         self.assertEqual(captured["url"], "http://127.0.0.1:11434/api/chat")
         self.assertEqual(captured["body"]["model"], "qwen3.5:9b")
         self.assertFalse(captured["body"]["stream"])
+
+    def test_stream_observer_fires_on_first_non_empty_token(self):
+        captured = {}
+        observed = []
+        chunks = [
+            {"message": {"content": ""}, "done": False},
+            {"message": {"content": "first"}, "done": False},
+            {"message": {"content": " second"}, "done": False},
+            {"message": {"content": ""}, "done": True, "eval_count": 2},
+        ]
+        def opener(request, timeout):
+            captured["body"] = json.loads(request.data)
+            return FakeResponse(b"".join(
+                (json.dumps(chunk) + "\n").encode() for chunk in chunks
+            ))
+        response = OllamaGateway("fixture", opener=opener).generate_with_timeout(
+            [{"role": "user", "content": "test"}], timeout_seconds=5,
+            on_first_token=lambda: observed.append("token"),
+        )
+        self.assertTrue(captured["body"]["stream"])
+        self.assertEqual(observed, ["token"])
+        self.assertEqual(response.content, "first second")
+        self.assertEqual(response.raw_metadata["eval_count"], 2)
+
+    def test_stream_without_generated_content_is_rejected(self):
+        payload = (json.dumps({"message": {"content": ""}, "done": True}) + "\n").encode()
+        gateway = OllamaGateway("fixture", opener=lambda *a, **k: FakeResponse(payload))
+        with self.assertRaises(ModelGatewayError):
+            gateway.generate_with_timeout(
+                [{"role": "user", "content": "test"}], timeout_seconds=5,
+                on_first_token=lambda: None,
+            )
 
     def test_rejects_malformed_response(self):
         gateway = OllamaGateway("model", opener=lambda *a, **k: FakeResponse(b"{}"))
