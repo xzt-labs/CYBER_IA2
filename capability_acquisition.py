@@ -184,11 +184,15 @@ def create_capability_gap_handler(
             raise CapabilityAcquisitionError("agent_role must be non-empty text.")
         if isinstance(available_tools, (str, bytes)):
             raise CapabilityAcquisitionError("available_tools must be an iterable of tool names.")
+        try:
+            role_tools = tuple(available_tools)
+        except TypeError as error:
+            raise CapabilityAcquisitionError("available_tools must be iterable.") from error
         capability_ids = [
             item.get("id") for item in assessment.get("missing", [])
             if isinstance(item, dict) and isinstance(item.get("id"), str)
         ]
-        tool_allowlists = {identifier: tuple(available_tools) for identifier in capability_ids}
+        tool_allowlists = {identifier: role_tools for identifier in capability_ids}
         result = acquire_missing_skills(
             assessment, capability_catalog=catalog, candidate_specs=candidate_specs,
             provenance_by_skill=provenance_by_skill,
