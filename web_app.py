@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import hmac
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,8 @@ READ_ONLY_TOOLS = (
 )
 MAX_BODY_BYTES = 8192
 MAX_OBJECTIVE_CHARS = 2000
+MAX_CAPTURE_BYTES = 32_768
+MAX_CAPTURE_CHARS = 20_000
 DEFAULT_PORT = 8765
 
 
@@ -108,6 +111,8 @@ def create_server(
         raise ValueError("workspace must be an existing directory.")
     static_root = Path(__file__).with_name("static").resolve(strict=True)
     run_lock = threading.Lock()
+    capture_lock = threading.Lock()
+    latest_capture: dict | None = None
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "CYBERChromeBridge/0.1"
@@ -144,6 +149,11 @@ def create_server(
             if not self._local_request():
                 return
             route_path = urlsplit(self.path).path
+            if route_path == "/api/capture/latest":
+                with capture_lock:
+                    capture = dict(latest_capture) if latest_capture else None
+                self._send_json(200, {"capture": capture})
+                return
             if route_path == "/api/status":
                 self._send_json(200, {
                     "ready": bool(
@@ -173,14 +183,30 @@ def create_server(
         def do_POST(self):
             if not self._local_request():
                 return
-            expected_origin = f"http://127.0.0.1:{self.server.server_port}"
-            if self.headers.get("Origin") != expected_origin:
-                self._send_json(403, {"error": "Same-origin requests only."})
-                return
             route_path = urlsplit(self.path).path
-            if route_path != "/api/run":
+            if route_path not in {"/api/run", "/api/capture"}:
                 self._send_json(404, {"error": "Not found."})
                 return
+
+            if route_path == "/api/capture":
+                extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID", "").strip()
+                expected_origin = f"chrome-extension://{extension_id}" if extension_id else ""
+                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
+                supplied_token = self.headers.get("Authorization", "")
+                if (not extension_id or not expected_token
+                        or self.headers.get("Origin") != expected_origin
+                        or self.headers.get("X-CYBER-Extension-ID") != extension_id
+                        or not hmac.compare_digest(supplied_token, f"Bearer {expected_token}")):
+                    self._send_json(403, {"error": "Extension authentication failed."})
+                    return
+                max_bytes = MAX_CAPTURE_BYTES
+            else:
+                expected_origin = f"http://127.0.0.1:{self.server.server_port}"
+                if self.headers.get("Origin") != expected_origin:
+                    self._send_json(403, {"error": "Same-origin requests only."})
+                    return
+                max_bytes = MAX_BODY_BYTES
+
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json":
                 self._send_json(415, {"error": "Content-Type must be application/json."})
@@ -190,13 +216,37 @@ def create_server(
             except ValueError:
                 self._send_json(400, {"error": "Invalid Content-Length."})
                 return
-            if length < 1 or length > MAX_BODY_BYTES:
+            if length < 1 or length > max_bytes:
                 self._send_json(413, {"error": "Request body is empty or too large."})
                 return
             try:
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 self._send_json(400, {"error": "Invalid JSON body."})
+                return
+
+            if route_path == "/api/capture":
+                if (not isinstance(payload, dict) or set(payload) != {"text", "title", "url"}
+                        or not all(isinstance(payload.get(key), str) for key in ("text", "title", "url"))):
+                    self._send_json(400, {"error": "Expected text, title and url strings."})
+                    return
+                captured_text = payload["text"].strip()
+                title = payload["title"].strip()[:200]
+                source_url = payload["url"].strip()
+                if (not captured_text or len(captured_text) > MAX_CAPTURE_CHARS
+                        or not source_url.startswith("https://chatgpt.com/")):
+                    self._send_json(400, {"error": "Capture content or source URL is invalid."})
+                    return
+                with capture_lock:
+                    latest_capture = {
+                        "text": captured_text,
+                        "title": title,
+                        "url": source_url,
+                        "received_at": __import__("datetime").datetime.now(
+                            __import__("datetime").timezone.utc
+                        ).isoformat(),
+                    }
+                self._send_json(200, {"accepted": True, "characters": len(captured_text)})
                 return
             if (not isinstance(payload, dict) or set(payload) != {"objective"}
                     or not isinstance(payload.get("objective"), str)):
