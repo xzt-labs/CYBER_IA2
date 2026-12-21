@@ -202,6 +202,24 @@ class ChromeBridgeWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
 
+    def test_extension_capture_rejects_wrong_token_for_valid_origin(self):
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        status, _ = self.request(
+            "POST", "/api/capture",
+            body=json.dumps({
+                "text": "No debe aceptarse.",
+                "title": "ChatGPT",
+                "url": "https://chatgpt.com/",
+                "extension_id": "test-extension-id",
+                "token": "incorrect-token",
+            }),
+            headers=headers,
+        )
+        self.assertEqual(status, 403)
+
     def test_extension_capture_rejects_non_chatgpt_source(self):
         headers = {
             "Origin": "chrome-extension://test-extension-id",
