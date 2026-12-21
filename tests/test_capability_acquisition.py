@@ -138,7 +138,7 @@ class CapabilityAcquisitionTests(unittest.TestCase):
     def test_candidate_key_must_match_skill_id(self):
         spec = skill_spec()
         spec["id"] = "OTHER_SKILL"
-        with self.assertRaisesRegex(CapabilityAcquisitionError, "rejected"):
+        with self.assertRaisesRegex(CapabilityAcquisitionError, "mapping key"):
             self.acquire({
                 "available": [],
                 "missing": [{"id": "linux.audit", "reason": "capability_not_active"}],
