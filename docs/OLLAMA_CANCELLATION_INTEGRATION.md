@@ -27,13 +27,14 @@ OLLAMA_BASE_URL=http://127.0.0.1:11434 OLLAMA_TEST_MODEL=qwen3.5:4b-q4_K_M pytho
 ## Evidencia exigida
 
 La prueba usa el modo streaming de Ollama únicamente para esta observación.
-El gateway notifica al test cuando recibe el primer fragmento con contenido
-generado no vacío. La cancelación se activa después de ese evento, no cuando
+El gateway notifica al test cuando recibe el primer fragmento no vacío de message.thinking o message.content.
+El razonamiento solo sirve como señal de actividad: nunca se copia a la
+respuesta final ni se acepta como contenido del usuario. La cancelación se activa después de ese evento, no cuando
 el hilo entra en el método del gateway.
 
 Para aprobar, además se exige que:
 
-- El primer fragmento de contenido se reciba antes de activar la cancelación.
+- El primer fragmento de actividad generativa (thinking o content) se reciba antes de activar la cancelación.
 - El stream termine normalmente y la respuesta completa llegue después de
   activar la cancelación.
 - El executor devuelva `blocked / execution_cancelled` y no acepte salida.
@@ -41,7 +42,7 @@ Para aprobar, además se exige que:
   pendientes.
 
 Si el modelo termina antes de que pueda activarse la cancelación, si no llega
-contenido observable o si no puede establecerse el orden temporal, el resultado
+actividad generativa observable o si no puede establecerse el orden temporal, el resultado
 es `INCONCLUSO` (código 2), nunca `PASS`.
 
 ## Limitación importante
