@@ -47,6 +47,22 @@ class SystemCompositionTests(unittest.TestCase):
         self.assertTrue(callable(controller.executor.execute))
         self.assertIs(controller.evidence_verifier.__class__, FakeVerifier)
 
+    def test_composition_passes_capability_gap_handler_to_planner(self):
+        handler = lambda assessment, **context: {
+            "plan_unblocked": False,
+            "activation_performed": False,
+            "tool_registration_performed": False,
+            "permissions_granted": False,
+        }
+        controller = build_autonomous_controller(
+            planner_gateway=FakeGateway(),
+            executors_by_role={"executor": FakeExecutor()},
+            evidence_verifier=FakeVerifier(),
+            investigator=lambda data: {"findings": ["cold fixture"]},
+            capability_gap_handler=handler,
+        )
+        self.assertIs(controller.planner.capability_gap_handler, handler)
+
     def test_composition_does_not_fallback_for_unconfigured_role(self):
         controller = build_autonomous_controller(
             planner_gateway=FakeGateway(),
