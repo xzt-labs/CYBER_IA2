@@ -77,7 +77,7 @@ def _validate_source_url(source_url: Any, allowed_hosts: Iterable[str]) -> str:
     return value
 
 
-def _fetch_https_json(source_url: str, *, max_bytes: int, timeout_seconds: float) -> bytes:
+def _fetch_https_source(source_url: str, *, max_bytes: int, timeout_seconds: float) -> bytes:
     """Fetch one HTTPS response; environment proxies and redirects are disabled."""
     request = urllib.request.Request(
         source_url,
@@ -152,6 +152,7 @@ def acquire_external_skill_candidate(
     actor: str = "external-skill-acquisition",
     max_bytes: int = _DEFAULT_MAX_BYTES,
     timeout_seconds: float = 10.0,
+    candidate_parser=None,
 ) -> dict[str, Any]:
     """Download a bounded JSON Skill spec and store it as acquired, never active.
 
@@ -180,37 +181,46 @@ def acquire_external_skill_candidate(
     if not isinstance(actor, str) or not actor.strip() or len(actor) > 128:
         raise ExternalSkillAcquisitionError("actor must be non-empty text of at most 128 characters.")
 
-    raw = _fetch_https_json(url, max_bytes=max_bytes, timeout_seconds=float(timeout_seconds))
+    raw = _fetch_https_source(url, max_bytes=max_bytes, timeout_seconds=float(timeout_seconds))
     if not isinstance(raw, bytes) or not raw or len(raw) > max_bytes:
         raise ExternalSkillAcquisitionError("Fetcher returned an empty or oversized byte payload.")
-    try:
-        candidate = json.loads(
-            raw.decode("utf-8", errors="strict"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_json_constant,
-        )
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-        raise ExternalSkillAcquisitionError("External source is not strict UTF-8 JSON.") from error
+    if candidate_parser is None:
+        try:
+            candidate = json.loads(
+                raw.decode("utf-8", errors="strict"),
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_json_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            raise ExternalSkillAcquisitionError("External source is not strict UTF-8 JSON.") from error
+    else:
+        if not callable(candidate_parser):
+            raise ExternalSkillAcquisitionError("candidate_parser must be trusted callable code.")
+        try:
+            # This is locally supplied adapter code; downloaded bytes remain data.
+            candidate = candidate_parser(raw)
+        except Exception as error:
+            raise ExternalSkillAcquisitionError("Trusted source adapter rejected the external content.") from error
     if not isinstance(candidate, dict):
-        raise ExternalSkillAcquisitionError("External JSON candidate must be one object.")
+        raise ExternalSkillAcquisitionError("External source adapter must return one Skill object.")
 
     digest = hashlib.sha256(raw).hexdigest()
     provenance = {
-        "source_type": "https_json",
+        "source_type": "https_source",
         "source_ref": url,
-        "acquisition_method": "bounded_https_json",
+        "acquisition_method": "bounded_https_source",
         "source_sha256": digest,
     }
     try:
         checked = validate_skill_spec(candidate, available_tools=tools)
-        proposed = store.propose(
+        store.propose(
             checked, provenance, available_tools=tools, actor=actor.strip()
         )
         acquired = store.transition(
             checked["id"], checked["version"], "acquired",
             actor=actor.strip(),
             evidence={
-                "acquisition_method": "bounded_https_json",
+                "acquisition_method": "bounded_https_source",
                 "source_sha256": digest,
             },
         )
