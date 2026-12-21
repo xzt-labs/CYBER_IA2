@@ -193,13 +193,8 @@ def create_server(
             if route_path == "/api/capture":
                 extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID", "").strip()
                 expected_origin = f"chrome-extension://{extension_id}" if extension_id else ""
-                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
-                supplied_token = self.headers.get("Authorization", "")
-                if (not extension_id or not expected_token
-                        or self.headers.get("Origin") != expected_origin
-                        or self.headers.get("X-CYBER-Extension-ID") != extension_id
-                        or not hmac.compare_digest(supplied_token, f"Bearer {expected_token}")):
-                    self._send_json(403, {"error": "Extension authentication failed."})
+                if (not extension_id or self.headers.get("Origin") != expected_origin):
+                    self._send_json(403, {"error": "Extension origin rejected."})
                     return
                 max_bytes = MAX_CAPTURE_BYTES
             else:
@@ -210,8 +205,9 @@ def create_server(
                 max_bytes = MAX_BODY_BYTES
 
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-            if content_type != "application/json":
-                self._send_json(415, {"error": "Content-Type must be application/json."})
+            expected_content_type = "text/plain" if route_path == "/api/capture" else "application/json"
+            if content_type != expected_content_type:
+                self._send_json(415, {"error": f"Content-Type must be {expected_content_type}."})
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -228,15 +224,27 @@ def create_server(
                 return
 
             if route_path == "/api/capture":
-                if (not isinstance(payload, dict) or set(payload) != {"text", "title", "url"}
-                        or not all(isinstance(payload.get(key), str) for key in ("text", "title", "url"))):
-                    self._send_json(400, {"error": "Expected text, title and url strings."})
+                if (not isinstance(payload, dict)
+                        or set(payload) != {"text", "title", "url", "extension_id", "token"}
+                        or not all(isinstance(payload.get(key), str)
+                                   for key in ("text", "title", "url", "extension_id", "token"))):
+                    self._send_json(400, {"error": "Expected capture fields and local authentication strings."})
+                    return
+                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
+                supplied_token = payload["token"]
+                if (payload["extension_id"] != extension_id or not expected_token
+                        or not hmac.compare_digest(
+                            supplied_token.encode("utf-8"),
+                            expected_token.encode("utf-8"),
+                        )):
+                    self._send_json(403, {"error": "Extension authentication failed."})
                     return
                 captured_text = payload["text"].strip()
                 title = payload["title"].strip()[:200]
                 source_url = payload["url"].strip()
+                parsed_source = urlsplit(source_url)
                 if (not captured_text or len(captured_text) > MAX_CAPTURE_CHARS
-                        or not source_url.startswith("https://chatgpt.com/")):
+                        or parsed_source.scheme != "https" or parsed_source.hostname != "chatgpt.com"):
                     self._send_json(400, {"error": "Capture content or source URL is invalid."})
                     return
                 with capture_lock:
