@@ -13,11 +13,11 @@ captureButton.addEventListener("click", async () => {
   preview.value = "";
   sendButton.disabled = true;
   captureButton.disabled = true;
-  status.textContent = "Leyendo la última respuesta visible…";
+  status.textContent = "Preparando captura desde la pestaña activa…";
 
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (!tab || !tab.id || !tab.url) {
+    if (!tab || !Number.isInteger(tab.id) || !tab.url) {
       throw new Error("No se pudo identificar la pestaña activa.");
     }
 
@@ -26,7 +26,33 @@ captureButton.addEventListener("click", async () => {
       throw new Error("Abre una conversación en https://chatgpt.com/.");
     }
 
-    const captured = await chrome.tabs.sendMessage(tab.id, { type: "CYBER_CAPTURE_VISIBLE" });
+    // Do not depend on a manifest content script having been injected earlier.
+    // activeTab grants this only after the user opens the extension action.
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ["content_script.js"]
+      });
+    } catch (error) {
+      throw new Error(
+        "Chrome no pudo inyectar el lector en esta pestaña. Recarga la extensión y ChatGPT. Detalle: "
+        + (error?.message || "inyección rechazada")
+      );
+    }
+
+    let captured;
+    try {
+      captured = await chrome.tabs.sendMessage(
+        tab.id,
+        { type: "CYBER_CAPTURE_VISIBLE" }
+      );
+    } catch (error) {
+      throw new Error(
+        "El lector se inyectó, pero no respondió al mensaje. Cierra y vuelve a abrir el popup. Detalle: "
+        + (error?.message || "sin receptor")
+      );
+    }
+
     if (!captured || !captured.ok || !captured.capture) {
       throw new Error(captured?.error || "No se pudo capturar la respuesta.");
     }
