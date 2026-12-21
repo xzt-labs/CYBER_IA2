@@ -55,6 +55,8 @@ class OllamaGateway:
             raise ValueError("timeout_seconds must be a positive finite number.")
         if on_first_token is not None and not callable(on_first_token):
             raise ValueError("on_first_token must be callable.")
+        if on_chunk is not None and not callable(on_chunk):
+            raise ValueError("on_chunk must be callable.")
         effective_timeout = min(self.timeout, float(timeout_seconds))
         if not isinstance(messages, list) or not messages:
             raise ValueError("messages must be a non-empty list.")
@@ -111,7 +113,10 @@ class OllamaGateway:
                 content_parts.append(content)
             if (content or thinking) and not observed_fragment:
                 observed_fragment = True
-                on_first_token()
+                if on_first_token is not None:
+                    on_first_token()
+            if on_chunk is not None and (thinking or content):
+                on_chunk(thinking, content)
             chunk_calls = message.get("tool_calls", [])
             if chunk_calls:
                 tool_calls.extend(chunk_calls)
