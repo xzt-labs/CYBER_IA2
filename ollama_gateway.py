@@ -5,7 +5,7 @@ import json
 import math
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import Any, Callable
 
 from model_gateway import ModelResponse, ToolCall
 
@@ -41,15 +41,23 @@ class OllamaGateway:
     def generate_with_timeout(self, messages: list[dict[str, Any]], *,
                               tools: list[dict[str, Any]] | None = None,
                               options: dict[str, Any] | None = None,
-                              timeout_seconds: float) -> ModelResponse:
+                              timeout_seconds: float,
+                              on_first_token: Callable[[], None] | None = None) -> ModelResponse:
+        """Generate a response; optional observer fires on the first non-empty streamed token.
+
+        The observer enables integrations to synchronize against actual model output.
+        Normal callers retain the existing non-streaming request/response behavior.
+        """
         if (isinstance(timeout_seconds, bool)
                 or not isinstance(timeout_seconds, (int, float))
                 or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
             raise ValueError("timeout_seconds must be a positive finite number.")
+        if on_first_token is not None and not callable(on_first_token):
+            raise ValueError("on_first_token must be callable.")
         effective_timeout = min(self.timeout, float(timeout_seconds))
         if not isinstance(messages, list) or not messages:
             raise ValueError("messages must be a non-empty list.")
-        payload = {"model": self.model, "messages": messages, "stream": False}
+        payload = {"model": self.model, "messages": messages, "stream": on_first_token is not None}
         if tools:
             payload["tools"] = tools
         if options:
@@ -62,37 +70,82 @@ class OllamaGateway:
         )
         try:
             with self._opener(request, timeout=effective_timeout) as response:
-                body = response.read(8_000_001)
+                if on_first_token is None:
+                    body = response.read(8_000_001)
+                    if len(body) > 8_000_000:
+                        raise ModelGatewayError("Ollama response exceeds the 8 MB limit.")
+                    data = json.loads(body.decode("utf-8"))
+                    return self._normalize_response(data)
+                return self._read_stream(response, on_first_token)
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise ModelGatewayError(f"Ollama request failed: {type(error).__name__}") from error
-        if len(body) > 8_000_000:
-            raise ModelGatewayError("Ollama response exceeds the 8 MB limit.")
-        try:
-            data = json.loads(body.decode("utf-8"))
-            message = data["message"]
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ModelGatewayError("Ollama returned an invalid chat response.") from error
+
+    def _read_stream(self, response, on_first_token: Callable[[], None]) -> ModelResponse:
+        total_bytes = 0
+        content_parts = []
+        tool_calls = []
+        metadata = {}
+        observed_token = False
+        while True:
+            line = response.readline(8_000_001)
+            if not line:
+                break
+            total_bytes += len(line)
+            if total_bytes > 8_000_000:
+                raise ModelGatewayError("Ollama response exceeds the 8 MB limit.")
+            if not line.strip():
+                continue
+            chunk = json.loads(line.decode("utf-8"))
+            message = chunk.get("message", {})
             content = message.get("content", "")
             if not isinstance(content, str):
                 raise ValueError("content is not text")
-            calls = []
-            for index, item in enumerate(message.get("tool_calls", [])):
-                function = item["function"]
-                arguments = function.get("arguments", {})
-                if isinstance(arguments, str):
-                    arguments = json.loads(arguments)
-                if not isinstance(arguments, dict):
-                    raise ValueError("tool arguments are not an object")
-                calls.append(ToolCall(
-                    id=str(item.get("id", f"call-{index}")),
-                    name=function["name"],
-                    arguments=arguments,
-                ))
-            return ModelResponse(
-                content=content, tool_calls=tuple(calls), provider=self.provider,
-                model=self.model,
-                raw_metadata={k: data[k] for k in ("done", "total_duration", "eval_count", "prompt_eval_count") if k in data},
-            )
-        except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ModelGatewayError("Ollama returned an invalid chat response.") from error
+            if content:
+                content_parts.append(content)
+                if not observed_token:
+                    observed_token = True
+                    on_first_token()
+            chunk_calls = message.get("tool_calls", [])
+            if chunk_calls:
+                tool_calls.extend(chunk_calls)
+            for key in ("done", "total_duration", "eval_count", "prompt_eval_count"):
+                if key in chunk:
+                    metadata[key] = chunk[key]
+            if chunk.get("error"):
+                raise ValueError("provider returned an error")
+            if chunk.get("done") is True:
+                break
+        if not observed_token:
+            raise ValueError("stream ended without generated content")
+        normalized = {"message": {"content": "".join(content_parts), "tool_calls": tool_calls},
+                      **metadata}
+        return self._normalize_response(normalized)
+
+    def _normalize_response(self, data: dict[str, Any]) -> ModelResponse:
+        message = data["message"]
+        content = message.get("content", "")
+        if not isinstance(content, str):
+            raise ValueError("content is not text")
+        calls = []
+        for index, item in enumerate(message.get("tool_calls", [])):
+            function = item["function"]
+            arguments = function.get("arguments", {})
+            if isinstance(arguments, str):
+                arguments = json.loads(arguments)
+            if not isinstance(arguments, dict):
+                raise ValueError("tool arguments are not an object")
+            calls.append(ToolCall(
+                id=str(item.get("id", f"call-{index}")),
+                name=function["name"],
+                arguments=arguments,
+            ))
+        return ModelResponse(
+            content=content, tool_calls=tuple(calls), provider=self.provider,
+            model=self.model,
+            raw_metadata={k: data[k] for k in ("done", "total_duration", "eval_count", "prompt_eval_count") if k in data},
+        )
 
 
 __all__ = ["OllamaGateway", "ModelGatewayError"]
