@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import hmac
+from datetime import datetime, timezone
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -181,6 +182,7 @@ def create_server(
             self._send_bytes(200, path.read_bytes(), asset[1])
 
         def do_POST(self):
+            nonlocal latest_capture
             if not self._local_request():
                 return
             route_path = urlsplit(self.path).path
@@ -242,9 +244,7 @@ def create_server(
                         "text": captured_text,
                         "title": title,
                         "url": source_url,
-                        "received_at": __import__("datetime").datetime.now(
-                            __import__("datetime").timezone.utc
-                        ).isoformat(),
+                        "received_at": datetime.now(timezone.utc).isoformat(),
                     }
                 self._send_json(200, {"accepted": True, "characters": len(captured_text)})
                 return
