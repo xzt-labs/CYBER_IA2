@@ -236,6 +236,8 @@ class OpenAIGateway:
             details = data.get("incomplete_details") or {}
             reason = details.get("reason", "unspecified") if isinstance(details, dict) else "unspecified"
             raise OpenAIGatewayError(f"OpenAI response is incomplete ({reason}).")
+        if status not in {None, "completed"}:
+            raise OpenAIGatewayError(f"OpenAI response ended with status {status}.")
         output = data.get("output")
         if not isinstance(output, list):
             raise ValueError("response output must be a list")
@@ -254,7 +256,7 @@ class OpenAIGateway:
                     if not isinstance(part, dict):
                         continue
                     if part.get("type") in {"output_text", "refusal"}:
-                        value = part.get("text", "")
+                        value = part.get("text", part.get("refusal", ""))
                         if isinstance(value, str):
                             content_parts.append(value)
             elif item_type == "function_call":
