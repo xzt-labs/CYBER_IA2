@@ -141,6 +141,33 @@ class OpenAIGatewayTests(unittest.TestCase):
         self.assertFalse(requests[0]["store"])
         self.assertFalse(requests[1]["store"])
 
+    def test_replays_finalization_user_prompt_after_empty_response(self):
+        requests = []
+        payloads = [
+            {"status": "completed", "output": []},
+            {"status": "completed", "output": [
+                {"type": "message", "content": [
+                    {"type": "output_text", "text": "Final."}
+                ]}
+            ]},
+        ]
+        def opener(request, timeout):
+            requests.append(json.loads(request.data))
+            return FakeResponse(json.dumps(payloads.pop(0)).encode())
+        gateway = self.gateway(opener)
+        initial = [{"role": "system", "content": "Rules"},
+                   {"role": "user", "content": "Do task"}]
+        gateway.generate(initial)
+        final = gateway.generate(initial + [{
+            "role": "user",
+            "content": "Your previous response was empty. Provide the final report.",
+        }])
+        self.assertEqual(final.content, "Final.")
+        self.assertIn(
+            {"role": "user", "content": "Your previous response was empty. Provide the final report."},
+            requests[1]["input"],
+        )
+
     def test_rejects_tool_result_without_matching_call(self):
         gateway = self.gateway(lambda *args, **kwargs: None)
         gateway._conversation_input = [{"role": "user", "content": "x"}]
