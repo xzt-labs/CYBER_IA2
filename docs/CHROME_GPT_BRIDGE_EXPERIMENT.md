@@ -51,7 +51,7 @@ En un terminal local, desde la raíz de este worktree:
 ```bash
 export OPENAI_MODEL="NOMBRE_DEL_MODELO_DISPONIBLE_EN_TU_PROYECTO_API"
 read -s -p "OpenAI API key: " OPENAI_API_KEY
-printf '\\n'
+printf '\n'
 export OPENAI_API_KEY
 python web_app.py --workspace "$PWD"
 ```
