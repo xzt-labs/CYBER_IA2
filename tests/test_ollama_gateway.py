@@ -131,16 +131,16 @@ class OllamaGatewayTests(unittest.TestCase):
         observed = []
         chunks = [
             {"message": {"content": "", "thinking": "plan"}, "done": False},
-            {"message": {"content": "{\\"a\\":", "thinking": ""}, "done": False},
+            {"message": {"content": '{"a":', "thinking": ""}, "done": False},
             {"message": {"content": "1}", "thinking": ""}, "done": True, "eval_count": 2},
         ]
-        payload = b"".join((json.dumps(chunk) + "\\n").encode() for chunk in chunks)
+        payload = b"".join((json.dumps(chunk) + "\n").encode() for chunk in chunks)
         gateway = OllamaGateway("fixture", opener=lambda *a, **k: FakeResponse(payload))
         response = gateway.generate_with_timeout(
             [{"role": "user", "content": "test"}], timeout_seconds=5,
             on_chunk=lambda thinking, content: observed.append((thinking, content)),
         )
-        self.assertEqual(observed, [("plan", ""), ("", "{\\"a\\":"), ("", "1}")])
+        self.assertEqual(observed, [("plan", ""), ("", '{"a":'), ("", "1}")])
         self.assertEqual(response.content, '{"a":1}')
 
 
