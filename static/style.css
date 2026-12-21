@@ -1,0 +1,46 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #101318;
+  color: #e9edf3;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+.shell { width: min(900px, calc(100% - 32px)); margin: 48px auto; }
+.eyebrow { color: #91a2ba; font-size: .75rem; letter-spacing: .14em; font-weight: 700; }
+h1 { margin: 8px 0; font-size: clamp(2rem, 5vw, 3rem); }
+.intro, .muted { color: #aab5c4; line-height: 1.55; }
+.status-panel, .panel {
+  border: 1px solid #303947; border-radius: 14px; background: #171d25;
+  padding: 20px; margin-top: 20px;
+}
+.status-panel { display: flex; gap: 14px; align-items: center; }
+.status-panel p { margin: 4px 0 0; color: #aab5c4; }
+.dot { width: 11px; height: 11px; flex: 0 0 11px; border-radius: 50%; background: #bd8a45; }
+.dot.ready { background: #54b58a; }
+label { display: block; font-weight: 650; margin-bottom: 10px; }
+textarea {
+  width: 100%; resize: vertical; border: 1px solid #3a4656; border-radius: 9px;
+  background: #0f141b; color: #f4f6f9; padding: 13px; font: inherit; line-height: 1.5;
+}
+textarea:focus { outline: 2px solid #7896c3; outline-offset: 2px; }
+.actions { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 12px; }
+#char-count, .notice, footer { color: #98a5b5; font-size: .85rem; }
+button {
+  border: 0; border-radius: 9px; padding: 11px 18px; background: #d9e4f4;
+  color: #111923; font: inherit; font-weight: 700; cursor: pointer;
+}
+button:disabled { opacity: .45; cursor: not-allowed; }
+.notice { line-height: 1.5; margin-bottom: 0; }
+h2 { margin-top: 0; font-size: 1.1rem; }
+.result {
+  min-height: 130px; max-height: 560px; overflow: auto; white-space: pre-wrap;
+  overflow-wrap: anywhere; background: #0d1117; border: 1px solid #303947;
+  border-radius: 9px; padding: 14px; color: #d8e0eb; line-height: 1.5;
+}
+footer { margin: 24px 2px; }
+@media (max-width: 560px) {
+  .shell { margin: 24px auto; }
+  .actions { align-items: flex-start; flex-direction: column; }
+  button { width: 100%; }
+}
