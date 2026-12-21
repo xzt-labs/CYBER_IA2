@@ -144,6 +144,15 @@ class SkillQuarantineTests(unittest.TestCase):
         with self.assertRaisesRegex(SkillQuarantineError, "Unsupported lifecycle filter"):
             self.store.list_candidates(states=["active"])
 
+    def test_tampered_specification_fails_digest_check(self):
+        self.propose()
+        self.store._db.execute(
+            "UPDATE candidates SET spec_json=? WHERE skill_id=? AND version=?",
+            ('{"id":"TAMPERED"}', "WEB_AUDIT", "0.1.0"),
+        )
+        with self.assertRaisesRegex(SkillQuarantineError, "digest mismatch"):
+            self.store.get("WEB_AUDIT", "0.1.0")
+
     def test_unknown_candidate_rejected(self):
         with self.assertRaisesRegex(SkillQuarantineError, "Unknown candidate"):
             self.store.get("MISSING", "1.0.0")
