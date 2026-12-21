@@ -34,7 +34,7 @@ All returned authority flags remain false: the plan stays blocked, the Skill is 
 
 ## Security and trust limitations
 
-- An exact hostname allowlist and HTTPS protect the transport boundary only when the operator chooses a trusted host. The caller must not allow arbitrary hosts.
+- An exact hostname allowlist and HTTPS protect the transport boundary only when the operator chooses a trusted public host. The caller must not allow arbitrary hosts. This version does not pin DNS answers or independently reject private destination IPs, so do not configure user-controlled or internal hostnames.
 - Redirects are rejected. The adapter does not inherit proxy configuration from the process environment.
 - The SHA-256 digest proves which bytes were received and stored in provenance; it does **not** prove publisher identity or upstream authorship.
 - The Cloudflare source URL is pinned to a Git commit, but this experiment does not verify a signed Git tag, commit signature, or independent publisher attestation.
