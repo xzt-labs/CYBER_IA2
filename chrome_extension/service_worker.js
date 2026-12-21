@@ -11,10 +11,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   const capture = message.capture;
   const token = message.token;
+  let sourceUrl;
+  try {
+    sourceUrl = new URL(capture && capture.url);
+  } catch {
+    sourceUrl = null;
+  }
+
   if (!capture || typeof capture.text !== "string"
-      || typeof capture.title !== "string" || typeof capture.url !== "string"
-      || capture.text.length < 1 || capture.text.length > 20000
-      || !capture.url.startsWith("https://chatgpt.com/")
+      || typeof capture.title !== "string" || !sourceUrl
+      || capture.text.trim().length < 1 || capture.text.length > 20000
+      || sourceUrl.protocol !== "https:" || sourceUrl.hostname !== "chatgpt.com"
       || typeof token !== "string" || token.length < 20 || token.length > 256) {
     sendResponse({ ok: false, error: "Datos de captura o token no válidos." });
     return false;
@@ -26,14 +33,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       "Content-Type": "text/plain;charset=UTF-8"
     },
     body: JSON.stringify({ ...capture, extension_id: chrome.runtime.id, token }),
-    cache: "no-store"
+    cache: "no-store",
+    credentials: "omit",
+    redirect: "error"
   }).then(async (response) => {
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      sendResponse({ ok: false, error: body.error || `CYBER respondió HTTP ${response.status}.` });
+    if (!response.ok || body.accepted !== true) {
+      sendResponse({ ok: false, error: body.error || `CYBER respondió HTTP ${response.status} sin confirmar la captura.` });
       return;
     }
-    sendResponse({ ok: true, message: "Captura entregada al backend local CYBER." });
+    sendResponse({
+      ok: true,
+      message: `Captura recibida por CYBER (${body.characters} caracteres).`
+    });
   }).catch(() => {
     sendResponse({
       ok: false,
