@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>CYBER · GPT Bridge</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <p class="eyebrow">CYBER_IA2 · EXPERIMENTO LOCAL</p>
+      <h1>GPT conectado a CYBER</h1>
+      <p class="intro">GPT razona y solicita herramientas. CYBER valida y ejecuta únicamente las operaciones autorizadas.</p>
+    </header>
+
+    <section class="status-panel" aria-live="polite">
+      <span id="status-dot" class="dot"></span>
+      <div>
+        <strong id="status-title">Comprobando configuración…</strong>
+        <p id="status-detail">La clave y el modelo se configuran únicamente en el backend local.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <label for="objective">Objetivo</label>
+      <textarea id="objective" maxlength="2000" rows="5" placeholder="Ejemplo: revisa el estado Git de este workspace y explica si hay cambios pendientes."></textarea>
+      <div class="actions">
+        <span id="char-count">0 / 2000</span>
+        <button id="run-button" type="button" disabled>Ejecutar en CYBER</button>
+      </div>
+      <p class="notice">La ejecución usa la API de OpenAI y puede consumir créditos. No pulses el botón hasta que hayas configurado tu clave y quieras realizar la prueba.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Resultado</h2>
+      <p id="run-state" class="muted">Aún no se ha ejecutado ninguna tarea.</p>
+      <pre id="result" class="result" aria-live="polite">Aquí aparecerá el resultado y la trazabilidad.</pre>
+    </section>
+
+    <footer>
+      <span>Solo loopback · Sin shell arbitraria · Sin escritura de archivos · Git de solo lectura</span>
+    </footer>
+  </main>
+</body>
+</html>
