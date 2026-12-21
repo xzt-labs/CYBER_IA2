@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "CYBER Capture for ChatGPT",
+  "version": "0.1.0",
+  "description": "Captura una respuesta visible de ChatGPT y la envía al puente local CYBER tras confirmación del usuario.",
+  "minimum_chrome_version": "110",
+  "permissions": ["activeTab"],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": {
+    "service_worker": "service_worker.js"
+  },
+  "action": {
+    "default_title": "Capturar respuesta para CYBER",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*"],
+      "js": ["content_script.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
