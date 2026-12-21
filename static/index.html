@@ -35,6 +35,17 @@
     </section>
 
     <section class="panel">
+      <h2>Captura recibida desde Chrome</h2>
+      <p class="muted">La extensión no ejecuta tareas. Revisa la respuesta capturada antes de incorporarla manualmente a un objetivo.</p>
+      <div class="actions">
+        <button id="load-capture" type="button">Cargar última captura</button>
+        <button id="use-capture" type="button" disabled>Usar como contexto</button>
+      </div>
+      <p id="capture-meta" class="muted">No se ha cargado ninguna captura.</p>
+      <pre id="capture-text" class="result">La captura se mantiene solo en memoria del backend.</pre>
+    </section>
+
+    <section class="panel">
       <h2>Resultado</h2>
       <p id="run-state" class="muted">Aún no se ha ejecutado ninguna tarea.</p>
       <pre id="result" class="result" aria-live="polite">Aquí aparecerá el resultado y la trazabilidad.</pre>
