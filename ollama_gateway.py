@@ -119,6 +119,8 @@ class OllamaGateway:
                 break
         if not observed_token:
             raise ValueError("stream ended without generated content")
+        if metadata.get("done") is not True:
+            raise ValueError("stream ended before Ollama marked generation complete")
         normalized = {"message": {"content": "".join(content_parts), "tool_calls": tool_calls},
                       **metadata}
         return self._normalize_response(normalized)
