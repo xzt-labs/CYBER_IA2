@@ -43,9 +43,9 @@ class OllamaGateway:
                               options: dict[str, Any] | None = None,
                               timeout_seconds: float,
                               on_first_token: Callable[[], None] | None = None) -> ModelResponse:
-        """Generate a response; optional observer fires on the first non-empty streamed token.
+        """Generate a response; observer fires on first non-empty thinking or content fragment.
 
-        The observer enables integrations to synchronize against actual model output.
+        Thinking is only an activity signal and is never exposed as response content.
         Normal callers retain the existing non-streaming request/response behavior.
         """
         if (isinstance(timeout_seconds, bool)
@@ -87,7 +87,7 @@ class OllamaGateway:
         content_parts = []
         tool_calls = []
         metadata = {}
-        observed_token = False
+        observed_fragment = False
         while True:
             line = response.readline(8_000_001)
             if not line:
@@ -102,11 +102,14 @@ class OllamaGateway:
             content = message.get("content", "")
             if not isinstance(content, str):
                 raise ValueError("content is not text")
+            thinking = message.get("thinking", "")
+            if not isinstance(thinking, str):
+                raise ValueError("thinking is not text")
             if content:
                 content_parts.append(content)
-                if not observed_token:
-                    observed_token = True
-                    on_first_token()
+            if (content or thinking) and not observed_fragment:
+                observed_fragment = True
+                on_first_token()
             chunk_calls = message.get("tool_calls", [])
             if chunk_calls:
                 tool_calls.extend(chunk_calls)
@@ -117,8 +120,8 @@ class OllamaGateway:
                 raise ValueError("provider returned an error")
             if chunk.get("done") is True:
                 break
-        if not observed_token:
-            raise ValueError("stream ended without generated content")
+        if not observed_fragment:
+            raise ValueError("stream ended without generated thinking or content")
         if metadata.get("done") is not True:
             raise ValueError("stream ended before Ollama marked generation complete")
         normalized = {"message": {"content": "".join(content_parts), "tool_calls": tool_calls},
