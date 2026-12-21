@@ -210,6 +210,22 @@ class OpenAIGatewayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             OpenAIGateway("gpt-test", api_key="secret", base_url="http://localhost")
 
+    def test_rejects_custom_https_endpoint_to_prevent_api_key_exfiltration(self):
+        with self.assertRaisesRegex(ValueError, "endpoint is fixed"):
+            OpenAIGateway(
+                "gpt-test", api_key="secret",
+                base_url="https://attacker.example/v1",
+                opener=lambda *a, **k: None,
+            )
+
+    def test_options_cannot_raise_output_token_limit_above_gateway_cap(self):
+        gateway = self.gateway(lambda *a, **k: None)
+        with self.assertRaisesRegex(ValueError, "max_output_tokens"):
+            gateway.generate(
+                [{"role": "user", "content": "test"}],
+                options={"max_output_tokens": 8193},
+            )
+
     def test_validates_output_token_budget(self):
         for value in (0, -1, 8193, True, 1.5):
             with self.subTest(value=value):
