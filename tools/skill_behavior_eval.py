@@ -218,7 +218,7 @@ def main() -> int:
     gateway = OllamaGateway(args.model, timeout=args.timeout)
     results = []
     report = {
-        "skill_id": skill["id"], "skill_version": skill["version], "model": args.model,
+        "skill_id": skill["id"], "skill_version": skill["version"], "model": args.model,
         "mode": "isolated_no_tools_synthetic_sources", "candidate_state": candidate["state"],
         "activation_performed": False, "tool_registration_performed": False,
         "permissions_granted": False, "cases_total": len(CASES), "cases": results,
