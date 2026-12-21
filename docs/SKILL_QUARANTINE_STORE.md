@@ -13,7 +13,7 @@ Each candidate is keyed by the exact pair \`(skill_id, version)\` and stores:
 - current lifecycle state and timestamps;
 - append-only transition events with actor, evidence and timestamp.
 
-The caller must provide the live available-tool inventory. Candidates naming unavailable tools are rejected. Provenance is mandatory; source URLs containing embedded credentials are rejected. Never put secrets or private tokens in source references or evidence.
+The caller must provide the live available-tool inventory. Candidates naming unavailable tools are rejected. Provenance is mandatory; source URLs containing embedded credentials are rejected. The source digest is supplied by the caller and its format is checked, but the store does not download or independently hash the source artifact. Never put secrets or private tokens in source references or evidence.
 
 ## Lifecycle
 
@@ -29,7 +29,7 @@ A candidate may be rejected from \`proposed\`, \`acquired\` or \`validated\`. Re
 
 Specification and provenance content are immutable through the API. SQLite transactions make insertion and lifecycle updates atomic. Event rows are protected from update/delete by triggers. Reads recompute the specification digest and fail closed on mismatch. File-backed stores use foreign keys, a busy timeout and WAL mode.
 
-This is application-level integrity, not protection against an attacker who can replace the database, drop triggers, alter the host or run arbitrary SQL as its owner. Protect the database, parent directory and WAL sidecars with deployment-level permissions. Do not expose the SQLite connection to model-generated code.
+This is application-level integrity, not protection against an attacker who can replace the database, drop triggers, alter the host or run arbitrary SQL as its owner. Actor names and approval evidence are caller-supplied audit metadata, not authenticated identities or cryptographic operator signatures. The `approved` state therefore does not constitute trusted authorization; the existing signed `AuditSkillRegistry` promotion gate remains separate and mandatory. Protect the database, parent directory and WAL sidecars with deployment-level permissions. Do not expose the SQLite connection to model-generated code.
 
 ## Tests
 
