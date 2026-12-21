@@ -70,6 +70,77 @@ class TaskPlannerTests(unittest.TestCase):
         self.assertEqual(steps[0]["verification"], {"required": True, "min_independent_sources": 2})
 
 
+
+    def test_capability_inventory_accepts_only_active_declared_runtime_capabilities(self):
+        plan = sample_plan()
+        gates = {
+            "contract_tests_passed": True,
+            "scenario_tests_passed": True,
+            "independent_review_passed": True,
+            "security_review_passed": True,
+            "provenance_recorded": True,
+            "operator_approved": True,
+        }
+        catalog = {
+            "read_files": {
+                "id": "read_files",
+                "description": "Read files through the registered workspace reader.",
+                "required_tools": ["workspace.read_text"],
+                "required_skills": [],
+                "lifecycle": "active",
+                "validation": gates,
+                "provenance": {"source": "test-fixture"},
+            }
+        }
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            capability_catalog=catalog,
+        )
+        checked = planner.create_plan(plan["objective"])
+        self.assertEqual(checked["subtasks"][0]["required_capabilities"], ["read_files"])
+        self.assertEqual(planner.to_task_steps(checked)[0]["required_capabilities"], ["read_files"])
+
+    def test_capability_inventory_rejects_unknown_capability(self):
+        plan = sample_plan()
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            capability_catalog={},
+        )
+        with self.assertRaisesRegex(TaskPlanningError, "unknown or unavailable capabilities"):
+            planner.create_plan(plan["objective"])
+
+    def test_capability_inventory_rejects_missing_runtime_tool(self):
+        plan = sample_plan()
+        gates = {
+            "contract_tests_passed": True,
+            "scenario_tests_passed": True,
+            "independent_review_passed": True,
+            "security_review_passed": True,
+            "provenance_recorded": True,
+            "operator_approved": True,
+        }
+        catalog = {
+            "read_files": {
+                "id": "read_files",
+                "description": "Read files through a configured file reader.",
+                "required_tools": ["workspace.list_files"],
+                "required_skills": [],
+                "lifecycle": "active",
+                "validation": gates,
+                "provenance": {"source": "test-fixture"},
+            }
+        }
+        planner = TaskPlanner(
+            FakeGateway(ModelResponse(content=json.dumps(plan))),
+            available_tools={"workspace.read_text"},
+            capability_catalog=catalog,
+        )
+        with self.assertRaisesRegex(TaskPlanningError, "runtime_dependencies_unavailable"):
+            planner.create_plan(plan["objective"])
+
+
     def test_passes_remaining_wall_deadline_to_timeout_aware_gateway(self):
         class TimedGateway(FakeGateway):
             def generate_with_timeout(self, messages, *, tools=None, options=None, timeout_seconds):
