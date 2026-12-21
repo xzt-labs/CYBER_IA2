@@ -50,6 +50,7 @@ class SkillQuarantineTests(unittest.TestCase):
             "independent_review_passed", "security_review_passed", "provenance_recorded")}
 
     def approve(self):
+        self.propose()
         self.store.transition("WEB_AUDIT", "0.1.0", "acquired", actor="acquirer")
         self.store.transition("WEB_AUDIT", "0.1.0", "validated",
                               actor="reviewer", evidence=self.gates())
