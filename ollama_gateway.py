@@ -73,7 +73,7 @@ class OllamaGateway:
         )
         try:
             with self._opener(request, timeout=effective_timeout) as response:
-                if on_first_token is None:
+                if on_first_token is None and on_chunk is None:
                     body = response.read(8_000_001)
                     if len(body) > 8_000_000:
                         raise ModelGatewayError("Ollama response exceeds the 8 MB limit.")
