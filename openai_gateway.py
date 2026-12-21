@@ -31,6 +31,7 @@ class OpenAIGateway:
         api_key: str | None = None,
         base_url: str = "https://api.openai.com/v1",
         timeout: float = 120.0,
+        max_output_tokens: int = 1200,
         opener: Callable[..., Any] | None = None,
     ):
         if not isinstance(model, str) or not model.strip():
@@ -46,7 +47,11 @@ class OpenAIGateway:
         self.model = model.strip()
         self.api_key = key.strip()
         self.base_url = base_url.rstrip("/")
+        if (isinstance(max_output_tokens, bool) or not isinstance(max_output_tokens, int)
+                or max_output_tokens < 1 or max_output_tokens > 8192):
+            raise ValueError("max_output_tokens must be an integer from 1 to 8192.")
         self.timeout = float(timeout)
+        self.max_output_tokens = max_output_tokens
         self._opener = opener or urllib.request.urlopen
         self._conversation_input: list[dict[str, Any]] | None = None
         self._last_messages: list[dict[str, Any]] | None = None
@@ -87,6 +92,7 @@ class OpenAIGateway:
             "model": self.model,
             "input": input_items,
             "store": False,
+            "max_output_tokens": self.max_output_tokens,
         }
         if tools:
             payload["tools"] = self._normalize_tools(tools)
