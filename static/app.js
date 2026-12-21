@@ -34,12 +34,12 @@ async function refreshStatus() {
 }
 
 objective.addEventListener("input", () => {
-  charCount.textContent = objective.value.length + " / 2000";
+  charCount.textContent = objective.value.length + " / 24000";
 });
 
 runButton.addEventListener("click", async () => {
   const text = objective.value.trim();
-  if (!text || text.length > 2000 || runButton.disabled) return;
+  if (!text || text.length > 24000 || runButton.disabled) return;
 
   runButton.disabled = true;
   runState.textContent = "Ejecutando…";
