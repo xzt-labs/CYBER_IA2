@@ -100,6 +100,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_capability_acquisition.py' -v
       - name: Bounded external Skill acquisition tests
         run: python -m unittest discover -s tests -p 'test_external_skill_acquisition.py' -v
+      - name: Pinned external Skill source adapter tests
+        run: python -m unittest discover -s tests -p 'test_external_skill_sources.py' -v
       - name: Audit finding and report contract tests
         run: python -m unittest discover -s tests -p 'test_audit_finding_contract.py' -v
       - name: Team A synthetic end-to-end evidence tests
