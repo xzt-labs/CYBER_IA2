@@ -6,8 +6,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     taskId: null,
     observer: null,
     debounce: null,
-    lastProcessed: "",
-    lastSubmitted: ""
+    lastProcessedNode: null
   };
   globalThis.__CYBER_BRIDGE_RUNTIME__ = runtime;
 
@@ -76,9 +75,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     if (typeof text !== "string" || !text.trim() || text.length > 40000) {
       throw new Error("Texto de sesión no válido.");
     }
-    if (runtime.lastSubmitted === text) throw new Error("Este mensaje ya fue enviado por la sesión.");
     setComposerText(text);
-    runtime.lastSubmitted = text;
     for (let attempt = 0; attempt < 15; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 120));
       if (!runtime.active) throw new Error("La sesión fue detenida antes del envío.");
@@ -103,9 +100,10 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
   function inspectLatestResponse() {
     if (!runtime.active) return;
     const nodes = assistantNodes();
-    const text = visibleText(nodes.at(-1));
-    if (!text || text.length > 20000 || text === runtime.lastProcessed) return;
-    runtime.lastProcessed = text;
+    const node = nodes.at(-1);
+    const text = visibleText(node);
+    if (!node || !text || text.length > 20000 || node === runtime.lastProcessedNode) return;
+    runtime.lastProcessedNode = node;
     chrome.runtime.sendMessage({
       type: "CYBER_ASSISTANT_RESPONSE",
       task_id: runtime.taskId,
@@ -142,8 +140,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       }
       runtime.active = true;
       runtime.taskId = message.task_id;
-      runtime.lastProcessed = visibleText(assistantNodes().at(-1));
-      runtime.lastSubmitted = "";
+      runtime.lastProcessedNode = assistantNodes().at(-1) || null;
       startObserver();
       submitText(message.message).then(() => {
         sendResponse({ ok: true });
