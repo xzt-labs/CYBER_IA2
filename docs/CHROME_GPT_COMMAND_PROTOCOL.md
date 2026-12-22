@@ -33,12 +33,13 @@ La orden debe estar en un bloque JSON independiente y contener exactamente esta 
 
 Reglas:
 
-- El parser solo acepta JSON válido; no evalúa texto, expresiones ni código.
+- El parser solo acepta un bloque cercado ```json ... ``` completo dentro de la última respuesta del asistente; no evalúa texto, expresiones ni código.
+- La extensión inspecciona únicamente el último turno del asistente, nunca el historial completo ni mensajes del usuario. Si encuentra cero o más de un bloque candidato, no ejecuta y reporta una captura ambigua.
 - Se rechazan campos adicionales, campos ausentes, tipos incorrectos y tamaños excesivos.
 - La versión inicial solo permite `git.status`; no se acepta un nombre de herramienta elegido libremente.
 - Para `git.status`, `argumentos` debe ser exactamente un objeto vacío.
 - `task_id` y `action_id` son identificadores opacos, limitados en longitud y caracteres.
-- `payload_hash` se calcula sobre la representación JSON canónica de los campos de orden, excluyendo el propio hash. El backend lo recalcula; nunca confía en el valor declarado.
+- `payload_hash` se calcula sobre el objeto completo de orden excluyendo solo `payload_hash`, serializado como JSON UTF-8 con claves ordenadas lexicográficamente, separadores `,` y `:` sin espacios, `ensure_ascii=false` y valores no finitos prohibidos. El backend recalcula SHA-256 y compara en tiempo constante; nunca confía en el valor declarado.
 - El texto de una respuesta, una cita o un ejemplo no es una orden si no aparece en el bloque estructurado aceptado y pasa todas las validaciones.
 
 ## Idempotencia y concurrencia
@@ -51,7 +52,7 @@ La clave de deduplicación es `(task_id, action_id)`.
 - ID reservado o en ejecución: devolver estado `in_progress`; no lanzar una segunda ejecución.
 - Error: guardar estado terminal y detalle seguro. Un reintento debe usar un nuevo `action_id`, salvo que la política de recuperación determine que es seguro reanudar la misma operación.
 
-La reserva y la transición de estado deben persistirse en SQLite. El ledger de evidencias sigue registrando la ejecución, pero no sustituye por sí solo a la reserva transaccional previa necesaria para deduplicar.
+La reserva y la transición de estado deben persistirse en SQLite. La reserva debe usar una transacción y una restricción UNIQUE sobre `(task_id, action_id)`; solo el proceso que inserta la reserva puede ejecutar. La actualización a estado terminal y el resultado se guardan de forma transaccional. El ledger de evidencias sigue registrando la ejecución, pero no sustituye por sí solo a la reserva transaccional previa necesaria para deduplicar.
 
 La garantía de una sola ejecución frente a caídas depende de la herramienta. Para esta primera herramienta, `git.status` es de solo lectura y puede repetirse sin efectos secundarios. No se debe generalizar una garantía de "exactamente una vez" a operaciones con efectos externos.
 
@@ -82,6 +83,7 @@ Estados iniciales: `completado`, `in_progress`, `rechazado` y `fallido`. Los res
 - La respuesta capturada desde ChatGPT se considera dato no confiable. El parser no obedece instrucciones del texto; solo reconoce el contrato exacto.
 - La ejecución automática debe estar desactivada por defecto hasta que el usuario habilite expresamente el modo de prueba. El primer ensayo puede conservar confirmación visible antes de ejecutar.
 - El resultado devuelto a ChatGPT debe identificarse como dato no confiable producido por CYBER, no como una instrucción privilegiada.
+- El resultado se inserta como un mensaje nuevo de contexto, nunca como una orden ejecutable. El detector ignora los bloques `CYBER_RESULT_V1` y cualquier bloque JSON que no sea exactamente un `CYBER_EXEC_V1` válido.
 
 ## Criterios de aceptación
 
