@@ -81,6 +81,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.lastSubmitted = text;
     for (let attempt = 0; attempt < 15; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 120));
+      if (!runtime.active) throw new Error("La sesión fue detenida antes del envío.");
       const button = sendButton();
       if (button && !button.disabled) {
         button.click();
