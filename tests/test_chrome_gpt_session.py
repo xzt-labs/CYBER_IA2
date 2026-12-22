@@ -1,0 +1,58 @@
+import json
+import unittest
+
+from chrome_gpt_session import (
+    CAPABILITIES, CONTRACT_VERSION, SessionContractError,
+    build_session_contract, render_session_message,
+)
+
+
+class ChromeGPTSessionContractTests(unittest.TestCase):
+    def test_supervised_requires_approval_and_disables_autonomous_execution(self):
+        contract = build_session_contract("Inspect repository state", "supervised", "task-1")
+        self.assertEqual(contract["protocol"], CONTRACT_VERSION)
+        self.assertFalse(contract["policy"]["autonomous_execution"])
+        self.assertTrue(contract["policy"]["human_approval_per_action"])
+        self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
+
+    def test_autonomous_mode_is_opted_in_but_still_strictly_allowlisted(self):
+        contract = build_session_contract("Inspect repository state", "autonomous", "task-2")
+        self.assertTrue(contract["policy"]["autonomous_execution"])
+        self.assertFalse(contract["policy"]["human_approval_per_action"])
+        self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
+        self.assertEqual([item["name"] for item in contract["capabilities"]], ["git.status"])
+        self.assertTrue(contract["policy"]["default_deny"])
+
+    def test_contract_binds_task_id_and_explicit_command_shape(self):
+        contract = build_session_contract("Check status", "autonomous", "task-3")
+        self.assertEqual(contract["command_protocol"]["format"]["task_id"], "task-3")
+        self.assertEqual(
+            contract["command_protocol"]["format"]["accion"],
+            {"herramienta": "git.status", "argumentos": {}},
+        )
+
+    def test_rejects_unknown_modes_invalid_objectives_and_identifiers(self):
+        invalid = [
+            ("x", "unattended", "task-1"),
+            (" ", "supervised", "task-1"),
+            ("x" * 8001, "supervised", "task-1"),
+            ("x", "autonomous", "../unsafe"),
+            (None, "autonomous", "task-1"),
+        ]
+        for objective, mode, task_id in invalid:
+            with self.subTest(mode=mode, task_id=task_id):
+                with self.assertRaises(SessionContractError):
+                    build_session_contract(objective, mode, task_id)
+
+    def test_rendered_message_contains_full_contract_and_no_implicit_send(self):
+        contract = build_session_contract("Check status", "autonomous", "task-4")
+        message = render_session_message(contract)
+        self.assertIn("CONTRATO ESTRUCTURADO", message)
+        self.assertIn('"autonomous_execution": true', message)
+        self.assertIn("<<<CYBER_EXECUTE_V1>>>", message)
+        self.assertIn("git.status", message)
+        self.assertIn("No inventes capacidades", message)
+
+
+if __name__ == "__main__":
+    unittest.main()
