@@ -167,10 +167,11 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
             previous_roles = current["execution"].get("role_identities", {})
             if not isinstance(previous_roles, dict):
                 raise OrchestrationError("Checkpoint role identities are malformed.")
-            if not previous_roles and current["completed_steps"]:
+            missing_history = pending_roles - set(previous_roles)
+            if current["completed_steps"] and missing_history:
                 raise OrchestrationError(
-                    "Legacy multi-role checkpoint has completed work but no role identity history; "
-                    "resume is blocked to avoid trusting unknown provider/model provenance."
+                    "Legacy multi-role checkpoint has completed work but lacks identity history "
+                    "for pending roles; resume is blocked to avoid trusting unknown provenance."
                 )
             changed_roles = {
                 role for role in pending_roles
