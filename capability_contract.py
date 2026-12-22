@@ -223,7 +223,8 @@ def evaluate_capability_requirements(
         if (
             not separator
             or not identifier
-            or kind not in _CAPABILITY_KINDS
+            or kind != kind.strip()
+            or any(character.isspace() for character in kind)
             or identifier != identifier.strip()
             or any(character.isspace() for character in identifier)
             or "." in identifier and any(not part for part in identifier.split("."))
@@ -231,6 +232,9 @@ def evaluate_capability_requirements(
             raise CapabilityContractError(
                 f"Malformed capability requirement: {requirement!r}."
             )
+        if kind not in _CAPABILITY_KINDS:
+            indeterminate.append(requirement)
+            continue
         if kind in declared:
             (satisfied if identifier in declared[kind] else missing).append(requirement)
             continue
