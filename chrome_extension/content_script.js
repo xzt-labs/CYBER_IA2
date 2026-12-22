@@ -54,7 +54,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
         button.getAttribute("data-testid"),
         button.getAttribute("title")
       ].filter(Boolean).join(" ").toLocaleLowerCase();
-      return /\\b(send|enviar)\\b/.test(label);
+      return /\b(send|enviar)\b/.test(label);
     });
     if (labeled) return labeled;
 
