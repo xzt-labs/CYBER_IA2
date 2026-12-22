@@ -111,6 +111,9 @@ def _bounded_process(
         raise
     finally:
         selector.close()
+        for pipe in (process.stdout, process.stderr):
+            if pipe is not None and not pipe.closed:
+                pipe.close()
 
     stdout = captured["stdout"].decode("utf-8", errors="replace")
     stderr = captured["stderr"].decode("utf-8", errors="replace")
