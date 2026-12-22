@@ -69,6 +69,23 @@ assert.equal(
 
 
 const assistantNode = {};
+const marker = {
+  getBoundingClientRect() {
+    return { width: 600, height: 120 };
+  },
+  ownerDocument: {
+    defaultView: {
+      getComputedStyle() {
+        return { display: "block", visibility: "visible" };
+      }
+    }
+  }
+};
+const finalResponseNode = {
+  closest(selector) {
+    return selector === "[data-final-response]" ? marker : null;
+  }
+};
 const generatingDocument = fakeDocument({ stop: [control("stop-button")] });
 const completedDocument = fakeDocument({ send: [control("send-button", "Send prompt")] });
 
@@ -86,6 +103,17 @@ assert.equal(
   shouldCaptureResponse(completedDocument, assistantNode, null),
   true,
   "A new response may be dispatched only after completion is positively identified."
+);
+
+assert.equal(
+  shouldCaptureResponse(fakeDocument(), finalResponseNode, null),
+  true,
+  "A visible ChatGPT data-final-response container identifies a completed response."
+);
+assert.equal(
+  shouldCaptureResponse(generatingDocument, finalResponseNode, null),
+  false,
+  "A visible stop control takes precedence over a retained final-response marker."
 );
 assert.equal(
   shouldCaptureResponse(completedDocument, assistantNode, assistantNode),
