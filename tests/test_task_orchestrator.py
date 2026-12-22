@@ -23,6 +23,9 @@ class FakeExecutor:
         self.responses = list(responses)
         self.calls = []
 
+    def validate_resume(self, task, previous_identity, current_identity):
+        return {"status": "compatible", "checked_pending_steps": list(task["pending_steps"])}
+
     def execute(self, task, step):
         self.calls.append((task["task_id"], step["id"]))
         value = self.responses.pop(0)
