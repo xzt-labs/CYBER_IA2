@@ -76,11 +76,10 @@ class AgentInferenceLedgerTests(unittest.TestCase):
                 1,
             )
             self.assertEqual(
-                event["metadata"].get("content_sha256"),
-                None,
+                event["metadata"]["content_sha256"],
+                hashlib.sha256(output.encode("utf-8")).hexdigest(),
             )
-            # The response body is not stored; its digest is included in the
-            # hashed evidence payload and can be checked through the event ref.
+            # The response body is not stored in the ledger.
             self.assertEqual(
                 result["evidence_refs"][0]["evidence_sha256"],
                 event["evidence_sha256"],
