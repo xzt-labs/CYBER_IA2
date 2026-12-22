@@ -41,6 +41,26 @@ class ChatGPTWebGatewayTests(unittest.TestCase):
         with self.assertRaises(ChatGPTWebGatewayError):
             gateway.generate([{"role": "user", "content": "plan"}])
 
+    def test_native_tool_calls_are_rejected_as_unsupported(self):
+        gateway = ChatGPTWebGateway(lambda _: {
+            "protocol": "CYBER_MODEL_RESPONSE_V1", "content": "plan"
+        })
+        with self.assertRaises(ChatGPTWebGatewayError):
+            gateway.generate(
+                [{"role": "user", "content": "plan"}],
+                tools=[{"type": "function", "name": "unsafe"}],
+            )
+
+    def test_sampling_options_are_rejected_as_unenforceable(self):
+        gateway = ChatGPTWebGateway(lambda _: {
+            "protocol": "CYBER_MODEL_RESPONSE_V1", "content": "plan"
+        })
+        with self.assertRaises(ChatGPTWebGatewayError):
+            gateway.generate(
+                [{"role": "user", "content": "plan"}],
+                options={"temperature": 0},
+            )
+
     def test_messages_must_be_well_formed(self):
         gateway = ChatGPTWebGateway(lambda _: {})
         with self.assertRaises(ChatGPTWebGatewayError):
