@@ -445,6 +445,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: "Entrada CYBER no válida para la sesión activada." });
         return;
       }
+      if (state.pendingModelRequest) {
+        await stopSession("Nueva instrucción recibida mientras el proveedor esperaba respuesta; sesión detenida para evitar mezclar solicitudes.");
+        sendResponse({ ok: false, error: "La solicitud anterior del proveedor fue cancelada; inicia una sesión nueva." });
+        return;
+      }
       const inputs = Array.isArray(state.userInputs) ? state.userInputs : [];
       if (inputs.some(item => item.id === message.input_id)) {
         sendResponse({ ok: true, duplicate: true });
