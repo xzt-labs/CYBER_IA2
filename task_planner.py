@@ -136,6 +136,11 @@ class TaskPlanner:
             "Use paths into the structured executor result.\n"
             "Dependencies must refer to earlier subtasks; current execution is sequential. "
             "Use the smallest useful subtasks. Never grant tools not in the supplied allowlist. "
+            "required_capabilities is the legacy runtime-profile field. "
+            "Optionally use capability_requirements for provider/model-bound manifest checks; "
+            "do not copy or translate values between these fields. "
+            "Manifest requirement namespaces are agent.<id>, model.<id>, tool.<id>, "
+            "and competence.<id>; competence requires fresh independent verification evidence. "
             "A playbook is a procedure template, not proof that the agent has mastered it. "
             "A draft audit skill is NOT selectable and MUST NOT appear in skill_ids or available_skills. "
             "Only skills in the active catalog below may be selected. "
@@ -302,6 +307,7 @@ class TaskPlanner:
                 "skill_ids": list(step["skill_ids"]),
                 "agent_role": step["agent_role"],
                 "required_capabilities": list(step["required_capabilities"]),
+                "capability_requirements": list(step.get("capability_requirements", [])),
                 "allowed_tools": list(step["allowed_tools"]),
                 "expected_evidence": list(step["expected_evidence"]),
                 "verification": {"required": True, "min_independent_sources": 2},
