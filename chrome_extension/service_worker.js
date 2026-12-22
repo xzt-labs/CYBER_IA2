@@ -161,7 +161,9 @@ async function processAssistantResponse(message, sender) {
     state.status = "Respuesta de ChatGPT capturada; evaluando el protocolo.";
     await writeState(state);
     if (message.text.includes(DONE)) {
-      await stopSession("GPT declaró finalizada la tarea.");
+      state.pending = null;
+      state.status = "Tarea actual finalizada por ChatGPT; sesión Bridge y detector siguen activos. Se espera una nueva instrucción del usuario.";
+      await writeState(state);
       return;
     }
     if (!message.text.includes(LAUNCHER)) {
