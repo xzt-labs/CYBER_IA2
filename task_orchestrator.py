@@ -125,6 +125,7 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
     output, decisions, evidence_refs, artifacts, provider, model.
     """
     validate_task(task)
+    resuming_existing = task["status"] in {"running", "blocked"}
     if executor is None or not callable(getattr(executor, "execute", None)):
         raise OrchestrationError("executor debe implementar execute(task, step).")
     if max_steps is not None and (
@@ -146,11 +147,14 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         and (previous_provider != provider or previous_model != model)
     )
     revalidate = getattr(executor, "validate_resume", None)
-    if identity_changed and not callable(revalidate):
+    revalidation_required = identity_changed or (
+        resuming_existing and (provider is not None or model is not None)
+    )
+    if revalidation_required and not callable(revalidate):
         raise OrchestrationError(
             "Provider/model switch requires an explicit capability revalidation adapter."
         )
-    if previous_provider is not None and previous_model is not None and callable(revalidate):
+    if resuming_existing and callable(revalidate):
         previous_identity = {"provider": previous_provider, "model": previous_model}
         current_identity = {"provider": provider, "model": model}
         try:
