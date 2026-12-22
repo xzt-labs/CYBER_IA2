@@ -7,7 +7,11 @@ Versión experimental 0.5.0. Usa un panel lateral persistente para mantener la e
 ### Supervisado
 - CYBER envía a ChatGPT el contrato inicial de sesión.
 - El lector solo entrega respuestas cuando el DOM confirma un estado de generación completada; una pausa de mutaciones no se considera finalización.
-- El usuario puede enviar nuevas instrucciones directamente en el chat mientras la sesión está activa; el Bridge las identifica, deduplica y registra en la sesión CYBER existente sin reiniciar el contrato. ChatGPT reevalúa la tarea con ese nuevo contexto y CYBER sigue validando cualquier acción contra la política vigente.
+- La sesión comienza desactivada. Para habilitar la escucha de órdenes CYBER, el usuario debe enviar exactamente `NEXUS-7 ACTIVAR CYBER` como mensaje independiente.
+- Tras la activación, solo se registran mensajes nuevos que comiencen con `CYBER:`; el resto de la conversación se ignora. El prefijo se elimina antes de registrar la instrucción en la sesión CYBER existente.
+- La activación y las instrucciones se deduplican por nodo de mensaje de la conversación y por identificador de entrada; la activación no amplía permisos ni reinicia el contrato.
+- ChatGPT ve los mensajes en la conversación normal y produce la respuesta visible. El endpoint de entrada del backend registra el texto y su identificador; no debe confundirse ese registro con la ejecución de una tarea autónoma de CYBER.
+- ChatGPT reevalúa la tarea con el nuevo contexto y CYBER sigue validando cualquier acción contra la política vigente.
 - Si el estado de ChatGPT no puede identificarse, el lector falla de forma cerrada y no procesa el texto.
 - Las respuestas capturadas llevan un identificador único para impedir que una misma respuesta active dos veces el ciclo.
 - La orden aparece en el panel lateral.
@@ -85,7 +89,9 @@ El servidor escucha únicamente en `127.0.0.1:8765`. Las rutas de sesión y coma
 ## Escucha y envío
 
 - El lector se ejecuta en la pestaña ChatGPT mientras esa pestaña permanece abierta.
-- Para cambiar o ampliar el objetivo durante una sesión, escribe y envía el mensaje directamente en el compositor normal de ChatGPT. No detengas ni reinicies el Bridge. La entrada se registra con el `task_id` activo; la allowlist y los límites del contrato no cambian.
+- Para activar CYBER, envía el mensaje independiente `NEXUS-7 ACTIVAR CYBER`. Después, dirige cada instrucción al Bridge con el prefijo `CYBER:`, por ejemplo: `CYBER: comprueba el estado del repositorio`. No detengas ni reinicies el Bridge.
+- Los mensajes normales sin el prefijo `CYBER:` se ignoran. Las instrucciones CYBER se registran con el `task_id` activo; la allowlist y los límites del contrato no cambian.
+- La activación se reinicia al detener la sesión, cerrar la pestaña o cambiar de conversación.
 - El panel lateral puede cerrarse sin detener la escucha.
 - Cerrar la pestaña de ChatGPT detiene la sesión.
 - El lector espera a que la última respuesta visible permanezca estable y, además, exige una señal positiva de interfaz inactiva (control de envío visible) antes de procesarla.
