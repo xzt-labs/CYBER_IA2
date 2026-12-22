@@ -62,7 +62,8 @@ class CapabilityEvidence:
 
     def __post_init__(self):
         _required_text(self.capability_id, "capability_id")
-        if self.verification_status not in _VERIFICATION_STATUSES:
+        if (not isinstance(self.verification_status, str)
+                or self.verification_status not in _VERIFICATION_STATUSES):
             raise CapabilityContractError("verification_status is unsupported.")
         refs = _identifier_list(self.evidence_refs, "evidence_refs")
         if self.verification_status == "verified" and not refs:
@@ -181,6 +182,7 @@ def evaluate_capability_requirements(
     required_capabilities: list[str] | tuple[str, ...],
     *,
     now: datetime | None = None,
+    max_age_seconds: int = 90 * 24 * 60 * 60,
 ) -> CapabilityCompatibility:
     """Check namespaced requirements without treating declarations as competence.
 
@@ -190,6 +192,8 @@ def evaluate_capability_requirements(
       tool.<id>       tool enabled for the agent
       competence.<id> independently verified competency evidence
 
+    Competency evidence is bound to the exact provider/model identity and is
+    stale after max_age_seconds (90 days by default), or at expires_at if sooner.
     Unknown namespaces and absent/stale competency evidence are indeterminate.
     Missing runtime/model/tool declarations and rejected competency are missing.
     """
@@ -199,6 +203,9 @@ def evaluate_capability_requirements(
     instant = now or datetime.now(timezone.utc)
     if not isinstance(instant, datetime) or instant.tzinfo is None or instant.utcoffset() is None:
         raise CapabilityContractError("now must be a timezone-aware datetime.")
+    if (isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int)
+            or max_age_seconds < 1):
+        raise CapabilityContractError("max_age_seconds must be a positive integer.")
     instant = instant.astimezone(timezone.utc)
 
     satisfied, missing, indeterminate = [], [], []
@@ -236,12 +243,17 @@ def evaluate_capability_requirements(
                 rejected = True
             elif item.verification_status != "verified":
                 uncertain = True
-            elif item.expires_at is not None and _aware_datetime(
-                item.expires_at, "expires_at"
-            ) <= instant:
-                uncertain = True
             else:
-                fresh_verified = True
+                tested_at = _aware_datetime(item.tested_at, "tested_at")
+                expired = (
+                    item.expires_at is not None
+                    and _aware_datetime(item.expires_at, "expires_at") <= instant
+                )
+                stale = (instant - tested_at).total_seconds() > max_age_seconds
+                if tested_at > instant or expired or stale:
+                    uncertain = True
+                else:
+                    fresh_verified = True
         if fresh_verified and not rejected and not uncertain:
             satisfied.append(requirement)
         elif rejected and not fresh_verified and not uncertain:
