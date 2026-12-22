@@ -21,5 +21,11 @@
     return { type: "instruction", text: instruction };
   }
 
-  return Object.freeze({ ACTIVATION_PHRASE, classifyUserMessage });
+  function shouldProcessAssistantResponse(activated, awaitingCyberResponse) {
+    return activated === true && awaitingCyberResponse === true;
+  }
+
+  return Object.freeze({
+    ACTIVATION_PHRASE, classifyUserMessage, shouldProcessAssistantResponse
+  });
 });
