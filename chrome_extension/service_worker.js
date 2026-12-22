@@ -277,7 +277,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     "CYBER_START_SESSION", "CYBER_STOP_SESSION", "CYBER_GET_STATE",
     "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION", "CYBER_ASSISTANT_RESPONSE",
     "CYBER_SESSION_CONTEXT_CHANGED", "CYBER_GENERATION_CANCELLED",
-    "CYBER_ACTIVATION_DETECTED", "CYBER_USER_INPUT", "CYBER_UNRELATED_USER_INPUT"
+    "CYBER_ACTIVATION_DETECTED", "CYBER_USER_INPUT", "CYBER_UNRELATED_USER_INPUT",
+    "CYBER_INPUT_DIAGNOSTIC"
   ];
   if (!message || !handledTypes.includes(message.type)) return false;
   (async () => {
@@ -299,6 +300,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: true, state: publicState(await rejectPending(message.action_id)) });
     } else if (message.type === "CYBER_ASSISTANT_RESPONSE") {
       await processAssistantResponse(message, sender);
+      sendResponse({ ok: true });
+    } else if (message.type === "CYBER_INPUT_DIAGNOSTIC") {
+      const state = await readState();
+      if (!state.active || !contentSender(sender, state) || message.task_id !== state.taskId
+          || typeof message.stage !== "string" || message.stage.length > 100) {
+        sendResponse({ ok: false, error: "Diagnóstico de detector no válido para la sesión activa." });
+        return;
+      }
+      state.lastInputDiagnostic = {
+        stage: message.stage,
+        userNodeCount: Number.isInteger(message.userNodeCount) ? message.userNodeCount : null,
+        timestamp: typeof message.timestamp === "string" ? message.timestamp : new Date().toISOString(),
+        detail: {
+          detectionModuleLoaded: typeof message.detectionModuleLoaded === "boolean"
+            ? message.detectionModuleLoaded : undefined,
+          initialUserNodeCount: Number.isInteger(message.initialUserNodeCount)
+            ? message.initialUserNodeCount : undefined,
+          unprocessedVisibleMessages: Number.isInteger(message.unprocessedVisibleMessages)
+            ? message.unprocessedVisibleMessages : undefined,
+          detectorActive: typeof message.detectorActive === "boolean"
+            ? message.detectorActive : undefined,
+          locallyActivated: typeof message.locallyActivated === "boolean"
+            ? message.locallyActivated : undefined,
+          error: typeof message.error === "string" ? message.error.slice(0, 300) : undefined
+        }
+      };
+      await writeState(state);
       sendResponse({ ok: true });
     } else if (message.type === "CYBER_ACTIVATION_DETECTED") {
       const state = await readState();
