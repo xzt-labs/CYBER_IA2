@@ -466,10 +466,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         id: message.input_id, text: normalizedInput, receivedAt: new Date().toISOString()
       }];
       state.generationCancelled = false;
-      state.awaitingCyberResponse = true;
-      state.status = "Instrucción CYBER registrada; esperando la respuesta de ChatGPT. Contrato y permisos sin cambios.";
+      state.awaitingCyberResponse = false;
+      state.planning = true;
+      state.status = "Instrucción recibida; solicitando un plan validado a TaskPlanner. Sin ejecución de tareas.";
       await writeState(state);
-      sendResponse({ ok: true });
+      try {
+        const planned = await backend("/api/model/plan", {
+          task_id: state.taskId,
+          input_id: message.input_id,
+          objective: normalizedInput
+        }, state.token);
+        state = await readState();
+        if (!state.active) {
+          sendResponse({ ok: false, error: "La sesión se detuvo antes de confirmar el plan." });
+          return;
+        }
+        if (planned.planning_only !== true || planned.execution_started !== false
+            || !planned.plan || !Array.isArray(planned.task_steps)) {
+          throw new Error("TaskPlanner devolvió una respuesta fuera del contrato planning-only.");
+        }
+        state.planning = false;
+        state.plan = planned.plan;
+        state.planSteps = planned.task_steps;
+        state.lastPlanInputId = message.input_id;
+        state.status = "Plan validado por TaskPlanner. Solo planificación: ningún ejecutor ni herramienta fue invocado.";
+        await writeState(state);
+        sendResponse({ ok: true, planning_only: true, plan_id: planned.plan.plan_id });
+      } catch (error) {
+        state = await readState();
+        if (state.active) {
+          state.planning = false;
+          state.plan = null;
+          state.planSteps = null;
+          state.status = "Planificación bloqueada; no se ejecutó ninguna tarea: " + error.message;
+          await writeState(state);
+        }
+        sendResponse({ ok: false, blocked: true, error: error.message });
+      }
     } else if (message.type === "CYBER_SESSION_CONTEXT_CHANGED") {
       const state = await readState();
       if (state.active && contentSender(sender, state) && message.task_id === state.taskId) {
