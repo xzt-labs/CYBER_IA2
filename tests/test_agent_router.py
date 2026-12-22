@@ -192,6 +192,24 @@ class RoleBasedStepExecutorTests(unittest.TestCase):
         self.assertEqual(result["reason"], "unknown_agent_capability_manifest")
         self.assertEqual(worker.calls, [])
 
+    def test_dispatch_rechecks_manifest_identity_after_executor_model_switch(self):
+        worker = FakeExecutor()
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-agent", provider=worker.provider, model=worker.model,
+            functional_capabilities=("task.execute",),
+        )
+        router = RoleBasedStepExecutor(
+            {"worker": worker}, capability_manifests_by_role={"worker": manifest}
+        )
+        worker.model = "replacement-model"
+        result = router.execute({}, {
+            "id": "s1", "agent_role": "worker",
+            "capability_requirements": ["agent.task.execute"],
+        })
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "capability_manifest_identity_mismatch")
+        self.assertEqual(worker.calls, [])
+
     def test_malformed_manifest_requirements_fail_closed(self):
         worker = FakeExecutor()
         manifest = AgentCapabilityManifest(
