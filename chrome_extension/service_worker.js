@@ -299,7 +299,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: true, state: publicState(state) });
     } else if (message.type === "CYBER_STOP_SESSION") {
       const state = await stopSession();
-      sendResponse({ ok: true, state });
+      sendResponse({ ok: true, state: publicState(state) });
     } else if (message.type === "CYBER_GET_STATE") {
       sendResponse({ ok: true, state: publicState(await readState()) });
     } else if (message.type === "CYBER_APPROVE_ACTION") {
