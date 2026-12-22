@@ -11,6 +11,7 @@ const command = document.getElementById("command");
 const approve = document.getElementById("approve");
 const reject = document.getElementById("reject");
 const result = document.getElementById("result");
+const assistantResponse = document.getElementById("assistant-response");
 
 let pendingAction = null;
 let active = false;
@@ -23,6 +24,9 @@ function updateState(state) {
   objective.disabled = active;
   token.disabled = active;
   status.textContent = state?.status || (active ? "Sesión activa." : "Sesión inactiva.");
+  if (state?.lastAssistantResponse) {
+    assistantResponse.textContent = state.lastAssistantResponse.text;
+  }
   if (state?.result) result.textContent = JSON.stringify(state.result, null, 2);
   if (state?.pending) {
     pendingAction = state.pending;

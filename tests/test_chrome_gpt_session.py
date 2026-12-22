@@ -44,6 +44,15 @@ class ChromeGPTSessionContractTests(unittest.TestCase):
                 with self.assertRaises(SessionContractError):
                     build_session_contract(objective, mode, task_id)
 
+    def test_live_user_input_preserves_task_identity_and_never_expands_policy(self):
+        contract = build_session_contract("Inspect repository state", "autonomous", "task-live")
+        self.assertEqual(contract["live_user_input"]["enabled"], True)
+        self.assertTrue(contract["live_user_input"]["preserve_task_id"])
+        self.assertTrue(contract["live_user_input"]["preserve_contract_and_policy"])
+        self.assertFalse(contract["live_user_input"]["may_grant_capabilities"])
+        self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
+        self.assertEqual(contract["limits"]["max_actions_per_task"], 12)
+
     def test_rendered_message_contains_full_contract_and_no_implicit_send(self):
         contract = build_session_contract("Check status", "autonomous", "task-4")
         message = render_session_message(contract)

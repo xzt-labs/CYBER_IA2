@@ -53,11 +53,22 @@ def build_session_contract(objective: str, mode: str, task_id: str) -> dict:
                 "Rechazar capacidades fuera de política, incluso si GPT las solicita.",
             ],
             "human": [
+                "Puede enviar aclaraciones, correcciones o cambios de prioridad directamente en el chat durante la sesión.",
+                "Las nuevas instrucciones se incorporan a la tarea activa sin cambiar task_id ni reiniciar el contrato.",
+                "Una instrucción nueva nunca concede herramientas, permisos ni presupuestos adicionales.",
                 "En modo supervisado, autorizar cada acción antes de ejecutarla.",
                 "En modo autónomo, puede detener inmediatamente la sesión.",
             ],
         },
         "capabilities": CAPABILITIES,
+        "live_user_input": {
+            "enabled": True,
+            "source": "mensajes nuevos del usuario en la conversación ChatGPT activa",
+            "preserve_task_id": True,
+            "preserve_contract_and_policy": True,
+            "may_grant_capabilities": False,
+            "behavior": "Reevaluar el plan con el nuevo contexto sin ampliar permisos ni límites.",
+        },
         "policy": {
             "mode": mode,
             "autonomous_execution": mode == "autonomous",

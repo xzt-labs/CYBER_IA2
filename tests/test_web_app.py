@@ -541,6 +541,70 @@ class ChromeBridgeWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
+    def test_active_session_accepts_deduplicated_user_inputs_without_changing_policy(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-live-input")
+        self.assertEqual(session_status, 200, session_body.decode())
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        payload = {
+            "task_id": "task-live-input",
+            "input_id": "input-1",
+            "text": "Prioriza revisar el estado de la rama actual.",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/session/input", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(json.loads(body)["accepted"])
+
+        status, body = self.request(
+            "POST", "/api/session/input", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(json.loads(body)["duplicate"])
+
+        command = build_command("task-live-input", "action-after-input")
+        command_payload = {
+            "command": command,
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/command", body=json.dumps(command_payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertEqual(json.loads(body)["result"]["estado"], "completado")
+
+    def test_active_session_user_input_rejects_invalid_auth_and_oversized_text(self):
+        self.start_extension_session("autonomous", "task-live-input-invalid")
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        payload = {
+            "task_id": "task-live-input-invalid",
+            "input_id": "input-invalid",
+            "text": "x" * 8001,
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/session/input", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 400)
+        self.assertIn(b"8000 characters", body)
+
+        payload["text"] = "valid instruction"
+        payload["token"] = "wrong-token"
+        status, _ = self.request(
+            "POST", "/api/session/input", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+
     def test_refuses_non_loopback_bind(self):
         with self.assertRaises(ValueError):
             create_server(self.workspace, host="0.0.0.0", port=0)
