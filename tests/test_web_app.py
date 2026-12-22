@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from model_gateway import ModelResponse, ToolCall
 from web_app import create_server
+from chrome_gpt_commands import build_command
 
 
 class FakeGateway:
@@ -52,10 +54,12 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.workspace = Path(self.tmp.name) / "workspace"
         self.workspace.mkdir()
         (self.workspace / "note.txt").write_text("read-only fixture", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.workspace), "init", "-q"], check=True)
         self.ledger_path = Path(self.tmp.name) / "ledger.sqlite3"
         self.server = create_server(
             self.workspace, port=0, gateway_factory=FakeGateway,
             ledger_path=self.ledger_path,
+            command_db_path=Path(self.tmp.name) / "chrome-commands.sqlite3",
         )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -237,6 +241,56 @@ class ChromeBridgeWebTests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(status, 400)
+
+
+    def test_extension_command_executes_git_status_and_is_idempotent(self):
+        command = build_command("task-http", "action-http")
+        payload = {
+            "command": command,
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        status, body = self.request(
+            "POST", "/api/command", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        first = json.loads(body)["result"]
+        self.assertEqual(first["estado"], "completado")
+        self.assertIn("status", first["resultado"])
+
+        status, body = self.request(
+            "POST", "/api/command", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        second = json.loads(body)["result"]
+        self.assertTrue(second["repetida"])
+        self.assertEqual(second["resultado"], first["resultado"])
+
+    def test_extension_command_rejects_invalid_authentication_and_origin(self):
+        command = build_command("task-http", "action-auth")
+        payload = {
+            "command": command,
+            "extension_id": "test-extension-id",
+            "token": "wrong-token",
+        }
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        status, _ = self.request(
+            "POST", "/api/command", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+        headers["Origin"] = "chrome-extension://attacker"
+        payload["token"] = "local-test-token"
+        status, _ = self.request(
+            "POST", "/api/command", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
 
     def test_refuses_non_loopback_bind(self):
         with self.assertRaises(ValueError):
