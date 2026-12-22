@@ -539,9 +539,24 @@ class AgentExecutorTests(unittest.TestCase):
             events = ledger.history(namespace="cyber_ia2.agent_tools", limit=20)
             statuses = [event["status"] for event in events]
             phases = [event["metadata"].get("phase") for event in events]
+            completed_tool_events = [
+                event for event in events
+                if event["status"] == "completed"
+                and event["tool"] != "model.inference"
+            ]
+            inference_events = [
+                event for event in events
+                if event["tool"] == "model.inference"
+            ]
             self.assertEqual(statuses.count("started"), 2)
             self.assertEqual(statuses.count("failed"), 1)
-            self.assertEqual(statuses.count("completed"), 3)
+            self.assertEqual(len(completed_tool_events), 3)
+            self.assertEqual(len(inference_events), 1)
+            self.assertEqual(inference_events[0]["status"], "completed")
+            self.assertEqual(
+                inference_events[0]["metadata"]["phase"],
+                "model_inference_result",
+            )
             self.assertIn("tool_result_returned_to_model", phases)
             calls = [event["metadata"].get("call_id") for event in events]
             self.assertIn("retry-1", calls)
