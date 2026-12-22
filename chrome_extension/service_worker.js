@@ -1,5 +1,7 @@
 "use strict";
 
+importScripts("input_detection.js");
+
 const STATE_KEY = "cyberBridgeSession";
 const LAUNCHER = "<<<CYBER_EXECUTE_V1>>>";
 const DONE = "<<<CYBER_DONE_V1>>>";
@@ -157,7 +159,9 @@ async function processAssistantResponse(message, sender) {
       text: message.text.slice(0, 20000),
       capturedAt: new Date().toISOString()
     };
-    if (!state.awaitingCyberResponse) {
+    if (!globalThis.CYBER_INPUT_DETECTION.shouldProcessAssistantResponse(
+      state.activated, state.awaitingCyberResponse
+    )) {
       state.status = state.activated
         ? "Respuesta de conversación normal ignorada por el protocolo CYBER."
         : "Respuesta capturada; CYBER sigue esperando la frase de activación.";
