@@ -5,8 +5,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_router import RoleBasedStepExecutor
-from capability_contract import AgentCapabilityManifest
 from autonomous_controller import AutonomousTaskController
+from capability_contract import AgentCapabilityManifest
 from task_planner import TaskPlanner
 
 
