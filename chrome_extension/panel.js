@@ -13,6 +13,7 @@ const approve = document.getElementById("approve");
 const reject = document.getElementById("reject");
 const result = document.getElementById("result");
 const assistantResponse = document.getElementById("assistant-response");
+const diagnostics = document.getElementById("diagnostics");
 
 let pendingAction = null;
 let active = false;
@@ -30,6 +31,11 @@ function updateState(state) {
     : (active ? "Activación: pendiente de NEXUS-7 ACTIVAR CYBER." : "Activación: sesión inactiva.");
   if (state?.lastAssistantResponse) {
     assistantResponse.textContent = state.lastAssistantResponse.text;
+  }
+  if (diagnostics) {
+    diagnostics.textContent = state?.lastInputDiagnostic
+      ? JSON.stringify(state.lastInputDiagnostic, null, 2)
+      : "Sin eventos del detector todavía. Inicia una sesión y envía la frase de activación en la pestaña vinculada.";
   }
   if (state?.result) result.textContent = JSON.stringify(state.result, null, 2);
   if (state?.pending) {
