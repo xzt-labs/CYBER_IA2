@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_router import RoleBasedStepExecutor
+from capability_contract import AgentCapabilityManifest
 from autonomous_controller import AutonomousTaskController
 from task_planner import TaskPlanner
 
@@ -52,6 +53,7 @@ def build_autonomous_controller(
     research_tools=(),
     allowed_tools_by_role: Mapping[str, Any] | None = None,
     capabilities_by_role: Mapping[str, Any] | None = None,
+    capability_manifests_by_role: Mapping[str, AgentCapabilityManifest] | None = None,
     planner_options: dict | None = None,
     controller_options: dict | None = None,
     resource_budget=None,
@@ -61,8 +63,10 @@ def build_autonomous_controller(
     An empty global allowlist means derive its ceiling from the explicitly
     configured specialists. A non-empty caller allowlist is a hard upper bound.
     Role-specific tool allowlists can only narrow that global set. Capability
-    profiles declare runtime-enabled functions for each role; they do not assert
-    semantic competence. Missing profiles fail closed for steps with requirements.
+    Legacy capability profiles declare runtime-enabled functions. Optional
+    provider/model-bound manifests additionally check namespaced functional,
+    model, tool and independently evidenced competence requirements. Neither
+    declaration path replaces independent result verification by VERITAS.
     """
     if not isinstance(executors_by_role, Mapping) or not executors_by_role:
         raise ValueError("At least one explicitly configured specialist role is required.")
@@ -133,6 +137,7 @@ def build_autonomous_controller(
     dispatcher = RoleBasedStepExecutor(
         executors_by_role,
         capabilities_by_role=capabilities_by_role,
+        capability_manifests_by_role=capability_manifests_by_role,
     )
     controller_kwargs = dict(controller_options or {})
     configured_budget = controller_kwargs.pop("resource_budget", None)
