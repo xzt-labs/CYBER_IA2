@@ -196,7 +196,7 @@ def create_server(
             if not self._local_request():
                 return
             route_path = urlsplit(self.path).path
-            if route_path not in {"/api/run", "/api/capture", "/api/command", "/api/session", "/api/session/stop"}:
+            if route_path not in {"/api/run", "/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve"}:
                 self._send_json(404, {"error": "Not found."})
                 return
 
@@ -206,7 +206,7 @@ def create_server(
                 if (not extension_id or self.headers.get("Origin") != expected_origin):
                     self._send_json(403, {"error": "Extension origin rejected."})
                     return
-                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else (MAX_SESSION_BYTES if route_path in {"/api/session", "/api/session/stop"} else MAX_CAPTURE_BYTES)
+                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else (MAX_SESSION_BYTES if route_path in {"/api/session", "/api/session/stop", "/api/session/approve"} else MAX_CAPTURE_BYTES)
             else:
                 expected_origin = f"http://127.0.0.1:{self.server.server_port}"
                 if self.headers.get("Origin") != expected_origin:
@@ -259,6 +259,7 @@ def create_server(
                         "contract": contract,
                         "stopped": False,
                         "action_ids": set(),
+                        "approved_action_ids": set(),
                     }
                 self._send_json(200, {
                     "contract": contract,
@@ -286,6 +287,32 @@ def create_server(
                 self._send_json(200, {"stopped": True, "task_id": payload["task_id"]})
                 return
 
+            if route_path == "/api/session/approve":
+                required = {"task_id", "action_id", "extension_id", "token"}
+                if (not isinstance(payload, dict) or set(payload) != required
+                        or not all(isinstance(payload.get(key), str) for key in required)):
+                    self._send_json(400, {"error": "Expected task_id, action_id and local authentication fields."})
+                    return
+                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
+                if (payload["extension_id"] != extension_id or not expected_token
+                        or not hmac.compare_digest(payload["token"].encode("utf-8"), expected_token.encode("utf-8"))):
+                    self._send_json(403, {"error": "Extension authentication failed."})
+                    return
+                with session_lock:
+                    session = active_sessions.get(payload["task_id"])
+                    if session is None or session["stopped"]:
+                        self._send_json(404, {"error": "Active session not found."})
+                        return
+                    if session["contract"]["mode"] != "supervised":
+                        self._send_json(403, {"error": "Human approval is only valid in supervised mode."})
+                        return
+                    if payload["action_id"] not in session["action_ids"] and len(session["action_ids"]) >= 12:
+                        self._send_json(429, {"error": "Session action budget exhausted."})
+                        return
+                    session["approved_action_ids"].add(payload["action_id"])
+                self._send_json(200, {"approved": True, "task_id": payload["task_id"], "action_id": payload["action_id"]})
+                return
+
             if route_path == "/api/command":
                 if (not isinstance(payload, dict)
                         or set(payload) != {"command", "extension_id", "token"}
@@ -311,9 +338,12 @@ def create_server(
                     if session is None or session["stopped"]:
                         self._send_json(403, {"error": "No active CYBER session for this task."})
                         return
-                    if session["contract"]["mode"] != "autonomous":
-                        self._send_json(403, {"error": "Supervised sessions require a human approval path."})
-                        return
+                    if session["contract"]["mode"] == "supervised":
+                        approved = session["approved_action_ids"]
+                        if order["action_id"] not in approved:
+                            self._send_json(403, {"error": "Supervised action has not been explicitly approved."})
+                            return
+                        approved.remove(order["action_id"])
                     action_ids = session["action_ids"]
                     if order["action_id"] not in action_ids and len(action_ids) >= 12:
                         self._send_json(429, {"error": "Session action budget exhausted."})
