@@ -536,7 +536,9 @@ def create_server(
         daemon_threads = True
         allow_reuse_address = True
 
-    return LocalOnlyServer((host, port), Handler)
+    server = LocalOnlyServer((host, port), Handler)
+    server.chatgpt_web_transport = model_transport
+    return server
 
 
 def main() -> None:
