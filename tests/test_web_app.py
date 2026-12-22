@@ -46,6 +46,8 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.previous_model = os.environ.get("OPENAI_MODEL")
         self.previous_extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID")
         self.previous_extension_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN")
+        self.previous_commands_enabled = os.environ.get("CYBER_CHROME_COMMANDS_ENABLED")
+        os.environ["CYBER_CHROME_COMMANDS_ENABLED"] = "1"
         os.environ["CYBER_CHROME_EXTENSION_ID"] = "test-extension-id"
         os.environ["CYBER_CHROME_EXTENSION_TOKEN"] = "local-test-token"
         os.environ["OPENAI_API_KEY"] = "test-key-not-for-output"
@@ -87,6 +89,10 @@ class ChromeBridgeWebTests(unittest.TestCase):
             os.environ.pop("CYBER_CHROME_EXTENSION_TOKEN", None)
         else:
             os.environ["CYBER_CHROME_EXTENSION_TOKEN"] = self.previous_extension_token
+        if self.previous_commands_enabled is None:
+            os.environ.pop("CYBER_CHROME_COMMANDS_ENABLED", None)
+        else:
+            os.environ["CYBER_CHROME_COMMANDS_ENABLED"] = self.previous_commands_enabled
 
     def request(self, method, path, body=None, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -269,6 +275,25 @@ class ChromeBridgeWebTests(unittest.TestCase):
         second = json.loads(body)["result"]
         self.assertTrue(second["repetida"])
         self.assertEqual(second["resultado"], first["resultado"])
+
+    def test_extension_command_is_disabled_without_explicit_opt_in(self):
+        command = build_command("task-http", "action-disabled")
+        payload = {
+            "command": command,
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        os.environ["CYBER_CHROME_COMMANDS_ENABLED"] = "0"
+        status, body = self.request(
+            "POST", "/api/command", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+        self.assertIn(b"disabled", body)
+        os.environ["CYBER_CHROME_COMMANDS_ENABLED"] = "1"
 
     def test_extension_command_rejects_invalid_authentication_and_origin(self):
         command = build_command("task-http", "action-auth")
