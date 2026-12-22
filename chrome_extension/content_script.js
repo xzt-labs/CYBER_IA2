@@ -145,7 +145,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       const decision = globalThis.CYBER_INPUT_DETECTION.classifyUserMessage(
         normalized, runtime.activated
       );
-      if (decision.type === "ignore" || decision.type === "already_activated") {
+      if (decision.type === "ignore") {
         runtime.processedUserNodes.add(node);
         runtime.lastProcessedUserNode = node;
         continue;
