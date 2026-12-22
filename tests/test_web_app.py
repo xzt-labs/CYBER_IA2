@@ -267,6 +267,91 @@ class ChromeBridgeWebTests(unittest.TestCase):
             },
         )
 
+    def test_correlated_model_transport_round_trip_requires_extension_auth(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-model-http")
+        self.assertEqual(session_status, 200, session_body.decode())
+        transport = self.server.chatgpt_web_transport
+        exchange_result = {}
+        finished = threading.Event()
+
+        def run_exchange():
+            try:
+                exchange_result["response"] = transport.exchange(
+                    "task-model-http",
+                    {"protocol": "CYBER_MODEL_EXCHANGE_V1",
+                     "messages": [{"role": "user", "content": "return a plan"}]},
+                    timeout=2,
+                )
+            except Exception as error:
+                exchange_result["error"] = error
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=run_exchange, daemon=True)
+        worker.start()
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        poll_payload = {
+            "task_id": "task-model-http",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/model/poll", body=json.dumps({**poll_payload, "token": "wrong"}),
+            headers=headers,
+        )
+        self.assertEqual(status, 403)
+
+        deadline = time.monotonic() + 1
+        request = None
+        while time.monotonic() < deadline and request is None:
+            status, body = self.request(
+                "POST", "/api/model/poll", body=json.dumps(poll_payload), headers=headers,
+            )
+            self.assertEqual(status, 200, body.decode())
+            request = json.loads(body)["request"]
+            if request is None:
+                time.sleep(0.005)
+        self.assertIsNotNone(request)
+        self.assertEqual(request["task_id"], "task-model-http")
+        self.assertEqual(request["protocol"], "CYBER_MODEL_REQUEST_V1")
+
+        response_payload = {
+            "task_id": "task-model-http",
+            "request_id": request["request_id"],
+            "response": {"protocol": "CYBER_MODEL_RESPONSE_V1", "content": "verified response"},
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/model/respond", body=json.dumps(response_payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(finished.wait(1))
+        worker.join(timeout=1)
+        self.assertNotIn("error", exchange_result)
+        self.assertEqual(exchange_result["response"]["content"], "verified response")
+
+        status, body = self.request(
+            "POST", "/api/model/respond", body=json.dumps(response_payload), headers=headers,
+        )
+        self.assertEqual(status, 409)
+
+    def test_model_transport_rejects_wrong_extension_origin(self):
+        self.start_extension_session("autonomous", "task-model-origin")
+        payload = {
+            "task_id": "task-model-origin",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, _ = self.request(
+            "POST", "/api/model/poll", body=json.dumps(payload),
+            headers={"Origin": "chrome-extension://attacker", "Content-Type": "text/plain"},
+        )
+        self.assertEqual(status, 403)
+
     def test_extension_command_executes_git_status_and_is_idempotent(self):
         session_status, session_body = self.start_extension_session("autonomous", "task-http")
         self.assertEqual(session_status, 200, session_body.decode())
