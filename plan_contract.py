@@ -86,6 +86,12 @@ def validate_plan_shape(plan: Any) -> dict[str, Any]:
         _string_list(step.get("skill_ids"), f"{prefix}.skill_ids", maximum=MAX_SKILLS)
         _text(step.get("agent_role"), f"{prefix}.agent_role")
         _string_list(step.get("required_capabilities"), f"{prefix}.required_capabilities")
+        # New namespaced manifest requirements are separate from legacy runtime
+        # capability IDs; never rewrite or infer one format from the other.
+        _string_list(
+            step.get("capability_requirements", []),
+            f"{prefix}.capability_requirements",
+        )
         _string_list(step.get("allowed_tools"), f"{prefix}.allowed_tools", maximum=MAX_TOOLS)
         _string_list(step.get("expected_evidence"), f"{prefix}.expected_evidence")
         _string_list(step.get("stop_conditions"), f"{prefix}.stop_conditions")
