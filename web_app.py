@@ -265,6 +265,7 @@ def create_server(
                         "stopped": False,
                         "action_ids": set(),
                         "approved_action_ids": set(),
+                        "executing": False,
                     }
                 self._send_json(200, {
                     "contract": contract,
@@ -346,6 +347,9 @@ def create_server(
                     if session is None or session["stopped"]:
                         self._send_json(403, {"error": "No active CYBER session for this task."})
                         return
+                    if session["executing"]:
+                        self._send_json(409, {"error": "Another action is already executing for this session."})
+                        return
                     if session["contract"]["mode"] == "supervised":
                         approved = session["approved_action_ids"]
                         if order["action_id"] not in approved:
@@ -357,6 +361,7 @@ def create_server(
                         self._send_json(429, {"error": "Session action budget exhausted."})
                         return
                     action_ids.add(order["action_id"])
+                    session["executing"] = True
                 try:
                     result = execute_command(payload["command"], root, command_database)
                 except CommandRejected as error:
@@ -365,6 +370,11 @@ def create_server(
                 except (OSError, ValueError):
                     self._send_json(400, {"error": "Command could not be processed."})
                     return
+                finally:
+                    with session_lock:
+                        current = active_sessions.get(order["task_id"])
+                        if current is not None:
+                            current["executing"] = False
                 self._send_json(200, {"result": result})
                 return
 
