@@ -357,6 +357,11 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
         sendResponse({ ok: false, error: "No hay una sesión activa para devolver el resultado." });
         return false;
       }
+      if (message.autoSubmit === true
+          && globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) === "generating") {
+        sendResponse({ ok: false, error: "ChatGPT aún está generando otra respuesta; no se enviará una solicitud correlacionada." });
+        return false;
+      }
       const action = message.autoSubmit === true
         ? submitText(message.text)
         : Promise.resolve().then(() => setComposerText(message.text));
