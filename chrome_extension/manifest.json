@@ -4,7 +4,7 @@
   "version": "0.5.0",
   "description": "Conecta ChatGPT con CYBER en modos supervisado y autónomo con política local.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel", "alarms"],
   "host_permissions": [
     "https://chatgpt.com/*",
     "http://127.0.0.1:8765/*"
