@@ -140,9 +140,13 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
     elif current["status"] == "pending":
         current = transition_task(current, "running", reason="execution_started")
     role_identity_reader = getattr(executor, "role_identities", None)
-    if callable(role_identity_reader):
+    role_identity_snapshot = (
+        role_identity_reader(copy.deepcopy(current))
+        if callable(role_identity_reader) else None
+    )
+    if role_identity_snapshot is not None:
         try:
-            current_roles = role_identity_reader(copy.deepcopy(current))
+            current_roles = role_identity_snapshot
             if not isinstance(current_roles, dict):
                 raise OrchestrationError("Executor returned malformed role identities.")
             pending_roles = set()
