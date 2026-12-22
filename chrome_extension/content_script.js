@@ -37,10 +37,30 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
   }
 
   function sendButton() {
-    return document.querySelector(
-      'button[data-testid="send-button"], button[aria-label="Send prompt"], ' +
-      'button[aria-label="Enviar mensaje"]'
-    );
+    const composer = composerNode();
+    const form = composer?.closest("form");
+    const scopedButtons = form ? Array.from(form.querySelectorAll("button")) : [];
+    const globalButtons = Array.from(document.querySelectorAll(
+      'button[data-testid*="send" i], button[aria-label*="send" i], ' +
+      'button[aria-label*="enviar" i]'
+    ));
+    const candidates = [...new Set([...scopedButtons, ...globalButtons])];
+
+    // Prefer explicit send controls; use the composer form's submit button as
+    // a fallback for ChatGPT UI variants whose accessible label has changed.
+    const labeled = candidates.find(button => {
+      const label = [
+        button.getAttribute("aria-label"),
+        button.getAttribute("data-testid"),
+        button.getAttribute("title")
+      ].filter(Boolean).join(" ").toLocaleLowerCase();
+      return /\\b(send|enviar)\\b/.test(label);
+    });
+    if (labeled) return labeled;
+
+    return scopedButtons.find(button =>
+      button.type === "submit" && !button.disabled
+    ) || scopedButtons.find(button => button.type === "submit") || null;
   }
 
   function setComposerText(text) {
