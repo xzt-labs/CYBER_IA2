@@ -56,7 +56,7 @@ def create_task(task_id: str, objective: str, *, scope=None, constraints=None,
         "decisions": [], "evidence_refs": [], "artifacts": [],
         "failures": [], "context": copy.deepcopy(context if context is not None else {}),
         "messages": [], "results": {}, "created_at": now, "updated_at": now,
-        "execution": {"provider": provider, "model": model},
+        "execution": {"provider": provider, "model": model, "role_identities": {}},
     }
     validate_task(task)
     return task
@@ -161,6 +161,18 @@ def validate_task(task: Any) -> dict[str, Any]:
         value = task["execution"].get(key)
         if value is not None and not isinstance(value, str):
             raise TaskContractError(f"execution.{key} debe ser texto o null.")
+    role_identities = task["execution"].get("role_identities", {})
+    if not isinstance(role_identities, dict):
+        raise TaskContractError("execution.role_identities debe ser un objeto.")
+    for role, identity in role_identities.items():
+        if not isinstance(role, str) or not role.strip() or not isinstance(identity, dict):
+            raise TaskContractError("execution.role_identities debe mapear roles a identidades.")
+        for key in ("provider", "model"):
+            value = identity.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise TaskContractError(
+                    f"execution.role_identities[{role!r}].{key} debe ser texto no vacío."
+                )
     for field in ("created_at", "updated_at"):
         value = _nonempty(task[field], field)
         try:
