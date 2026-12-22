@@ -93,6 +93,8 @@ from task_orchestrator import resume_task
 class RestartedExecutor:
     provider = "fake-provider"
     model = "fake-model"
+    def validate_resume(self, task, previous_identity, current_identity):
+        return {"status": "compatible", "checked_pending_steps": list(task["pending_steps"])}
     def execute(self, task, step):
         return {"status": "completed", "output": "verified after restart"}
 
