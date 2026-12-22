@@ -352,9 +352,6 @@ def create_server(
                         self._send_json(429, {"error": "Session action budget exhausted."})
                         return
                     action_ids.add(order["action_id"])
-                if os.environ.get("CYBER_CHROME_COMMANDS_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
-                    self._send_json(403, {"error": "Command execution is disabled; enable it explicitly for a local test."})
-                    return
                 try:
                     result = execute_command(payload["command"], root, command_database)
                 except CommandRejected as error:
