@@ -47,6 +47,12 @@ class ChatGPTWebTransport:
 
         return exchange
 
+    def gateway_for_task(self, task_id: str, *, timeout: float = 120.0):
+        """Build a provider-neutral gateway bound to this exact task session."""
+        from chatgpt_web_gateway import ChatGPTWebGateway
+
+        return ChatGPTWebGateway(self.exchange_for_task(task_id, timeout=timeout))
+
     def exchange(
         self, task_id: str, envelope: Mapping[str, Any], *, timeout: float = 120.0
     ) -> dict[str, Any]:
