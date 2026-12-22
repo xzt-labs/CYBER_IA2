@@ -109,20 +109,45 @@ class ModelGatewayInteroperabilityTests(unittest.TestCase):
                 self.assertEqual(invocations, [{"key": "value"}])
                 self.assertEqual(len(gateway.calls), 2)
                 self.assertTrue(ledger.verify()["valid"])
+
+                events = ledger.history(
+                    namespace="cyber_ia2.agent_tools", limit=20
+                )
                 inference_events = [
-                    event for event in ledger.history(
-                        namespace="cyber_ia2.agent_tools", limit=20
-                    )
+                    event for event in events
                     if event["tool"] == "model.inference"
                 ]
-                self.assertEqual(len(inference_events), 2)
+                self.assertEqual(len(inference_events), 1)
+                self.assertEqual(inference_events[0]["metadata"]["model_turn"], 2)
+                self.assertEqual(inference_events[0]["status"], "completed")
                 self.assertEqual(
-                    {event["metadata"]["provider"] for event in inference_events},
-                    {provider},
+                    inference_events[0]["metadata"]["provider"], provider,
                 )
+                self.assertEqual(inference_events[0]["model"], model)
+
+                requested_tool_events = [
+                    event for event in events
+                    if event["tool"] == "notes.lookup"
+                    and event["metadata"].get("phase") == "model_requested_tool"
+                ]
+                executed_tool_events = [
+                    event for event in events
+                    if event["tool"] == "notes.lookup"
+                    and event["metadata"].get("phase") == "tool_execution_result"
+                ]
+                recovery_events = [
+                    event for event in events
+                    if event["tool"] == "notes.lookup"
+                    and event["metadata"].get("phase") == "tool_result_returned_to_model"
+                ]
+                self.assertEqual(len(requested_tool_events), 1)
+                self.assertEqual(requested_tool_events[0]["status"], "started")
+                self.assertEqual(len(executed_tool_events), 1)
+                self.assertEqual(executed_tool_events[0]["status"], "completed")
+                self.assertEqual(len(recovery_events), 1)
+                self.assertEqual(recovery_events[0]["status"], "completed")
                 self.assertEqual(
-                    {event["model"] for event in inference_events},
-                    {model},
+                    recovery_events[0]["metadata"]["call_id"], "fixture-call-1",
                 )
 
     def test_provider_replacement_between_steps_preserves_external_task_identity(self):
