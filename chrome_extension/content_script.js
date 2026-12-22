@@ -129,7 +129,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.activated = false;
     runtime.processedUserNodes = new WeakSet();
   }
-  function inspectUserInput() {
+  async function inspectUserInput() {
     if (!runtime.active || !globalThis.CYBER_INPUT_DETECTION) return;
     for (const node of userNodes()) {
       if (runtime.processedUserNodes.has(node)) continue;
@@ -153,23 +153,24 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       runtime.processedUserNodes.add(node);
       runtime.lastProcessedUserNode = node;
       if (decision.type === "activate") {
-        runtime.activated = true;
-        chrome.runtime.sendMessage({
+        const response = await chrome.runtime.sendMessage({
           type: "CYBER_ACTIVATION_DETECTED", task_id: runtime.taskId
-        }).catch(() => {});
+        }).catch(() => null);
+        if (!response?.ok) continue;
+        runtime.activated = true;
         continue;
       }
       if (decision.type === "instruction") {
         const inputId = crypto.randomUUID();
         runtime.cancelled = false;
-        chrome.runtime.sendMessage({
+        await chrome.runtime.sendMessage({
           type: "CYBER_USER_INPUT", task_id: runtime.taskId,
           input_id: inputId, text: decision.text
-        }).catch(() => {});
+        }).catch(() => null);
       }
     }
   }
-  function inspectLatestResponse() {
+  async function inspectLatestResponse() {
     if (!runtime.active) return;
     if (runtime.conversationPath && location.pathname !== runtime.conversationPath) {
       chrome.runtime.sendMessage({
@@ -178,7 +179,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       stopObserver();
       return;
     }
-    inspectUserInput();
+    await inspectUserInput();
     if (runtime.cancelled) return;
     const nodes = assistantNodes();
     const node = nodes.at(-1);
@@ -219,7 +220,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.observer = new MutationObserver(() => {
       if (!runtime.active) return;
       if (runtime.debounce) clearTimeout(runtime.debounce);
-      runtime.debounce = setTimeout(inspectLatestResponse, 700);
+      runtime.debounce = setTimeout(() => { inspectLatestResponse().catch(() => {}); }, 700);
     });
     runtime.observer.observe(document.body, {
       childList: true, subtree: true, characterData: true, attributes: true,
