@@ -67,9 +67,22 @@
     return Boolean(control && isVisible(control));
   }
 
+  function hasFinalResponseMarker(node) {
+    if (!node || typeof node.closest !== "function") return false;
+    const marker = node.closest("[data-final-response]");
+    return Boolean(marker && isVisible(marker));
+  }
+
   function shouldCaptureResponse(document, node, lastProcessedNode) {
-    return Boolean(node && node !== lastProcessedNode
-      && classifyGenerationState(document) === "completed");
+    if (!node || node === lastProcessedNode) return false;
+    // Never capture while ChatGPT exposes a visible stop control, even if an
+    // earlier/retained response node still carries data-final-response.
+    if (firstVisible(document, STOP_SELECTOR)) return false;
+    // Current ChatGPT response bodies are nested in a visible
+    // [data-final-response] container. This is a stronger completion signal
+    // than composer buttons, whose labels/markup change across UI releases.
+    if (hasFinalResponseMarker(node)) return true;
+    return classifyGenerationState(document) === "completed";
   }
 
   return Object.freeze({
