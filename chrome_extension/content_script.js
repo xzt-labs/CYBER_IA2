@@ -5,7 +5,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     active: false, taskId: null, conversationPath: null, observer: null,
     debounce: null, lastProcessedNode: null, lastProcessedUserNode: null,
     cancelled: false, activated: false, bridgeSubmittedTexts: new Set(),
-    processedUserNodes: new WeakSet()
+    processedUserNodes: new WeakSet(), retryTimer: null, lastDiagnostic: ""
   };
   globalThis.__CYBER_BRIDGE_RUNTIME__ = runtime;
 
@@ -17,7 +17,30 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
   }
   function userNodes() {
-    return Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
+    const primary = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
+    if (primary.length) return primary;
+    return Array.from(document.querySelectorAll('[data-testid*="conversation-turn"]'))
+      .filter(node => node.querySelector('[data-message-author-role="user"]'));
+  }
+  function reportDiagnostic(stage, detail = {}) {
+    const diagnostic = {
+      type: "CYBER_INPUT_DIAGNOSTIC", task_id: runtime.taskId, stage,
+      userNodeCount: userNodes().length,
+      timestamp: new Date().toISOString(), ...detail
+    };
+    runtime.lastDiagnostic = stage;
+    return chrome.runtime.sendMessage(diagnostic).catch(() => null);
+  }
+  function scheduleInputRetry() {
+    if (!runtime.active || runtime.retryTimer) return;
+    runtime.retryTimer = setTimeout(() => {
+      runtime.retryTimer = null;
+      inspectUserInput().catch(() => {});
+    }, 1000);
+  }
+  function markUserNodeProcessed(node) {
+    runtime.processedUserNodes.add(node);
+    runtime.lastProcessedUserNode = node;
   }
   function visibleText(node) {
     if (!node) return "";
@@ -122,6 +145,8 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.observer = null;
     if (runtime.debounce) clearTimeout(runtime.debounce);
     runtime.debounce = null;
+    if (runtime.retryTimer) clearTimeout(runtime.retryTimer);
+    runtime.retryTimer = null;
     runtime.active = false;
     runtime.taskId = null;
     runtime.conversationPath = null;
@@ -130,53 +155,93 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.processedUserNodes = new WeakSet();
   }
   async function inspectUserInput() {
-    if (!runtime.active || !globalThis.CYBER_INPUT_DETECTION) return;
-    for (const node of userNodes()) {
+    if (!runtime.active || !globalThis.CYBER_INPUT_DETECTION) {
+      await reportDiagnostic("detector_unavailable", {
+        detectionModuleLoaded: Boolean(globalThis.CYBER_INPUT_DETECTION)
+      });
+      return;
+    }
+    const nodes = userNodes();
+    let unprocessedCount = 0;
+    for (const node of nodes) {
       if (runtime.processedUserNodes.has(node)) continue;
       const rawText = visibleText(node);
       if (!rawText) continue;
+      unprocessedCount += 1;
       const normalized = rawText.trim();
       if (runtime.bridgeSubmittedTexts.has(normalized)) {
         runtime.bridgeSubmittedTexts.delete(normalized);
-        runtime.processedUserNodes.add(node);
-        runtime.lastProcessedUserNode = node;
+        markUserNodeProcessed(node);
         continue;
       }
       const decision = globalThis.CYBER_INPUT_DETECTION.classifyUserMessage(
         normalized, runtime.activated
       );
       if (decision.type === "ignore") {
-        runtime.processedUserNodes.add(node);
-        runtime.lastProcessedUserNode = node;
+        markUserNodeProcessed(node);
         continue;
       }
       if (decision.type === "unrelated") {
-        runtime.processedUserNodes.add(node);
-        runtime.lastProcessedUserNode = node;
+        markUserNodeProcessed(node);
         await chrome.runtime.sendMessage({
           type: "CYBER_UNRELATED_USER_INPUT", task_id: runtime.taskId
         }).catch(() => null);
         continue;
       }
-      runtime.processedUserNodes.add(node);
-      runtime.lastProcessedUserNode = node;
       if (decision.type === "activate") {
-        const response = await chrome.runtime.sendMessage({
-          type: "CYBER_ACTIVATION_DETECTED", task_id: runtime.taskId
-        }).catch(() => null);
-        if (!response?.ok) continue;
+        await reportDiagnostic("activation_phrase_detected");
+        let response = null;
+        try {
+          response = await chrome.runtime.sendMessage({
+            type: "CYBER_ACTIVATION_DETECTED", task_id: runtime.taskId
+          });
+        } catch (error) {
+          await reportDiagnostic("activation_message_error", {
+            error: String(error?.message || error).slice(0, 300)
+          });
+        }
+        if (!response?.ok) {
+          await reportDiagnostic("activation_rejected_or_unanswered", {
+            error: String(response?.error || "No hubo confirmación del service worker.").slice(0, 300)
+          });
+          scheduleInputRetry();
+          continue;
+        }
         runtime.activated = true;
+        markUserNodeProcessed(node);
+        await reportDiagnostic("activation_acknowledged");
         continue;
       }
       if (decision.type === "instruction") {
         const inputId = crypto.randomUUID();
         runtime.cancelled = false;
-        await chrome.runtime.sendMessage({
-          type: "CYBER_USER_INPUT", task_id: runtime.taskId,
-          input_id: inputId, text: decision.text
-        }).catch(() => null);
+        let response = null;
+        try {
+          response = await chrome.runtime.sendMessage({
+            type: "CYBER_USER_INPUT", task_id: runtime.taskId,
+            input_id: inputId, text: decision.text
+          });
+        } catch (error) {
+          await reportDiagnostic("instruction_delivery_error", {
+            error: String(error?.message || error).slice(0, 300)
+          });
+        }
+        if (response?.ok) {
+          markUserNodeProcessed(node);
+          await reportDiagnostic("instruction_registered");
+        } else {
+          await reportDiagnostic("instruction_not_acknowledged", {
+            error: String(response?.error || "No hubo confirmación del service worker.").slice(0, 300)
+          });
+          scheduleInputRetry();
+        }
       }
     }
+    await reportDiagnostic("input_scan_completed", {
+      unprocessedVisibleMessages: unprocessedCount,
+      detectorActive: runtime.active,
+      locallyActivated: runtime.activated
+    });
   }
   async function inspectLatestResponse() {
     if (!runtime.active) return;
@@ -260,7 +325,17 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       for (const node of userNodes()) runtime.processedUserNodes.add(node);
       runtime.bridgeSubmittedTexts.clear();
       startObserver();
-      submitText(message.message).then(() => sendResponse({ ok: true })).catch(error => {
+      reportDiagnostic("listener_started", {
+        detectionModuleLoaded: Boolean(globalThis.CYBER_INPUT_DETECTION),
+        initialUserNodeCount: userNodes().length
+      });
+      submitText(message.message).then(() => {
+        reportDiagnostic("contract_submitted");
+        sendResponse({ ok: true });
+      }).catch(error => {
+        reportDiagnostic("contract_submission_failed", {
+          error: String(error?.message || error).slice(0, 300)
+        });
         stopObserver();
         sendResponse({ ok: false, error: error.message });
       });
