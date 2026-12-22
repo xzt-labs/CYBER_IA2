@@ -101,6 +101,8 @@ async function injectAndStart(tabId, message) {
 }
 
 async function startSession(message) {
+  const existing = await readState();
+  if (existing.active) throw new Error("Ya existe una sesión activa. Deténla antes de iniciar otra.");
   if (typeof message.objective !== "string" || !message.objective.trim()
       || message.objective.length > 8000
       || !["supervised", "autonomous"].includes(message.mode)
