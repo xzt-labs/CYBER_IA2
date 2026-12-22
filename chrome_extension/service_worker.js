@@ -3,6 +3,7 @@
 const STATE_KEY = "cyberBridgeSession";
 const LAUNCHER = "<<<CYBER_EXECUTE_V1>>>";
 const DONE = "<<<CYBER_DONE_V1>>>";
+const processingResponseIds = new Set();
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -125,7 +126,8 @@ async function startSession(message) {
   const state = {
     active: true, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
-    token: message.token, pending: null, result: null, actionCount: 0, turnCount: 0
+    token: message.token, pending: null, result: null, actionCount: 0, turnCount: 0,
+    lastResponseId: null
   };
   await writeState(state);
   try {
@@ -177,55 +179,68 @@ async function deliverToChatGPT(state, payload) {
 async function processAssistantResponse(message, sender) {
   let state = await readState();
   if (!state.active || !contentSender(sender, state)
-      || message.task_id !== state.taskId || typeof message.text !== "string") return;
-  state.turnCount = (state.turnCount || 0) + 1;
-  await writeState(state);
-  if (message.text.includes(DONE)) {
-    await stopSession("GPT declaró finalizada la tarea.");
-    return;
-  }
-  if (!message.text.includes(LAUNCHER)) {
-    if (state.turnCount >= 12) {
-      await stopSession("Presupuesto de 12 turnos de ChatGPT agotado sin marcador de finalización.");
+      || message.task_id !== state.taskId || typeof message.text !== "string"
+      || typeof message.response_id !== "string" || message.response_id.length > 128) return;
+
+  const responseId = message.response_id;
+  if (state.lastResponseId === responseId || processingResponseIds.has(responseId)) return;
+  processingResponseIds.add(responseId);
+  try {
+    // Persist the response identity before any side effect. Re-delivery of
+    // the same captured response cannot trigger a second continuation/action.
+    state.lastResponseId = responseId;
+    state.turnCount = (state.turnCount || 0) + 1;
+    await writeState(state);
+
+    if (message.text.includes(DONE)) {
+      await stopSession("GPT declaró finalizada la tarea.");
       return;
     }
-    state.status = "GPT continúa el análisis; solicitando una respuesta que use el contrato o declare finalización.";
-    await writeState(state);
-    try {
-      await sendTextToChatGPT(state,
-        "Continúa la tarea según el contrato CYBER activo. Si necesitas una herramienta, solicita únicamente git.status con CYBER_EXEC_V1. Si has completado el objetivo o no puedes avanzar, responde al usuario con la conclusión y añade al final el marcador literal <<<CYBER_DONE_V1>>>. No repitas el contrato ni inventes resultados.");
-    } catch (error) {
-      await stopSession("No se pudo continuar el ciclo: " + error.message);
+    if (!message.text.includes(LAUNCHER)) {
+      if (state.turnCount >= 12) {
+        await stopSession("Presupuesto de 12 turnos de ChatGPT agotado sin marcador de finalización.");
+        return;
+      }
+      state.status = "GPT terminó una respuesta sin marcador de protocolo; solicitando continuación.";
+      await writeState(state);
+      try {
+        await sendTextToChatGPT(state,
+          "Continúa la tarea según el contrato CYBER activo. Si necesitas una herramienta, solicita únicamente git.status con CYBER_EXEC_V1. Si has completado el objetivo o no puedes avanzar, responde al usuario con la conclusión y añade al final el marcador literal <<<CYBER_DONE_V1>>>. No repitas el contrato ni inventes resultados.");
+      } catch (error) {
+        await stopSession("No se pudo continuar el ciclo: " + error.message);
+      }
+      return;
     }
-    return;
-  }
-  let command;
-  try { command = await parseCommand(message.text, state.taskId); }
-  catch (error) {
-    await stopSession("Orden rechazada: " + error.message);
-    return;
-  }
-  if (state.mode === "supervised") {
-    state.pending = command;
-    state.status = "Orden pendiente: revisa y autoriza o rechaza en este panel.";
-    await writeState(state);
-    return;
-  }
-  if (state.actionCount >= 12) {
-    await stopSession("Presupuesto de 12 acciones agotado.");
-    return;
-  }
-  try {
-    const data = await backend("/api/command", { command }, state.token);
-    state = await readState();
-    if (!state.active) return;
-    state.actionCount += 1;
-    state.result = data.result;
-    state.status = "Acción autónoma completada; devolviendo evidencia a ChatGPT.";
-    await writeState(state);
-    await deliverToChatGPT(state, data.result);
-  } catch (error) {
-    await stopSession("CYBER rechazó o no pudo ejecutar la orden: " + error.message);
+    let command;
+    try { command = await parseCommand(message.text, state.taskId); }
+    catch (error) {
+      await stopSession("Orden rechazada: " + error.message);
+      return;
+    }
+    if (state.mode === "supervised") {
+      state.pending = command;
+      state.status = "Orden pendiente: revisa y autoriza o rechaza en este panel.";
+      await writeState(state);
+      return;
+    }
+    if (state.actionCount >= 12) {
+      await stopSession("Presupuesto de 12 acciones agotado.");
+      return;
+    }
+    try {
+      const data = await backend("/api/command", { command }, state.token);
+      state = await readState();
+      if (!state.active) return;
+      state.actionCount += 1;
+      state.result = data.result;
+      state.status = "Acción autónoma completada; devolviendo evidencia a ChatGPT.";
+      await writeState(state);
+      await deliverToChatGPT(state, data.result);
+    } catch (error) {
+      await stopSession("CYBER rechazó o no pudo ejecutar la orden: " + error.message);
+    }
+  } finally {
+    processingResponseIds.delete(responseId);
   }
 }
 
@@ -285,7 +300,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handledTypes = [
     "CYBER_START_SESSION", "CYBER_STOP_SESSION", "CYBER_GET_STATE",
-    "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION", "CYBER_ASSISTANT_RESPONSE", "CYBER_SESSION_CONTEXT_CHANGED"
+    "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION", "CYBER_ASSISTANT_RESPONSE", "CYBER_SESSION_CONTEXT_CHANGED", "CYBER_GENERATION_CANCELLED"
   ];
   if (!message || !handledTypes.includes(message.type)) return false;
   (async () => {
@@ -313,6 +328,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const state = await readState();
       if (state.active && contentSender(sender, state) && message.task_id === state.taskId) {
         await stopSession("La conversación de ChatGPT cambió; sesión detenida para evitar mezclar tareas.");
+      }
+      sendResponse({ ok: true });
+    } else if (message.type === "CYBER_GENERATION_CANCELLED") {
+      const state = await readState();
+      if (state.active && contentSender(sender, state) && message.task_id === state.taskId) {
+        await stopSession("Generación de ChatGPT cancelada por el usuario; se descartó la respuesta parcial y se detuvo la sesión.");
       }
       sendResponse({ ok: true });
     } else {
