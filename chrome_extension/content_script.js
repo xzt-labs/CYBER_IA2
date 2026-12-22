@@ -41,14 +41,14 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       'button[data-testid*="send" i], button[aria-label*="send" i], button[aria-label*="enviar" i]'
     ));
     const candidates = [...new Set([...scopedButtons, ...globalButtons])];
+    const isEnabled = button => !button.disabled && button.getAttribute("aria-disabled") !== "true";
     const labeled = candidates.find(button => {
       const label = [button.getAttribute("aria-label"), button.getAttribute("data-testid"),
         button.getAttribute("title")].filter(Boolean).join(" ").toLocaleLowerCase();
-      return /\\b(send|enviar)\\b/.test(label);
+      return isEnabled(button) && /\b(send|enviar)\b/.test(label);
     });
     if (labeled) return labeled;
-    const submit = scopedButtons.find(button => button.type === "submit" && !button.disabled)
-      || scopedButtons.find(button => button.type === "submit");
+    const submit = scopedButtons.find(button => button.type === "submit" && isEnabled(button));
     if (submit) return submit;
     // ChatGPT's current composer may expose its send control only as a primary action.
     const primaryActions = [
@@ -56,7 +56,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       ...Array.from(document.querySelectorAll("button[data-composer-primary-action]"))
     ];
     return primaryActions.find(button =>
-      !button.disabled && !button.hasAttribute("data-composer-voice-start")
+      isEnabled(button) && !button.hasAttribute("data-composer-voice-start")
     ) || null;
   }
   function setComposerText(text) {
