@@ -101,7 +101,7 @@ async function parseCommand(text, taskId) {
 }
 
 async function injectAndStart(tabId, message) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["content_script.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["response_capture.js", "content_script.js"] });
   const response = await chrome.tabs.sendMessage(tabId, message);
   if (!response?.ok) throw new Error(response?.error || "No se pudo iniciar el lector de ChatGPT.");
 }
