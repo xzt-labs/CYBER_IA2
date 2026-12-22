@@ -1,7 +1,7 @@
 import unittest
 
 from agent_router import AgentRoutingError, RoleBasedStepExecutor
-from capability_contract import AgentCapabilityManifest, CapabilityEvidence
+from capability_contract import AgentCapabilityManifest
 
 
 class FakeExecutor:
