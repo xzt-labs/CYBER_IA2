@@ -1,5 +1,7 @@
 "use strict";
 
+importScripts("command_protocol.js");
+
 const STATE_KEY = "cyberBridgeSession";
 const LAUNCHER = "<<<CYBER_EXECUTE_V1>>>";
 const DONE = "<<<CYBER_DONE_V1>>>";
@@ -39,41 +41,8 @@ async function backend(path, payload, token) {
   if (!response.ok) throw new Error(data.error || "CYBER respondió HTTP " + response.status + ".");
   return data;
 }
-function canonicalJson(value) {
-  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
-  if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(
-    key => JSON.stringify(key) + ":" + canonicalJson(value[key])
-  ).join(",") + "}";
-  return JSON.stringify(value);
-}
-async function sha256Hex(value) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-}
 async function parseCommand(text, taskId) {
-  if (text.split(LAUNCHER).length - 1 !== 1) throw new Error("Se requiere exactamente un lanzador CYBER_EXECUTE_V1.");
-  const fence = String.fromCharCode(96).repeat(3);
-  const blocks = [...text.matchAll(new RegExp(fence + "json\\s*([\\s\\S]*?)" + fence, "gi"))];
-  if (blocks.length !== 1 || text.indexOf(LAUNCHER) > blocks[0].index) {
-    throw new Error("La orden debe contener un único bloque JSON después del lanzador.");
-  }
-  let command;
-  try { command = JSON.parse(blocks[0][1].trim()); } catch { throw new Error("JSON de orden no válido."); }
-  const keys = ["protocolo", "disparador", "task_id", "action_id", "accion"];
-  if (!command || typeof command !== "object" || Array.isArray(command)
-      || Object.keys(command).sort().join("|") !== [...keys].sort().join("|")
-      || command.protocolo !== "CYBER_EXEC_V1" || command.disparador !== "EJECUTAR"
-      || command.task_id !== taskId || typeof command.action_id !== "string"
-      || !/^[A-Za-z0-9._:-]{1,128}$/.test(command.action_id)
-      || !command.accion || typeof command.accion !== "object" || Array.isArray(command.accion)
-      || Object.keys(command.accion).sort().join("|") !== "argumentos|herramienta"
-      || command.accion.herramienta !== "git.status"
-      || !command.accion.argumentos || typeof command.accion.argumentos !== "object"
-      || Array.isArray(command.accion.argumentos) || Object.keys(command.accion.argumentos).length) {
-    throw new Error("Orden fuera del contrato activo; solo git.status sin argumentos está permitido.");
-  }
-  command.payload_hash = await sha256Hex(canonicalJson(command));
-  return command;
+  return globalThis.CYBER_COMMAND_PROTOCOL.parseCommand(text, taskId);
 }
 async function injectAndStart(tabId, message) {
   await chrome.scripting.executeScript({ target: { tabId }, files: ["response_capture.js", "content_script.js"] });
@@ -99,7 +68,7 @@ async function startSession(message) {
   const state = {
     active: true, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
-    token: message.token, pending: null, result: null, actionCount: 0, turnCount: 0,
+    token: message.token, activated: false, pending: null, result: null, actionCount: 0, turnCount: 0,
     processedResponseIds: [], userInputs: [], generationCancelled: false
   };
   await writeState(state);
@@ -110,7 +79,7 @@ async function startSession(message) {
     await writeState({ ...state, active: false, status: error.message });
     throw error;
   }
-  state.status = "Sesión " + message.mode + " activa. Contrato enviado a ChatGPT.";
+  state.status = "Bridge inicializado; esperando la frase independiente NEXUS-7 ACTIVAR CYBER.";
   await writeState(state);
   return state;
 }
@@ -187,6 +156,11 @@ async function processAssistantResponse(message, sender) {
       await stopSession("Orden rechazada: " + error.message);
       return;
     }
+    if (!state.activated) {
+      state.status = "Orden bloqueada: la sesión aún no ha recibido la activación exacta.";
+      await writeState(state);
+      return;
+    }
     if (state.mode === "supervised") {
       state.pending = command;
       state.status = "Orden pendiente: revisa y autoriza o rechaza en este panel.";
@@ -215,8 +189,8 @@ async function processAssistantResponse(message, sender) {
 }
 async function approvePending(actionId) {
   let state = await readState();
-  if (!state.active || state.mode !== "supervised" || !state.pending
-      || state.pending.action_id !== actionId) throw new Error("No existe esa orden pendiente.");
+  if (!state.active || !state.activated || state.mode !== "supervised" || !state.pending
+      || state.pending.action_id !== actionId) throw new Error("No existe una orden activa y autorizable.");
   if (state.actionCount >= 12) throw new Error("Presupuesto de 12 acciones agotado.");
   const command = state.pending;
   state.pending = null;
@@ -295,19 +269,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: "Entrada de usuario no válida para la sesión activa." });
         return;
       }
-      await backend("/api/session/input", {
+      const inputResult = await backend("/api/session/input", {
         task_id: state.taskId, input_id: message.input_id, text: message.text.trim()
       }, state.token);
+      if (!inputResult.accepted) {
+        state.status = inputResult.activation_required
+          ? "Esperando la frase independiente NEXUS-7 ACTIVAR CYBER."
+          : "Mensaje normal ignorado por el protocolo; usa el prefijo CYBER: para instrucciones.";
+        await writeState(state);
+        sendResponse({ ok: true, ignored: true });
+        return;
+      }
       const inputs = Array.isArray(state.userInputs) ? state.userInputs : [];
       if (inputs.some(item => item.id === message.input_id)) {
         sendResponse({ ok: true, duplicate: true });
         return;
       }
+      state.activated = Boolean(inputResult.activated);
       state.userInputs = [...inputs.slice(-23), {
         id: message.input_id, text: message.text.trim(), receivedAt: new Date().toISOString()
       }];
       state.generationCancelled = false;
-      state.status = "Nueva instrucción del usuario recibida; la sesión continúa con el mismo contrato y permisos.";
+      state.status = message.text.trim() === "NEXUS-7 ACTIVAR CYBER"
+        ? "Sesión activada; se aceptarán instrucciones con prefijo CYBER:."
+        : "Instrucción CYBER recibida; contrato, task_id y permisos conservados.";
       await writeState(state);
       sendResponse({ ok: true });
     } else if (message.type === "CYBER_SESSION_CONTEXT_CHANGED") {
