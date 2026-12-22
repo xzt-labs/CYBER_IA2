@@ -14,6 +14,7 @@ const reject = document.getElementById("reject");
 const result = document.getElementById("result");
 const assistantResponse = document.getElementById("assistant-response");
 const diagnostics = document.getElementById("diagnostics");
+const plan = document.getElementById("plan");
 
 let pendingAction = null;
 let active = false;
@@ -38,6 +39,10 @@ function updateState(state) {
       : "Sin eventos del detector todavía. Inicia una sesión y envía la frase de activación en la pestaña vinculada.";
   }
   if (state?.result) result.textContent = JSON.stringify(state.result, null, 2);
+  if (plan && state?.plan) {
+    plan.textContent = JSON.stringify({ planning_only: true, execution_started: false,
+      plan: state.plan, task_steps: state.planSteps || [] }, null, 2);
+  }
   if (state?.pending) {
     pendingAction = state.pending;
     command.textContent = JSON.stringify(pendingAction, null, 2);
