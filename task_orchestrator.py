@@ -139,37 +139,110 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         current = transition_task(current, "running", reason="resume_requested")
     elif current["status"] == "pending":
         current = transition_task(current, "running", reason="execution_started")
-    previous_provider = current["execution"].get("provider")
-    previous_model = current["execution"].get("model")
-    provider, model = _executor_identity(executor, current)
-    identity_changed = (
-        previous_provider is not None and previous_model is not None
-        and (previous_provider != provider or previous_model != model)
-    )
-    revalidate = getattr(executor, "validate_resume", None)
-    # Capability revalidation is mandatory when the provider/model identity
-    # changes. A process restart with the same implementation is not a switch;
-    # generic executors need not expose a redundant adapter for that case.
-    if identity_changed and not callable(revalidate):
-        raise OrchestrationError(
-            "Provider/model switch requires an explicit capability revalidation adapter."
-        )
-    if identity_changed:
-        previous_identity = {"provider": previous_provider, "model": previous_model}
-        current_identity = {"provider": provider, "model": model}
+    role_identity_reader = getattr(executor, "role_identities", None)
+    if callable(role_identity_reader):
         try:
-            validation = revalidate(
-                copy.deepcopy(current), previous_identity, current_identity
+            current_roles = role_identity_reader(copy.deepcopy(current))
+            if not isinstance(current_roles, dict):
+                raise OrchestrationError("Executor returned malformed role identities.")
+            pending_roles = set()
+            for step_id in current["pending_steps"]:
+                index = next(
+                    i for i, item in enumerate(current["plan"])
+                    if _step_id(item, i) == step_id
+                )
+                step = current["plan"][index]
+                role = step.get("agent_role") if isinstance(step, dict) else None
+                if role is None:
+                    role = getattr(executor, "default_role", None)
+                if not isinstance(role, str) or role not in current_roles:
+                    raise OrchestrationError(
+                        f"Pending step {step_id!r} has no stable role identity."
+                    )
+                pending_roles.add(role)
+            previous_roles = current["execution"].get("role_identities", {})
+            if not isinstance(previous_roles, dict):
+                raise OrchestrationError("Checkpoint role identities are malformed.")
+            if not previous_roles and current["completed_steps"]:
+                raise OrchestrationError(
+                    "Legacy multi-role checkpoint has completed work but no role identity history; "
+                    "resume is blocked to avoid trusting unknown provider/model provenance."
+                )
+            changed_roles = {
+                role for role in pending_roles
+                if previous_roles.get(role) != current_roles.get(role)
+            }
+            if changed_roles:
+                revalidate = getattr(executor, "validate_resume", None)
+                if not callable(revalidate):
+                    raise OrchestrationError(
+                        "Role provider/model switch requires an explicit capability revalidation adapter."
+                    )
+                validation = revalidate(
+                    copy.deepcopy(current),
+                    {"role_identities": copy.deepcopy(previous_roles)},
+                    {"role_identities": copy.deepcopy(current_roles)},
+                )
+                if not isinstance(validation, dict) or validation.get("status") != "compatible":
+                    raise OrchestrationError(
+                        "Role provider/model switch capability revalidation did not confirm compatibility."
+                    )
+            adopted_roles = copy.deepcopy(previous_roles)
+            if not adopted_roles:
+                adopted_roles = copy.deepcopy(current_roles)
+            else:
+                for role in pending_roles:
+                    adopted_roles[role] = copy.deepcopy(current_roles[role])
+            provider = model = None
+            current = update_task(
+                current,
+                execution={
+                    "provider": None, "model": None,
+                    "role_identities": adopted_roles,
+                },
             )
+        except OrchestrationError:
+            raise
         except Exception as error:
             raise OrchestrationError(
-                "Provider/model switch capability revalidation failed; task checkpoint was preserved."
+                "Role-scoped capability revalidation failed; task checkpoint was preserved."
             ) from error
-        if not isinstance(validation, dict) or validation.get("status") != "compatible":
+    else:
+        previous_provider = current["execution"].get("provider")
+        previous_model = current["execution"].get("model")
+        provider, model = _executor_identity(executor, current)
+        identity_changed = (
+            previous_provider is not None and previous_model is not None
+            and (previous_provider != provider or previous_model != model)
+        )
+        revalidate = getattr(executor, "validate_resume", None)
+        # Capability revalidation is mandatory when the provider/model identity
+        # changes. A process restart with the same implementation is not a switch.
+        if identity_changed and not callable(revalidate):
             raise OrchestrationError(
-                "Provider/model switch capability revalidation did not confirm compatibility."
+                "Provider/model switch requires an explicit capability revalidation adapter."
             )
-    current = update_task(current, execution={"provider": provider, "model": model})
+        if identity_changed:
+            previous_identity = {"provider": previous_provider, "model": previous_model}
+            current_identity = {"provider": provider, "model": model}
+            try:
+                validation = revalidate(
+                    copy.deepcopy(current), previous_identity, current_identity
+                )
+            except Exception as error:
+                raise OrchestrationError(
+                    "Provider/model switch capability revalidation failed; task checkpoint was preserved."
+                ) from error
+            if not isinstance(validation, dict) or validation.get("status") != "compatible":
+                raise OrchestrationError(
+                    "Provider/model switch capability revalidation did not confirm compatibility."
+                )
+        current = update_task(
+            current, execution={
+                "provider": provider, "model": model,
+                "role_identities": current["execution"].get("role_identities", {}),
+            },
+        )
     _persist(current, checkpoint_root, ledger)
     _record(ledger, current, status="started", tool="task_orchestrator.run",
             evidence={"event": "task_started", "pending_steps": current["pending_steps"]},
