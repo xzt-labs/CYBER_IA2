@@ -4,6 +4,7 @@ import unittest
 
 from system_composition import build_autonomous_controller
 from model_gateway import ModelResponse
+from capability_contract import AgentCapabilityManifest
 
 
 class FakeGateway:
@@ -117,6 +118,42 @@ class SystemCompositionTests(unittest.TestCase):
         self.assertEqual(result["reason"], "unknown_agent_capabilities")
         self.assertEqual(executor.calls, 0)
 
+    def test_composition_passes_manifest_to_router_and_checks_model_identity(self):
+        executor = FakeExecutor()
+        manifest = AgentCapabilityManifest(
+            agent_id="executor-agent",
+            provider=executor.provider,
+            model=executor.model,
+            functional_capabilities=("task.execute",),
+        )
+        controller = build_autonomous_controller(
+            planner_gateway=FakeGateway(),
+            executors_by_role={"executor": executor},
+            evidence_verifier=FakeVerifier(),
+            investigator=lambda data: {"findings": ["fixture"]},
+            capability_manifests_by_role={"executor": manifest},
+        )
+        result = controller.executor.execute(
+            {"objective": "fixture"},
+            {"id": "step", "agent_role": "executor",
+             "capability_requirements": ["agent.task.execute"]},
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(executor.calls, 1)
+
+    def test_composition_rejects_manifest_for_unknown_role(self):
+        manifest = AgentCapabilityManifest(
+            agent_id="executor-agent", provider="cold-test", model="worker",
+        )
+        with self.assertRaisesRegex(ValueError, "configured executor roles"):
+            build_autonomous_controller(
+                planner_gateway=FakeGateway(),
+                executors_by_role={"executor": FakeExecutor()},
+                evidence_verifier=FakeVerifier(),
+                investigator=lambda data: {"findings": ["fixture"]},
+                capability_manifests_by_role={"unknown": manifest},
+            )
+
     def test_composition_rejects_capability_profile_for_unknown_role(self):
         with self.assertRaisesRegex(ValueError, "configured executor roles"):
             build_autonomous_controller(
@@ -144,6 +181,7 @@ class SystemCompositionTests(unittest.TestCase):
                 "skill_ids": ["IMPLEMENTATION"],
                 "agent_role": "executor",
                 "required_capabilities": ["task.execute"],
+                "capability_requirements": ["agent.task.execute"],
                 "allowed_tools": ["workspace.read_text"],
                 "expected_evidence": ["deterministic executor output"],
                 "acceptance": {"checks": [
@@ -173,6 +211,14 @@ class SystemCompositionTests(unittest.TestCase):
                 investigator=lambda data: {"findings": ["not needed in successful path"]},
                 available_tools={"workspace.read_text"},
                 capabilities_by_role={"executor": ["task.execute"]},
+                capability_manifests_by_role={
+                    "executor": AgentCapabilityManifest(
+                        agent_id="executor-agent",
+                        provider="cold-test",
+                        model="worker",
+                        functional_capabilities=("task.execute",),
+                    )
+                },
                 controller_options={
                     "max_actions": 2,
                     "checkpoint_root": checkpoint_root,
