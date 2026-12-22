@@ -34,7 +34,7 @@ function updateState(state) {
   }
   if (diagnostics) {
     diagnostics.textContent = Array.isArray(state?.inputDiagnostics) && state.inputDiagnostics.length
-      ? state.inputDiagnostics.map(item => JSON.stringify(item)).join("\\n")
+      ? state.inputDiagnostics.map(item => JSON.stringify(item)).join("\n")
       : "Sin eventos del detector todavía. Inicia una sesión y envía la frase de activación en la pestaña vinculada.";
   }
   if (state?.result) result.textContent = JSON.stringify(state.result, null, 2);
