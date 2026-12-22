@@ -277,7 +277,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     "CYBER_START_SESSION", "CYBER_STOP_SESSION", "CYBER_GET_STATE",
     "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION", "CYBER_ASSISTANT_RESPONSE",
     "CYBER_SESSION_CONTEXT_CHANGED", "CYBER_GENERATION_CANCELLED",
-    "CYBER_ACTIVATION_DETECTED", "CYBER_USER_INPUT"
+    "CYBER_ACTIVATION_DETECTED", "CYBER_USER_INPUT", "CYBER_UNRELATED_USER_INPUT"
   ];
   if (!message || !handledTypes.includes(message.type)) return false;
   (async () => {
@@ -312,6 +312,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await writeState(state);
       }
       sendResponse({ ok: true, activated: true });
+    } else if (message.type === "CYBER_UNRELATED_USER_INPUT") {
+      const state = await readState();
+      if (state.active && state.activated && contentSender(sender, state)
+          && message.task_id === state.taskId && state.awaitingCyberResponse) {
+        state.awaitingCyberResponse = false;
+        state.generationCancelled = true;
+        state.status = "Mensaje normal detectado; se descarta la respuesta como entrada del protocolo CYBER.";
+        await writeState(state);
+      }
+      sendResponse({ ok: true });
     } else if (message.type === "CYBER_USER_INPUT") {
       const state = await readState();
       if (!state.active || !state.activated || !contentSender(sender, state)
