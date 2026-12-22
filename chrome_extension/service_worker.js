@@ -285,7 +285,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handledTypes = [
     "CYBER_START_SESSION", "CYBER_STOP_SESSION", "CYBER_GET_STATE",
-    "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION", "CYBER_ASSISTANT_RESPONSE"
+    "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION", "CYBER_ASSISTANT_RESPONSE", "CYBER_SESSION_CONTEXT_CHANGED"
   ];
   if (!message || !handledTypes.includes(message.type)) return false;
   (async () => {
@@ -308,6 +308,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: true, state: publicState(await rejectPending(message.action_id)) });
     } else if (message.type === "CYBER_ASSISTANT_RESPONSE") {
       await processAssistantResponse(message, sender);
+      sendResponse({ ok: true });
+    } else if (message.type === "CYBER_SESSION_CONTEXT_CHANGED") {
+      const state = await readState();
+      if (state.active && contentSender(sender, state) && message.task_id === state.taskId) {
+        await stopSession("La conversación de ChatGPT cambió; sesión detenida para evitar mezclar tareas.");
+      }
       sendResponse({ ok: true });
     } else {
       return;
