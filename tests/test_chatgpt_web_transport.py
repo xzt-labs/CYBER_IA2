@@ -3,6 +3,7 @@ import time
 import unittest
 
 from chatgpt_web_transport import ChatGPTWebTransport, ChatGPTWebTransportError
+from model_gateway import ModelResponse
 
 
 class ChatGPTWebTransportTests(unittest.TestCase):
@@ -48,6 +49,33 @@ class ChatGPTWebTransportTests(unittest.TestCase):
         thread.join()
         self.assertEqual(result["response"]["content"], "plan-json")
         self.assertEqual(result["response"]["tool_calls"], [])
+
+    def test_task_bound_gateway_uses_correlated_transport(self):
+        transport = ChatGPTWebTransport()
+        gateway = transport.gateway_for_task("task-gateway", timeout=1)
+        result = {}
+        finished = threading.Event()
+
+        def run():
+            try:
+                result["response"] = gateway.generate([{"role": "user", "content": "make a plan"}])
+            except Exception as error:
+                result["error"] = error
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        request = self._wait_for_request(transport, "task-gateway")
+        transport.respond("task-gateway", request["request_id"], {
+            "protocol": "CYBER_MODEL_RESPONSE_V1", "content": '{"plan":[]}'
+        })
+        self.assertTrue(finished.wait(1))
+        worker.join(timeout=1)
+        self.assertNotIn("error", result)
+        self.assertIsInstance(result["response"], ModelResponse)
+        self.assertEqual(result["response"].provider, "chatgpt-web")
+        self.assertEqual(result["response"].content, '{"plan":[]}')
 
     def test_cross_task_response_is_rejected(self):
         transport = ChatGPTWebTransport()
