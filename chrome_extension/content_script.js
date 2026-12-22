@@ -4,7 +4,8 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
   const runtime = {
     active: false, taskId: null, conversationPath: null, observer: null,
     debounce: null, lastProcessedNode: null, lastProcessedUserNode: null,
-    cancelled: false, bridgeSubmittedTexts: new Set(), processedUserIds: new Set()
+    cancelled: false, activated: false, bridgeSubmittedTexts: new Set(),
+    processedUserNodes: new WeakSet()
   };
   globalThis.__CYBER_BRIDGE_RUNTIME__ = runtime;
 
@@ -125,28 +126,48 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.taskId = null;
     runtime.conversationPath = null;
     runtime.cancelled = false;
+    runtime.activated = false;
+    runtime.processedUserNodes = new WeakSet();
   }
   function inspectUserInput() {
-    if (!runtime.active) return;
-    const node = userNodes().at(-1);
-    if (!node || node === runtime.lastProcessedUserNode) return;
-    const text = visibleText(node);
-    if (!text || text.length > 8000) return;
-    const normalized = text.trim();
-    if (runtime.bridgeSubmittedTexts.has(normalized)) {
-      runtime.bridgeSubmittedTexts.delete(normalized);
+    if (!runtime.active || !globalThis.CYBER_INPUT_DETECTION) return;
+    for (const node of userNodes()) {
+      if (runtime.processedUserNodes.has(node)) continue;
+      const rawText = visibleText(node);
+      if (!rawText) continue;
+      const normalized = rawText.trim();
+      if (runtime.bridgeSubmittedTexts.has(normalized)) {
+        runtime.bridgeSubmittedTexts.delete(normalized);
+        runtime.processedUserNodes.add(node);
+        runtime.lastProcessedUserNode = node;
+        continue;
+      }
+      const decision = globalThis.CYBER_INPUT_DETECTION.classifyUserMessage(
+        normalized, runtime.activated
+      );
+      if (decision.type === "ignore" || decision.type === "already_activated") {
+        runtime.processedUserNodes.add(node);
+        runtime.lastProcessedUserNode = node;
+        continue;
+      }
+      runtime.processedUserNodes.add(node);
       runtime.lastProcessedUserNode = node;
-      return;
+      if (decision.type === "activate") {
+        runtime.activated = true;
+        chrome.runtime.sendMessage({
+          type: "CYBER_ACTIVATION_DETECTED", task_id: runtime.taskId
+        }).catch(() => {});
+        continue;
+      }
+      if (decision.type === "instruction") {
+        const inputId = crypto.randomUUID();
+        runtime.cancelled = false;
+        chrome.runtime.sendMessage({
+          type: "CYBER_USER_INPUT", task_id: runtime.taskId,
+          input_id: inputId, text: decision.text
+        }).catch(() => {});
+      }
     }
-    const inputId = crypto.randomUUID();
-    if (runtime.processedUserIds.has(inputId)) return;
-    runtime.processedUserIds.add(inputId);
-    runtime.lastProcessedUserNode = node;
-    runtime.cancelled = false;
-    chrome.runtime.sendMessage({
-      type: "CYBER_USER_INPUT", task_id: runtime.taskId,
-      input_id: inputId, text: normalized
-    }).catch(() => {});
   }
   function inspectLatestResponse() {
     if (!runtime.active) return;
@@ -221,12 +242,14 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       }
       runtime.active = true;
       runtime.cancelled = false;
+      runtime.activated = false;
+      runtime.processedUserNodes = new WeakSet();
       runtime.taskId = message.task_id;
       runtime.conversationPath = location.pathname.startsWith("/c/") ? location.pathname : null;
       runtime.lastProcessedNode = assistantNodes().at(-1) || null;
       runtime.lastProcessedUserNode = userNodes().at(-1) || null;
+      for (const node of userNodes()) runtime.processedUserNodes.add(node);
       runtime.bridgeSubmittedTexts.clear();
-      runtime.processedUserIds.clear();
       startObserver();
       submitText(message.message).then(() => sendResponse({ ok: true })).catch(error => {
         stopObserver();
