@@ -265,7 +265,8 @@ def create_server(
                         "stopped": False,
                         "action_ids": set(),
                         "approved_action_ids": set(),
-                        "executing": False,\n                        "user_inputs": [],
+                        "executing": False,
+                        "user_inputs": [],
                     }
                 self._send_json(200, {
                     "contract": contract,
