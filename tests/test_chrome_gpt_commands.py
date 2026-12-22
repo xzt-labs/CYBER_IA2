@@ -1,8 +1,8 @@
 import hashlib
 import json
+import sqlite3
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 
@@ -44,12 +44,17 @@ class ChromeGPTCommandTests(unittest.TestCase):
         self.assertTrue(second["repetida"])
         self.assertEqual(self.calls, 1)
 
-    def test_same_id_with_different_hash_is_rejected(self):
-        first = build_command("task-1", "action-1")
-        second = dict(first, payload_hash="0" * 64)
+    def test_same_id_with_different_stored_hash_is_rejected(self):
+        command = build_command("task-1", "action-1")
+        execute_command(command, self.root, self.db, executor=self.executor)
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "UPDATE chrome_gpt_commands SET payload_hash=? WHERE task_id=? AND action_id=?",
+                ("0" * 64, "task-1", "action-1"),
+            )
         with self.assertRaises(CommandRejected):
-            execute_command(second, self.root, self.db, executor=self.executor)
-        self.assertEqual(self.calls, 0)
+            execute_command(command, self.root, self.db, executor=self.executor)
+        self.assertEqual(self.calls, 1)
 
     def test_rejects_extra_fields_other_tools_and_nonempty_arguments(self):
         valid = build_command("task-1", "action-1")
