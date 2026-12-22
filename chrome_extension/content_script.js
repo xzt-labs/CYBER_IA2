@@ -27,11 +27,20 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     return (node.innerText || "").trim();
   }
   function composerNode() {
-    return document.querySelector(
+    const candidates = Array.from(document.querySelectorAll(
       'textarea#prompt-textarea, textarea[data-testid="prompt-textarea"], ' +
       '[contenteditable="true"][data-testid="lexical-editor"], ' +
       '[contenteditable="true"].ProseMirror, [contenteditable="true"][role="textbox"]'
-    );
+    )).filter(element => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0 && rect.height > 0
+        && style.display !== "none" && style.visibility !== "hidden";
+    });
+    const active = document.activeElement;
+    if (candidates.includes(active)) return active;
+    // Prefer the visible rich-text editor over any hidden compatibility textarea.
+    return candidates.find(element => element.isContentEditable) || candidates[0] || null;
   }
   function sendButton() {
     const composer = composerNode();
@@ -79,12 +88,12 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       selection.removeAllRanges();
       selection.addRange(range);
       const inserted = document.execCommand("insertText", false, text);
-      if (!inserted) {
-        composer.replaceChildren(document.createTextNode(text));
-        composer.dispatchEvent(new InputEvent("input", {
-          bubbles: true, inputType: "insertText", data: text
-        }));
-      }
+      if (!inserted) composer.replaceChildren(document.createTextNode(text));
+      // Explicitly notify React/Lexical after insertion so the send control can
+      // recompute its enabled state even when execCommand's native event is lost.
+      composer.dispatchEvent(new InputEvent("input", {
+        bubbles: true, inputType: "insertText", data: text
+      }));
     }
   }
   async function submitText(text) {
