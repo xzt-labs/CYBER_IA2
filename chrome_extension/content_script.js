@@ -2,13 +2,9 @@
 
 if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
   const runtime = {
-    active: false,
-    taskId: null,
-    conversationPath: null,
-    observer: null,
-    debounce: null,
-    lastProcessedNode: null,
-    cancelled: false
+    active: false, taskId: null, conversationPath: null, observer: null,
+    debounce: null, lastProcessedNode: null, lastProcessedUserNode: null,
+    cancelled: false, bridgeSubmittedTexts: new Set(), processedUserIds: new Set()
   };
   globalThis.__CYBER_BRIDGE_RUNTIME__ = runtime;
 
@@ -19,16 +15,17 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     return modern.length ? modern :
       Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
   }
-
+  function userNodes() {
+    return Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
+  }
   function visibleText(node) {
     if (!node) return "";
     const rect = node.getBoundingClientRect();
     const style = getComputedStyle(node);
-    if (rect.width <= 0 || rect.height <= 0
-        || style.display === "none" || style.visibility === "hidden") return "";
+    if (rect.width <= 0 || rect.height <= 0 || style.display === "none"
+        || style.visibility === "hidden") return "";
     return (node.innerText || "").trim();
   }
-
   function composerNode() {
     return document.querySelector(
       'textarea#prompt-textarea, textarea[data-testid="prompt-textarea"], ' +
@@ -36,34 +33,23 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       '[contenteditable="true"].ProseMirror, [contenteditable="true"][role="textbox"]'
     );
   }
-
   function sendButton() {
     const composer = composerNode();
     const form = composer?.closest("form");
     const scopedButtons = form ? Array.from(form.querySelectorAll("button")) : [];
     const globalButtons = Array.from(document.querySelectorAll(
-      'button[data-testid*="send" i], button[aria-label*="send" i], ' +
-      'button[aria-label*="enviar" i]'
+      'button[data-testid*="send" i], button[aria-label*="send" i], button[aria-label*="enviar" i]'
     ));
     const candidates = [...new Set([...scopedButtons, ...globalButtons])];
-
-    // Prefer explicit send controls; use the composer form's submit button as
-    // a fallback for ChatGPT UI variants whose accessible label has changed.
     const labeled = candidates.find(button => {
-      const label = [
-        button.getAttribute("aria-label"),
-        button.getAttribute("data-testid"),
-        button.getAttribute("title")
-      ].filter(Boolean).join(" ").toLocaleLowerCase();
+      const label = [button.getAttribute("aria-label"), button.getAttribute("data-testid"),
+        button.getAttribute("title")].filter(Boolean).join(" ").toLocaleLowerCase();
       return /\b(send|enviar)\b/.test(label);
     });
     if (labeled) return labeled;
-
-    return scopedButtons.find(button =>
-      button.type === "submit" && !button.disabled
-    ) || scopedButtons.find(button => button.type === "submit") || null;
+    return scopedButtons.find(button => button.type === "submit" && !button.disabled)
+      || scopedButtons.find(button => button.type === "submit") || null;
   }
-
   function setComposerText(text) {
     const composer = composerNode();
     if (!composer) throw new Error("No se encontró el compositor de ChatGPT.");
@@ -92,13 +78,16 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       }
     }
   }
-
   async function submitText(text) {
     if (typeof text !== "string" || !text.trim() || text.length > 40000) {
       throw new Error("Texto de sesión no válido.");
     }
+    runtime.bridgeSubmittedTexts.add(text.trim());
+    if (runtime.bridgeSubmittedTexts.size > 32) {
+      runtime.bridgeSubmittedTexts.delete(runtime.bridgeSubmittedTexts.values().next().value);
+    }
     setComposerText(text);
-    for (let attempt = 0; attempt < 15; attempt += 1) {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 120));
       if (!runtime.active) throw new Error("La sesión fue detenida antes del envío.");
       const button = sendButton();
@@ -109,7 +98,6 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     }
     throw new Error("ChatGPT no habilitó el botón Enviar; el mensaje quedó sin enviar.");
   }
-
   function stopObserver() {
     if (runtime.observer) runtime.observer.disconnect();
     runtime.observer = null;
@@ -118,10 +106,32 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.active = false;
     runtime.taskId = null;
     runtime.conversationPath = null;
+    runtime.cancelled = false;
   }
-
+  function inspectUserInput() {
+    if (!runtime.active) return;
+    const node = userNodes().at(-1);
+    if (!node || node === runtime.lastProcessedUserNode) return;
+    const text = visibleText(node);
+    if (!text || text.length > 8000) return;
+    const normalized = text.trim();
+    if (runtime.bridgeSubmittedTexts.has(normalized)) {
+      runtime.bridgeSubmittedTexts.delete(normalized);
+      runtime.lastProcessedUserNode = node;
+      return;
+    }
+    const inputId = crypto.randomUUID();
+    if (runtime.processedUserIds.has(inputId)) return;
+    runtime.processedUserIds.add(inputId);
+    runtime.lastProcessedUserNode = node;
+    runtime.cancelled = false;
+    chrome.runtime.sendMessage({
+      type: "CYBER_USER_INPUT", task_id: runtime.taskId,
+      input_id: inputId, text: normalized
+    }).catch(() => {});
+  }
   function inspectLatestResponse() {
-    if (!runtime.active || runtime.cancelled) return;
+    if (!runtime.active) return;
     if (runtime.conversationPath && location.pathname !== runtime.conversationPath) {
       chrome.runtime.sendMessage({
         type: "CYBER_SESSION_CONTEXT_CHANGED", task_id: runtime.taskId
@@ -129,6 +139,8 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       stopObserver();
       return;
     }
+    inspectUserInput();
+    if (runtime.cancelled) return;
     const nodes = assistantNodes();
     const node = nodes.at(-1);
     const text = visibleText(node);
@@ -136,63 +148,45 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       runtime.conversationPath = location.pathname;
     }
     if (!node || !text || text.length > 20000 || node === runtime.lastProcessedNode) return;
-
-    // Only process a response when ChatGPT exposes its idle/send control.
-    // A quiet DOM is not proof that generation has finished.
     if (!globalThis.CYBER_RESPONSE_CAPTURE?.shouldCaptureResponse(
       document, node, runtime.lastProcessedNode
     )) return;
-
-    // Mark only after a positively identified completed response. The same
-    // node may be updated many times while streaming; those updates remain
-    // eligible until ChatGPT reaches the completed state.
     runtime.lastProcessedNode = node;
     chrome.runtime.sendMessage({
-      type: "CYBER_ASSISTANT_RESPONSE",
-      task_id: runtime.taskId,
-      response_id: crypto.randomUUID(),
-      text
+      type: "CYBER_ASSISTANT_RESPONSE", task_id: runtime.taskId,
+      response_id: crypto.randomUUID(), text
     }).catch(() => {});
   }
-
   function reportGenerationCancelled() {
     if (!runtime.active || runtime.cancelled) return;
     runtime.cancelled = true;
     chrome.runtime.sendMessage({
-      type: "CYBER_GENERATION_CANCELLED",
-      task_id: runtime.taskId
+      type: "CYBER_GENERATION_CANCELLED", task_id: runtime.taskId
     }).catch(() => {});
   }
-
   document.addEventListener("click", event => {
     if (globalThis.CYBER_RESPONSE_CAPTURE?.isStopControl(event.target)) {
       reportGenerationCancelled();
     }
   }, true);
-
   document.addEventListener("keydown", event => {
     if (event.key === "Escape"
         && globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) === "generating") {
       reportGenerationCancelled();
     }
   }, true);
-
   function startObserver() {
     if (runtime.observer) runtime.observer.disconnect();
     runtime.observer = new MutationObserver(() => {
       if (!runtime.active) return;
       if (runtime.debounce) clearTimeout(runtime.debounce);
-      runtime.debounce = setTimeout(inspectLatestResponse, 1800);
+      runtime.debounce = setTimeout(inspectLatestResponse, 700);
     });
     runtime.observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
+      childList: true, subtree: true, characterData: true, attributes: true,
       attributeFilter: ["aria-label", "data-testid", "disabled", "title", "class", "style"]
     });
   }
-
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || ![
       "CYBER_START_SESSION", "CYBER_STOP_LISTENING", "CYBER_RETURN_RESULT",
@@ -202,7 +196,6 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       sendResponse({ ok: false, error: "Esta pestaña no es chatgpt.com." });
       return false;
     }
-
     if (message.type === "CYBER_START_SESSION") {
       if (typeof message.message !== "string" || typeof message.task_id !== "string") {
         sendResponse({ ok: false, error: "Contrato de sesión no válido." });
@@ -213,22 +206,21 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       runtime.taskId = message.task_id;
       runtime.conversationPath = location.pathname.startsWith("/c/") ? location.pathname : null;
       runtime.lastProcessedNode = assistantNodes().at(-1) || null;
+      runtime.lastProcessedUserNode = userNodes().at(-1) || null;
+      runtime.bridgeSubmittedTexts.clear();
+      runtime.processedUserIds.clear();
       startObserver();
-      submitText(message.message).then(() => {
-        sendResponse({ ok: true });
-      }).catch(error => {
+      submitText(message.message).then(() => sendResponse({ ok: true })).catch(error => {
         stopObserver();
         sendResponse({ ok: false, error: error.message });
       });
       return true;
     }
-
     if (message.type === "CYBER_STOP_LISTENING") {
       stopObserver();
       sendResponse({ ok: true });
       return false;
     }
-
     if (message.type === "CYBER_RETURN_RESULT") {
       if (!runtime.active || typeof message.text !== "string") {
         sendResponse({ ok: false, error: "No hay una sesión activa para devolver el resultado." });
@@ -242,7 +234,6 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       });
       return true;
     }
-
     if (message.type === "CYBER_CAPTURE_VISIBLE") {
       const text = visibleText(assistantNodes().at(-1));
       if (!text) {
@@ -253,13 +244,9 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
         sendResponse({ ok: false, error: "La respuesta supera el límite de 20.000 caracteres." });
         return false;
       }
-      sendResponse({
-        ok: true,
-        capture: { text, title: document.title.slice(0, 200), url: location.href }
-      });
+      sendResponse({ ok: true, capture: { text, title: document.title.slice(0, 200), url: location.href } });
       return false;
     }
-
     if (typeof message.text !== "string" || !message.text.trim() || message.text.length > 40000) {
       sendResponse({ ok: false, error: "Texto de resultado no válido." });
       return false;
