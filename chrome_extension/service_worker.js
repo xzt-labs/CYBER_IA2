@@ -10,7 +10,7 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 async function readState() {
   const data = await chrome.storage.session.get(STATE_KEY);
-  return data[STATE_KEY] || { active: false, activated: false, status: "Sesión inactiva.", pending: null, result: null };
+  return data[STATE_KEY] || { active: false, activated: false, awaitingCyberResponse: false, status: "Sesión inactiva.", pending: null, result: null };
 }
 function publicState(state) {
   const { token, ...safe } = state;
@@ -97,7 +97,7 @@ async function startSession(message) {
     mode: message.mode, objective: message.objective.trim(), task_id: taskId
   }, message.token);
   const state = {
-    active: true, activated: false, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
+    active: true, activated: false, awaitingCyberResponse: false, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
     token: message.token, pending: null, result: null, actionCount: 0, turnCount: 0,
     processedResponseIds: [], userInputs: [], generationCancelled: false
@@ -117,7 +117,7 @@ async function startSession(message) {
 async function stopSession(reason = "Sesión detenida por el usuario.") {
   const state = await readState();
   if (!state.active) return state;
-  const next = { ...state, active: false, activated: false, pending: null, status: reason };
+  const next = { ...state, active: false, activated: false, awaitingCyberResponse: false, pending: null, status: reason };
   await writeState(next);
   if (state.token && state.taskId) {
     await backend("/api/session/stop", { task_id: state.taskId }, state.token).catch(() => {});
@@ -152,13 +152,21 @@ async function processAssistantResponse(message, sender) {
   processingResponseIds.add(responseId);
   try {
     state.processedResponseIds = [...processedIds.slice(-23), responseId];
-    state.turnCount = (state.turnCount || 0) + 1;
     state.lastAssistantResponse = {
       responseId,
       text: message.text.slice(0, 20000),
       capturedAt: new Date().toISOString()
     };
-    state.status = "Respuesta de ChatGPT capturada; evaluando el protocolo.";
+    if (!state.awaitingCyberResponse) {
+      state.status = state.activated
+        ? "Respuesta de conversación normal ignorada por el protocolo CYBER."
+        : "Respuesta capturada; CYBER sigue esperando la frase de activación.";
+      await writeState(state);
+      return;
+    }
+    state.awaitingCyberResponse = false;
+    state.turnCount = (state.turnCount || 0) + 1;
+    state.status = "Respuesta a instrucción CYBER capturada; evaluando el protocolo.";
     await writeState(state);
     if (message.text.includes(DONE)) {
       state.pending = null;
@@ -322,7 +330,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         id: message.input_id, text: normalizedInput, receivedAt: new Date().toISOString()
       }];
       state.generationCancelled = false;
-      state.status = "Instrucción CYBER registrada; ChatGPT la recibe en esta conversación. Contrato y permisos sin cambios.";
+      state.awaitingCyberResponse = true;
+      state.status = "Instrucción CYBER registrada; esperando la respuesta de ChatGPT. Contrato y permisos sin cambios.";
       await writeState(state);
       sendResponse({ ok: true });
     } else if (message.type === "CYBER_SESSION_CONTEXT_CHANGED") {
@@ -335,7 +344,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const state = await readState();
       if (state.active && contentSender(sender, state) && message.task_id === state.taskId) {
         state.generationCancelled = true;
-        state.status = "Generación cancelada; la sesión sigue activa y espera una nueva instrucción del usuario.";
+        state.awaitingCyberResponse = false;
+        state.status = "Generación cancelada; la sesión sigue activa y espera una nueva instrucción CYBER.";
         await writeState(state);
       }
       sendResponse({ ok: true });
