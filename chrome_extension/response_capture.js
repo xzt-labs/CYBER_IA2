@@ -50,11 +50,17 @@
     return Boolean(control && isVisible(control));
   }
 
+  function shouldCaptureResponse(document, node, lastProcessedNode) {
+    return Boolean(node && node !== lastProcessedNode
+      && classifyGenerationState(document) === "completed");
+  }
+
   return Object.freeze({
     STOP_SELECTOR,
     SEND_SELECTOR,
     classifyGenerationState,
     isStopControl,
-    isVisible
+    isVisible,
+    shouldCaptureResponse
   });
 });
