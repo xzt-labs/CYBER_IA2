@@ -91,8 +91,8 @@ import sys
 from task_orchestrator import resume_task
 
 class RestartedExecutor:
-    provider = "restarted-provider"
-    model = "restarted-model"
+    provider = "fake-provider"
+    model = "fake-model"
     def execute(self, task, step):
         return {"status": "completed", "output": "verified after restart"}
 
