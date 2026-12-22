@@ -266,6 +266,7 @@ def create_server(
                         "action_ids": set(),
                         "approved_action_ids": set(),
                         "executing": False,
+                        "activated": False,
                         "user_inputs": [],
                     }
                 self._send_json(200, {
@@ -298,7 +299,32 @@ def create_server(
                         return
                     inputs = session.setdefault("user_inputs", [])
                     if any(item["input_id"] == input_id for item in inputs):
-                        self._send_json(200, {"accepted": True, "duplicate": True})
+                        self._send_json(200, {
+                            "accepted": True, "duplicate": True,
+                            "activated": session["activated"],
+                        })
+                        return
+                    live_input = session["contract"]["live_user_input"]
+                    if live_input.get("activation_required") and not session["activated"]:
+                        if input_text != live_input["activation_phrase"]:
+                            self._send_json(200, {
+                                "accepted": False, "ignored": True,
+                                "activation_required": True, "activated": False,
+                            })
+                            return
+                        session["activated"] = True
+                    elif live_input.get("normal_messages_ignored") and not input_text.startswith(
+                        live_input["instruction_prefix"]
+                    ):
+                        self._send_json(200, {
+                            "accepted": False, "ignored": True,
+                            "activation_required": False, "activated": session["activated"],
+                        })
+                        return
+                    elif input_text.startswith(live_input["instruction_prefix"]) and not input_text[
+                        len(live_input["instruction_prefix"]):
+                    ].strip():
+                        self._send_json(400, {"error": "CYBER instructions must include task text."})
                         return
                     inputs.append({
                         "input_id": input_id,
@@ -306,7 +332,10 @@ def create_server(
                         "received_at": datetime.now(timezone.utc).isoformat(),
                     })
                     del inputs[:-24]
-                self._send_json(200, {"accepted": True, "input_id": input_id})
+                    activated = session["activated"]
+                self._send_json(200, {
+                    "accepted": True, "input_id": input_id, "activated": activated,
+                })
                 return
 
             if route_path == "/api/session/stop":
@@ -348,6 +377,9 @@ def create_server(
                     if session["contract"]["mode"] != "supervised":
                         self._send_json(403, {"error": "Human approval is only valid in supervised mode."})
                         return
+                    if not session["activated"]:
+                        self._send_json(403, {"error": "Session activation is required before approval."})
+                        return
                     if payload["action_id"] not in session["action_ids"] and len(session["action_ids"]) >= 12:
                         self._send_json(429, {"error": "Session action budget exhausted."})
                         return
@@ -382,6 +414,9 @@ def create_server(
                     session = active_sessions.get(order["task_id"])
                     if session is None or session["stopped"]:
                         self._send_json(403, {"error": "No active CYBER session for this task."})
+                        return
+                    if not session["activated"]:
+                        self._send_json(403, {"error": "Session activation is required before command execution."})
                         return
                     if session["executing"]:
                         self._send_json(409, {"error": "Another action is already executing for this session."})
