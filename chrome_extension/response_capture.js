@@ -7,21 +7,26 @@
 })(globalThis, function createCyberResponseCapture() {
   const STOP_SELECTOR = [
     'button[data-testid*="stop" i]',
-    'button[aria-label*="stop generating" i]',
-    'button[aria-label="stop" i]',
-    'button[aria-label*="detener generación" i]',
-    'button[aria-label*="detener respuesta" i]',
-    'button[aria-label="detener" i]',
-    'button[title*="stop generating" i]',
-    'button[title*="detener generación" i]'
+    'button[aria-label*="stop" i]',
+    'button[aria-label*="detener" i]',
+    'button[title*="stop" i]',
+    'button[title*="detener" i]'
   ].join(", ");
 
   const SEND_SELECTOR = [
-    'button[data-testid="send-button"]',
-    'button[aria-label*="send prompt" i]',
-    'button[aria-label*="send message" i]',
-    'button[aria-label*="enviar mensaje" i]',
-    'button[aria-label*="enviar indicación" i]'
+    'button[data-testid*="send" i]',
+    'button[aria-label*="send" i]',
+    'button[aria-label*="enviar" i]',
+    'button[title*="send" i]',
+    'button[title*="enviar" i]'
+  ].join(", ");
+
+  const COMPOSER_SELECTOR = [
+    'textarea#prompt-textarea',
+    'textarea[data-testid="prompt-textarea"]',
+    '[contenteditable="true"][data-testid="lexical-editor"]',
+    '[contenteditable="true"].ProseMirror',
+    '[contenteditable="true"][role="textbox"]'
   ].join(", ");
 
   function isVisible(element) {
@@ -38,9 +43,21 @@
     return Array.from(document.querySelectorAll(selector)).find(isVisible) || null;
   }
 
+  function hasEnabledComposerSubmit(document) {
+    const composer = firstVisible(document, COMPOSER_SELECTOR);
+    const form = composer?.closest("form");
+    if (!form) return false;
+    return Array.from(form.querySelectorAll('button[type="submit"], button[data-testid*="send" i]'))
+      .some(button => isVisible(button) && !button.disabled
+        && button.getAttribute("aria-disabled") !== "true");
+  }
+
   function classifyGenerationState(document) {
+    // A visible stop control always wins: never capture a partial generation.
     if (firstVisible(document, STOP_SELECTOR)) return "generating";
-    if (firstVisible(document, SEND_SELECTOR)) return "completed";
+    // ChatGPT has changed the send button's test id and accessible label over time.
+    // Fall back only to an enabled submit control scoped to the actual composer form.
+    if (firstVisible(document, SEND_SELECTOR) || hasEnabledComposerSubmit(document)) return "completed";
     return "unknown";
   }
 
@@ -50,15 +67,30 @@
     return Boolean(control && isVisible(control));
   }
 
+  function hasFinalResponseMarker(node) {
+    if (!node || typeof node.closest !== "function") return false;
+    const marker = node.closest("[data-final-response]");
+    return Boolean(marker && isVisible(marker));
+  }
+
   function shouldCaptureResponse(document, node, lastProcessedNode) {
-    return Boolean(node && node !== lastProcessedNode
-      && classifyGenerationState(document) === "completed");
+    if (!node || node === lastProcessedNode) return false;
+    // Never capture while ChatGPT exposes a visible stop control, even if an
+    // earlier/retained response node still carries data-final-response.
+    if (firstVisible(document, STOP_SELECTOR)) return false;
+    // Current ChatGPT response bodies are nested in a visible
+    // [data-final-response] container. This is a stronger completion signal
+    // than composer buttons, whose labels/markup change across UI releases.
+    if (hasFinalResponseMarker(node)) return true;
+    return classifyGenerationState(document) === "completed";
   }
 
   return Object.freeze({
     STOP_SELECTOR,
     SEND_SELECTOR,
+    COMPOSER_SELECTOR,
     classifyGenerationState,
+    hasEnabledComposerSubmit,
     isStopControl,
     isVisible,
     shouldCaptureResponse

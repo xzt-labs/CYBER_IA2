@@ -196,17 +196,17 @@ def create_server(
             if not self._local_request():
                 return
             route_path = urlsplit(self.path).path
-            if route_path not in {"/api/run", "/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve"}:
+            if route_path not in {"/api/run", "/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve", "/api/session/input"}:
                 self._send_json(404, {"error": "Not found."})
                 return
 
-            if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve"}:
+            if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve", "/api/session/input"}:
                 extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID", "").strip()
                 expected_origin = f"chrome-extension://{extension_id}" if extension_id else ""
                 if (not extension_id or self.headers.get("Origin") != expected_origin):
                     self._send_json(403, {"error": "Extension origin rejected."})
                     return
-                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else (MAX_SESSION_BYTES if route_path in {"/api/session", "/api/session/stop", "/api/session/approve"} else MAX_CAPTURE_BYTES)
+                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else (MAX_SESSION_BYTES if route_path in {"/api/session", "/api/session/stop", "/api/session/approve", "/api/session/input"} else MAX_CAPTURE_BYTES)
             else:
                 expected_origin = f"http://127.0.0.1:{self.server.server_port}"
                 if self.headers.get("Origin") != expected_origin:
@@ -215,7 +215,7 @@ def create_server(
                 max_bytes = MAX_BODY_BYTES
 
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve"} else "application/json"
+            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve", "/api/session/input"} else "application/json"
             if content_type != expected_content_type:
                 self._send_json(415, {"error": f"Content-Type must be {expected_content_type}."})
                 return
@@ -266,11 +266,47 @@ def create_server(
                         "action_ids": set(),
                         "approved_action_ids": set(),
                         "executing": False,
+                        "user_inputs": [],
                     }
                 self._send_json(200, {
                     "contract": contract,
                     "message": render_session_message(contract),
                 })
+                return
+
+            if route_path == "/api/session/input":
+                required = {"task_id", "input_id", "text", "extension_id", "token"}
+                if (not isinstance(payload, dict) or set(payload) != required
+                        or not all(isinstance(payload.get(key), str) for key in required)):
+                    self._send_json(400, {"error": "Expected task_id, input_id, text and local authentication fields."})
+                    return
+                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
+                if (payload["extension_id"] != extension_id or not expected_token
+                        or not hmac.compare_digest(payload["token"].encode("utf-8"), expected_token.encode("utf-8"))):
+                    self._send_json(403, {"error": "Extension authentication failed."})
+                    return
+                input_text = payload["text"].strip()
+                input_id = payload["input_id"].strip()
+                if (not input_text or len(input_text) > 8_000
+                        or not input_id or len(input_id) > 128):
+                    self._send_json(400, {"error": "User input must contain 1 to 8000 characters and a valid input_id."})
+                    return
+                with session_lock:
+                    session = active_sessions.get(payload["task_id"])
+                    if session is None or session["stopped"]:
+                        self._send_json(404, {"error": "Active session not found."})
+                        return
+                    inputs = session.setdefault("user_inputs", [])
+                    if any(item["input_id"] == input_id for item in inputs):
+                        self._send_json(200, {"accepted": True, "duplicate": True})
+                        return
+                    inputs.append({
+                        "input_id": input_id,
+                        "text": input_text,
+                        "received_at": datetime.now(timezone.utc).isoformat(),
+                    })
+                    del inputs[:-24]
+                self._send_json(200, {"accepted": True, "input_id": input_id})
                 return
 
             if route_path == "/api/session/stop":
