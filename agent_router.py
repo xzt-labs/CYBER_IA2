@@ -108,9 +108,7 @@ class RoleBasedStepExecutor:
         """Revalidate every pending step before adopting a replacement provider/model."""
         if not isinstance(task, dict) or not isinstance(task.get("pending_steps"), list):
             raise AgentRoutingError("Resume task state is malformed.")
-        if (not isinstance(previous_identity, dict) or not isinstance(current_identity, dict)
-                or not all(isinstance(value, str) and value.strip()
-                           for value in (*previous_identity.values(), *current_identity.values()))):
+        if not isinstance(previous_identity, dict) or not isinstance(current_identity, dict):
             raise AgentRoutingError("Resume provider/model identities are malformed.")
         checked = []
         steps_by_id = {
