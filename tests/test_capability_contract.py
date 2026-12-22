@@ -67,6 +67,7 @@ class CapabilityContractTests(unittest.TestCase):
         result = evaluate_capability_requirements(
             self.manifest(evidence=(evidence,)),
             ["competence.python.debugging"],
+            now=datetime(2026, 12, 22, 11, 0, tzinfo=timezone.utc),
         )
         self.assertEqual(result.status, "compatible")
 
@@ -130,6 +131,23 @@ class CapabilityContractTests(unittest.TestCase):
             model="model-9b",
             tested_at="2026-01-01T00:00:00Z",
             expires_at="2026-02-01T00:00:00Z",
+        )
+        result = evaluate_capability_requirements(
+            self.manifest(evidence=(evidence,)),
+            ["competence.python.debugging"],
+            now=datetime(2026, 12, 22, tzinfo=timezone.utc),
+        )
+        self.assertEqual(result.status, "indeterminate")
+
+
+    def test_old_competence_evidence_is_indeterminate_by_default(self):
+        evidence = CapabilityEvidence(
+            capability_id="python.debugging",
+            verification_status="verified",
+            evidence_refs=("veritas:assessment-12",),
+            provider="provider-a",
+            model="model-9b",
+            tested_at="2026-01-01T00:00:00Z",
         )
         result = evaluate_capability_requirements(
             self.manifest(evidence=(evidence,)),
