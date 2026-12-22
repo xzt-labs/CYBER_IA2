@@ -101,6 +101,59 @@ class RoleBasedStepExecutor:
         self.capabilities_by_role = profiles
         self.capability_manifests_by_role = manifests
 
+    def validate_resume(
+        self, task: dict[str, Any], previous_identity: dict[str, str],
+        current_identity: dict[str, str],
+    ) -> dict[str, Any]:
+        """Revalidate every pending step before adopting a replacement provider/model."""
+        if not isinstance(task, dict) or not isinstance(task.get("pending_steps"), list):
+            raise AgentRoutingError("Resume task state is malformed.")
+        if (not isinstance(previous_identity, dict) or not isinstance(current_identity, dict)
+                or not all(isinstance(value, str) and value.strip()
+                           for value in (*previous_identity.values(), *current_identity.values()))):
+            raise AgentRoutingError("Resume provider/model identities are malformed.")
+        checked = []
+        steps_by_id = {
+            step.get("id"): step for step in task.get("plan", [])
+            if isinstance(step, dict) and isinstance(step.get("id"), str)
+        }
+        for step_id in task["pending_steps"]:
+            step = steps_by_id.get(step_id)
+            if not isinstance(step, dict):
+                raise AgentRoutingError("A pending step is missing from the persisted plan.")
+            requirements = _validated_capability_ids(
+                step.get("capability_requirements", []),
+                field="capability_requirements",
+            )
+            if not requirements:
+                raise AgentRoutingError(
+                    f"Pending step {step_id!r} has no namespaced capability requirements."
+                )
+            role = step.get("agent_role", self.default_role)
+            if not isinstance(role, str) or role not in self.executors:
+                raise AgentRoutingError(f"Pending step {step_id!r} has no configured agent role.")
+            manifest = self.capability_manifests_by_role.get(role)
+            if manifest is None:
+                raise AgentRoutingError(
+                    f"Pending step {step_id!r} has no capability manifest for replacement provider."
+                )
+            executor = self.executors[role]
+            provider = getattr(executor, "provider", None)
+            model = getattr(executor, "model", None)
+            if (provider != current_identity["provider"]
+                    or model != current_identity["model"]
+                    or manifest.provider != provider or manifest.model != model):
+                raise AgentRoutingError(
+                    f"Pending step {step_id!r} capability manifest identity does not match replacement executor."
+                )
+            compatibility = evaluate_capability_requirements(manifest, list(requirements))
+            if compatibility.status != "compatible":
+                raise AgentRoutingError(
+                    f"Pending step {step_id!r} capabilities are {compatibility.status}."
+                )
+            checked.append(step_id)
+        return {"status": "compatible", "checked_pending_steps": checked}
+
     def execute(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
         role = step.get("agent_role") if isinstance(step, dict) else None
         if role is None:
