@@ -36,6 +36,8 @@ python3 web_app.py --workspace "$PWD"
 
 La recepción de capturas funciona sin `OPENAI_API_KEY` ni `OPENAI_MODEL`; esos valores solo son necesarios para ejecutar objetivos mediante la API.
 
+La recepción de órdenes `/api/command` está **deshabilitada por defecto**. Para una prueba local explícita de la única acción permitida (`git.status`), inicia el backend con `export CYBER_CHROME_COMMANDS_ENABLED=1` antes de ejecutar `python3 web_app.py`. Si omites esa variable, el backend rechazará las órdenes aunque la autenticación sea válida. No habilites esta variable en sesiones donde no estés realizando la prueba.
+
 ## 3. Capturar una respuesta
 
 1. Abre una conversación en `https://chatgpt.com` y espera a que termine la respuesta.
