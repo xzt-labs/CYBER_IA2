@@ -11,13 +11,13 @@
     if (typeof text !== "string") return { type: "ignore" };
     const normalized = text.trim();
     if (normalized === ACTIVATION_PHRASE) {
-      return { type: activated ? "already_activated" : "activate" };
+      return { type: activated ? "unrelated" : "activate" };
     }
     if (!activated) return { type: "ignore" };
     const match = normalized.match(/^CYBER:\s*([\s\S]+)$/i);
     if (!match) return { type: "unrelated" };
     const instruction = match[1].trim();
-    if (!instruction || instruction.length > 8000) return { type: "ignore" };
+    if (!instruction || instruction.length > 8000) return { type: "unrelated" };
     return { type: "instruction", text: instruction };
   }
 
