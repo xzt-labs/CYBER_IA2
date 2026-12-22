@@ -56,7 +56,7 @@ def create_task(task_id: str, objective: str, *, scope=None, constraints=None,
         "decisions": [], "evidence_refs": [], "artifacts": [],
         "failures": [], "context": copy.deepcopy(context if context is not None else {}),
         "messages": [], "results": {}, "created_at": now, "updated_at": now,
-        "execution": {"provider": provider, "model": model, "role_identities": {}},
+        "execution": {"provider": provider, "model": model},
     }
     validate_task(task)
     return task
