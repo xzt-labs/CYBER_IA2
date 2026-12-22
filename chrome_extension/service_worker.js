@@ -10,7 +10,7 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 async function readState() {
   const data = await chrome.storage.session.get(STATE_KEY);
-  return data[STATE_KEY] || { active: false, status: "Sesión inactiva.", pending: null, result: null };
+  return data[STATE_KEY] || { active: false, activated: false, status: "Sesión inactiva.", pending: null, result: null };
 }
 function publicState(state) {
   const { token, ...safe } = state;
@@ -76,7 +76,7 @@ async function parseCommand(text, taskId) {
   return command;
 }
 async function injectAndStart(tabId, message) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["response_capture.js", "content_script.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["response_capture.js", "input_detection.js", "content_script.js"] });
   const response = await chrome.tabs.sendMessage(tabId, message);
   if (!response?.ok) throw new Error(response?.error || "No se pudo iniciar el lector de ChatGPT.");
 }
@@ -97,7 +97,7 @@ async function startSession(message) {
     mode: message.mode, objective: message.objective.trim(), task_id: taskId
   }, message.token);
   const state = {
-    active: true, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
+    active: true, activated: false, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
     token: message.token, pending: null, result: null, actionCount: 0, turnCount: 0,
     processedResponseIds: [], userInputs: [], generationCancelled: false
@@ -117,7 +117,7 @@ async function startSession(message) {
 async function stopSession(reason = "Sesión detenida por el usuario.") {
   const state = await readState();
   if (!state.active) return state;
-  const next = { ...state, active: false, pending: null, status: reason };
+  const next = { ...state, active: false, activated: false, pending: null, status: reason };
   await writeState(next);
   if (state.token && state.taskId) {
     await backend("/api/session/stop", { task_id: state.taskId }, state.token).catch(() => {});
@@ -264,7 +264,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handledTypes = [
     "CYBER_START_SESSION", "CYBER_STOP_SESSION", "CYBER_GET_STATE",
     "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION", "CYBER_ASSISTANT_RESPONSE",
-    "CYBER_SESSION_CONTEXT_CHANGED", "CYBER_GENERATION_CANCELLED", "CYBER_USER_INPUT"
+    "CYBER_SESSION_CONTEXT_CHANGED", "CYBER_GENERATION_CANCELLED",
+    "CYBER_ACTIVATION_DETECTED", "CYBER_USER_INPUT"
   ];
   if (!message || !handledTypes.includes(message.type)) return false;
   (async () => {
@@ -287,27 +288,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     } else if (message.type === "CYBER_ASSISTANT_RESPONSE") {
       await processAssistantResponse(message, sender);
       sendResponse({ ok: true });
-    } else if (message.type === "CYBER_USER_INPUT") {
+    } else if (message.type === "CYBER_ACTIVATION_DETECTED") {
       const state = await readState();
-      if (!state.active || !contentSender(sender, state) || message.task_id !== state.taskId
-          || typeof message.input_id !== "string" || typeof message.text !== "string"
-          || !message.text.trim() || message.text.length > 8000) {
-        sendResponse({ ok: false, error: "Entrada de usuario no válida para la sesión activa." });
+      if (!state.active || !contentSender(sender, state) || message.task_id !== state.taskId) {
+        sendResponse({ ok: false, error: "Activación no válida para la sesión activa." });
         return;
       }
-      await backend("/api/session/input", {
-        task_id: state.taskId, input_id: message.input_id, text: message.text.trim()
-      }, state.token);
+      if (!state.activated) {
+        state.activated = true;
+        state.status = "CYBER activado. Esperando instrucciones que comiencen con CYBER:.";
+        await writeState(state);
+      }
+      sendResponse({ ok: true, activated: true });
+    } else if (message.type === "CYBER_USER_INPUT") {
+      const state = await readState();
+      if (!state.active || !state.activated || !contentSender(sender, state)
+          || message.task_id !== state.taskId || typeof message.input_id !== "string"
+          || !/^[A-Za-z0-9-]{1,128}$/.test(message.input_id)
+          || typeof message.text !== "string" || !message.text.trim() || message.text.length > 8000) {
+        sendResponse({ ok: false, error: "Entrada CYBER no válida para la sesión activada." });
+        return;
+      }
       const inputs = Array.isArray(state.userInputs) ? state.userInputs : [];
       if (inputs.some(item => item.id === message.input_id)) {
         sendResponse({ ok: true, duplicate: true });
         return;
       }
+      const normalizedInput = message.text.trim();
+      await backend("/api/session/input", {
+        task_id: state.taskId, input_id: message.input_id, text: normalizedInput
+      }, state.token);
       state.userInputs = [...inputs.slice(-23), {
-        id: message.input_id, text: message.text.trim(), receivedAt: new Date().toISOString()
+        id: message.input_id, text: normalizedInput, receivedAt: new Date().toISOString()
       }];
       state.generationCancelled = false;
-      state.status = "Nueva instrucción del usuario recibida; la sesión continúa con el mismo contrato y permisos.";
+      state.status = "Instrucción CYBER registrada; ChatGPT la recibe en esta conversación. Contrato y permisos sin cambios.";
       await writeState(state);
       sendResponse({ ok: true });
     } else if (message.type === "CYBER_SESSION_CONTEXT_CHANGED") {
