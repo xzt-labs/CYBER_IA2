@@ -74,7 +74,7 @@ El backend incorpora un canal autenticado de solicitud/respuesta para el contrat
 - Detener la sesión cancela y despierta las peticiones que estén esperando. El intercambio tiene timeout y presupuesto por tarea.
 - El sondeo usa Chrome Alarms (intervalo mínimo de 30 segundos en las versiones compatibles); no requiere permisos de host adicionales.
 
-La composición local puede obtener un gateway ligado a una sesión con `server.chatgpt_web_transport.gateway_for_task(task_id)`. El transporte no ejecuta las herramientas que aparezcan en el contenido de ChatGPT: la respuesta vuelve como texto del proveedor y debe pasar por el núcleo y sus políticas.
+La composición local puede obtener un gateway ligado a una sesión con `server.chatgpt_web_transport.gateway_for_task(task_id)`. Este adaptador es de texto únicamente: rechaza herramientas nativas y opciones de muestreo que la interfaz web no puede garantizar. La respuesta vuelve como texto del proveedor y debe pasar por el núcleo y sus políticas.
 
 **Límite actual:** este cambio implementa y prueba el canal de transporte, pero todavía no conecta ese gateway a `TaskPlanner` / `TaskOrchestrator` ni configura ejecutores, investigador y verificador independientes. Por tanto, no significa que la sesión Chrome ya ejecute tareas del núcleo CYBER. Esa integración requiere una etapa separada y pruebas propias.
 
