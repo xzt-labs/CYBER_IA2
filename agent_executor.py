@@ -326,14 +326,15 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 return result
             if not response.tool_calls:
                 if response.content.strip():
+                    content_sha256 = hashlib.sha256(
+                        response.content.encode("utf-8")
+                    ).hexdigest()
                     inference_event = self._append_ledger_event(
                         task=task, step_id=step_id, status="completed",
                         tool="model.inference", duration_ms=0,
                         evidence={
                             "phase": "model_inference_result",
-                            "content_sha256": hashlib.sha256(
-                                response.content.encode("utf-8")
-                            ).hexdigest(),
+                            "content_sha256": content_sha256,
                             "content_nonempty": True,
                             "tool_call_count": 0,
                         },
@@ -341,6 +342,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
                             "phase": "model_inference_result",
                             "model_turn": model_turn,
                             "task_id": task_id,
+                            "content_sha256": content_sha256,
                         },
                     )
                     if inference_event:
