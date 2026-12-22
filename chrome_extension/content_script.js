@@ -47,10 +47,18 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     const form = composer?.closest("form");
     const scopedButtons = form ? Array.from(form.querySelectorAll("button")) : [];
     const globalButtons = Array.from(document.querySelectorAll(
-      'button[data-testid*="send" i], button[aria-label*="send" i], button[aria-label*="enviar" i]'
+      'button[data-testid*="send" i], button[aria-label*="send" i], ' +
+      'button[aria-label*="enviar" i], button[title*="send" i], button[title*="enviar" i]'
     ));
     const candidates = [...new Set([...scopedButtons, ...globalButtons])];
-    const isEnabled = button => !button.disabled && button.getAttribute("aria-disabled") !== "true";
+    const isVisible = button => {
+      const rect = button.getBoundingClientRect();
+      const style = getComputedStyle(button);
+      return rect.width > 0 && rect.height > 0
+        && style.display !== "none" && style.visibility !== "hidden";
+    };
+    const isEnabled = button => isVisible(button)
+      && !button.disabled && button.getAttribute("aria-disabled") !== "true";
     const labeled = candidates.find(button => {
       const label = [button.getAttribute("aria-label"), button.getAttribute("data-testid"),
         button.getAttribute("title")].filter(Boolean).join(" ").toLocaleLowerCase();
@@ -67,6 +75,41 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     return primaryActions.find(button =>
       isEnabled(button) && !button.hasAttribute("data-composer-voice-start")
     ) || null;
+  }
+  function composerDiagnostics() {
+    const composer = composerNode();
+    const form = composer?.closest("form") || null;
+    const buttons = [...new Set([
+      ...(form ? Array.from(form.querySelectorAll("button")) : []),
+      ...Array.from(document.querySelectorAll(
+        'button[data-testid*="send" i], button[aria-label*="send" i], ' +
+        'button[aria-label*="enviar" i], button[title*="send" i], ' +
+        'button[title*="enviar" i], button[data-composer-primary-action]'
+      ))
+    ])];
+    return {
+      composerFound: Boolean(composer),
+      composerTag: composer?.tagName || null,
+      contentEditable: Boolean(composer?.isContentEditable),
+      valueLength: typeof composer?.value === "string" ? composer.value.length : null,
+      textLength: typeof composer?.innerText === "string" ? composer.innerText.length : null,
+      formFound: Boolean(form),
+      sendCandidates: buttons.map(button => ({
+        testId: button.getAttribute("data-testid"),
+        ariaLabel: button.getAttribute("aria-label"),
+        title: button.getAttribute("title"),
+        type: button.type || null,
+        disabled: Boolean(button.disabled),
+        ariaDisabled: button.getAttribute("aria-disabled"),
+        primaryAction: button.hasAttribute("data-composer-primary-action"),
+        visible: (() => {
+          const rect = button.getBoundingClientRect();
+          const style = getComputedStyle(button);
+          return rect.width > 0 && rect.height > 0
+            && style.display !== "none" && style.visibility !== "hidden";
+        })()
+      }))
+    };
   }
   function setComposerText(text) {
     const composer = composerNode();
@@ -88,9 +131,12 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       selection.removeAllRanges();
       selection.addRange(range);
       const inserted = document.execCommand("insertText", false, text);
-      if (!inserted) composer.replaceChildren(document.createTextNode(text));
-      // Explicitly notify React/Lexical after insertion so the send control can
-      // recompute its enabled state even when execCommand's native event is lost.
+      if (!inserted) {
+        throw new Error(
+          "El editor de ChatGPT rechazó la inserción de texto. Diagnóstico: "
+          + JSON.stringify(composerDiagnostics())
+        );
+      }
       composer.dispatchEvent(new InputEvent("input", {
         bubbles: true, inputType: "insertText", data: text
       }));
@@ -100,21 +146,24 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     if (typeof text !== "string" || !text.trim() || text.length > 40000) {
       throw new Error("Texto de sesión no válido.");
     }
-    runtime.bridgeSubmittedTexts.add(text.trim());
-    if (runtime.bridgeSubmittedTexts.size > 32) {
-      runtime.bridgeSubmittedTexts.delete(runtime.bridgeSubmittedTexts.values().next().value);
-    }
     setComposerText(text);
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 120));
       if (!runtime.active) throw new Error("La sesión fue detenida antes del envío.");
       const button = sendButton();
-      if (button && !button.disabled) {
+      if (button) {
+        runtime.bridgeSubmittedTexts.add(text.trim());
+        if (runtime.bridgeSubmittedTexts.size > 32) {
+          runtime.bridgeSubmittedTexts.delete(runtime.bridgeSubmittedTexts.values().next().value);
+        }
         button.click();
         return;
       }
     }
-    throw new Error("ChatGPT no habilitó el botón Enviar; el mensaje quedó sin enviar.");
+    throw new Error(
+      "ChatGPT no habilitó el botón Enviar; el mensaje quedó sin enviar. Diagnóstico: "
+      + JSON.stringify(composerDiagnostics())
+    );
   }
   function stopObserver() {
     if (runtime.observer) runtime.observer.disconnect();
