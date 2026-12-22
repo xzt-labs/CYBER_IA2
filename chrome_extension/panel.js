@@ -6,6 +6,7 @@ const token = document.getElementById("token");
 const start = document.getElementById("start");
 const stop = document.getElementById("stop");
 const status = document.getElementById("status");
+const activation = document.getElementById("activation");
 const approval = document.getElementById("approval");
 const command = document.getElementById("command");
 const approve = document.getElementById("approve");
@@ -24,6 +25,9 @@ function updateState(state) {
   objective.disabled = active;
   token.disabled = active;
   status.textContent = state?.status || (active ? "Sesión activa." : "Sesión inactiva.");
+  activation.textContent = state?.activated
+    ? "Activación: detectada; acepta mensajes CYBER:."
+    : (active ? "Activación: pendiente de NEXUS-7 ACTIVAR CYBER." : "Activación: sesión inactiva.");
   if (state?.lastAssistantResponse) {
     assistantResponse.textContent = state.lastAssistantResponse.text;
   }
