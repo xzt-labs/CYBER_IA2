@@ -167,8 +167,8 @@ assert.deepEqual(
 );
 assert.deepEqual(
   classifyUserMessage("hola, ¿cómo estás?", true),
-  { type: "ignore" },
-  "Ordinary conversation is ignored after activation."
+  { type: "unrelated" },
+  "Ordinary conversation is ignored and invalidates any pending CYBER reply after activation."
 );
 assert.deepEqual(
   classifyUserMessage("CYBER:  revisa el estado del repositorio  ", true),
