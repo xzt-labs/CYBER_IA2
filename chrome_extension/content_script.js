@@ -150,6 +150,14 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
         runtime.lastProcessedUserNode = node;
         continue;
       }
+      if (decision.type === "unrelated") {
+        runtime.processedUserNodes.add(node);
+        runtime.lastProcessedUserNode = node;
+        await chrome.runtime.sendMessage({
+          type: "CYBER_UNRELATED_USER_INPUT", task_id: runtime.taskId
+        }).catch(() => null);
+        continue;
+      }
       runtime.processedUserNodes.add(node);
       runtime.lastProcessedUserNode = node;
       if (decision.type === "activate") {
