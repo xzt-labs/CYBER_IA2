@@ -7,7 +7,8 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     conversationPath: null,
     observer: null,
     debounce: null,
-    lastProcessedNode: null
+    lastProcessedNode: null,
+    cancelled: false
   };
   globalThis.__CYBER_BRIDGE_RUNTIME__ = runtime;
 
@@ -120,7 +121,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
   }
 
   function inspectLatestResponse() {
-    if (!runtime.active) return;
+    if (!runtime.active || runtime.cancelled) return;
     if (runtime.conversationPath && location.pathname !== runtime.conversationPath) {
       chrome.runtime.sendMessage({
         type: "CYBER_SESSION_CONTEXT_CHANGED", task_id: runtime.taskId
@@ -135,13 +136,46 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       runtime.conversationPath = location.pathname;
     }
     if (!node || !text || text.length > 20000 || node === runtime.lastProcessedNode) return;
+
+    // Only process a response when ChatGPT exposes its idle/send control.
+    // A quiet DOM is not proof that generation has finished.
+    const generationState = globalThis.CYBER_RESPONSE_CAPTURE
+      ?.classifyGenerationState(document);
+    if (generationState !== "completed") return;
+
+    // Mark only after a positively identified completed response. The same
+    // node may be updated many times while streaming; those updates remain
+    // eligible until ChatGPT reaches the completed state.
     runtime.lastProcessedNode = node;
     chrome.runtime.sendMessage({
       type: "CYBER_ASSISTANT_RESPONSE",
       task_id: runtime.taskId,
+      response_id: crypto.randomUUID(),
       text
     }).catch(() => {});
   }
+
+  function reportGenerationCancelled() {
+    if (!runtime.active || runtime.cancelled) return;
+    runtime.cancelled = true;
+    chrome.runtime.sendMessage({
+      type: "CYBER_GENERATION_CANCELLED",
+      task_id: runtime.taskId
+    }).catch(() => {});
+  }
+
+  document.addEventListener("click", event => {
+    if (globalThis.CYBER_RESPONSE_CAPTURE?.isStopControl(event.target)) {
+      reportGenerationCancelled();
+    }
+  }, true);
+
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape"
+        && globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) === "generating") {
+      reportGenerationCancelled();
+    }
+  }, true);
 
   function startObserver() {
     if (runtime.observer) runtime.observer.disconnect();
@@ -171,6 +205,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
         return false;
       }
       runtime.active = true;
+      runtime.cancelled = false;
       runtime.taskId = message.task_id;
       runtime.conversationPath = location.pathname.startsWith("/c/") ? location.pathname : null;
       runtime.lastProcessedNode = assistantNodes().at(-1) || null;
