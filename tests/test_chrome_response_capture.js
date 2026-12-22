@@ -121,4 +121,52 @@ assert.equal(
   "The same response node must not be dispatched twice."
 );
 
-console.log("Chrome response capture state tests passed.");
+
+const {
+  ACTIVATION_PHRASE,
+  classifyUserMessage
+} = require("../chrome_extension/input_detection.js");
+
+assert.equal(ACTIVATION_PHRASE, "NEXUS-7 ACTIVAR CYBER");
+assert.deepEqual(
+  classifyUserMessage("NEXUS-7 ACTIVAR CYBER", false),
+  { type: "activate" },
+  "Only the exact activation phrase activates CYBER."
+);
+assert.deepEqual(
+  classifyUserMessage("CYBER: revisa git", false),
+  { type: "ignore" },
+  "CYBER instructions are ignored before activation."
+);
+assert.deepEqual(
+  classifyUserMessage("NEXUS-7 ACTIVAR CYBER", true),
+  { type: "already_activated" },
+  "Repeated activation does not create a new activation."
+);
+assert.deepEqual(
+  classifyUserMessage("hola, ¿cómo estás?", true),
+  { type: "ignore" },
+  "Ordinary conversation is ignored after activation."
+);
+assert.deepEqual(
+  classifyUserMessage("CYBER:  revisa el estado del repositorio  ", true),
+  { type: "instruction", text: "revisa el estado del repositorio" },
+  "An activated CYBER-prefixed message is extracted without its prefix."
+);
+assert.deepEqual(
+  classifyUserMessage("cyber: comprueba git status", true),
+  { type: "instruction", text: "comprueba git status" },
+  "The CYBER prefix is case-insensitive."
+);
+assert.deepEqual(
+  classifyUserMessage("CYBER:", true),
+  { type: "ignore" },
+  "An empty CYBER instruction is ignored."
+);
+assert.deepEqual(
+  classifyUserMessage("CYBER: " + "x".repeat(8001), true),
+  { type: "ignore" },
+  "Instructions above the 8000-character limit are ignored."
+);
+
+console.log("Chrome response capture and input detection tests passed.");
