@@ -148,7 +148,9 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
     )
     revalidate = getattr(executor, "validate_resume", None)
     revalidation_required = identity_changed or (
-        resuming_existing and (provider is not None or model is not None)
+        resuming_existing and (
+            provider is not None or model is not None or callable(revalidate)
+        )
     )
     if revalidation_required and not callable(revalidate):
         raise OrchestrationError(
