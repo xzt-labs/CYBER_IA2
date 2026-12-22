@@ -69,10 +69,18 @@ if (!globalThis.__CYBER_BRIDGE_LISTENER_INSTALLED__) {
         bubbles: true, inputType: "insertText", data: message.text
       }));
     } else {
-      composer.replaceChildren(document.createTextNode(message.text));
-      composer.dispatchEvent(new InputEvent("input", {
-        bubbles: true, inputType: "insertText", data: message.text
-      }));
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(composer);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const inserted = document.execCommand("insertText", false, message.text);
+      if (!inserted) {
+        composer.replaceChildren(document.createTextNode(message.text));
+        composer.dispatchEvent(new InputEvent("input", {
+          bubbles: true, inputType: "insertText", data: message.text
+        }));
+      }
     }
     sendResponse({ ok: true });
     return false;
