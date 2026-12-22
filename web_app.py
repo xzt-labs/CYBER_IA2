@@ -18,6 +18,7 @@ from execution_ledger import ExecutionLedger
 from openai_gateway import OpenAIGateway
 from tool_runtime import ToolRegistry, ToolRuntime
 from workspace_tools import register_workspace_tools
+from chrome_gpt_commands import CommandRejected, execute_command
 
 
 READ_ONLY_TOOLS = (
@@ -32,6 +33,7 @@ MAX_BODY_BYTES = 98_304
 MAX_OBJECTIVE_CHARS = 24_000
 MAX_CAPTURE_BYTES = 98_304
 MAX_CAPTURE_CHARS = 20_000
+MAX_COMMAND_BYTES = 8_192
 DEFAULT_PORT = 8765
 
 
@@ -104,6 +106,7 @@ def create_server(
     port: int = DEFAULT_PORT,
     gateway_factory: Callable[[str], object] = OpenAIGateway,
     ledger_path: str | Path | None = None,
+    command_db_path: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     if host != "127.0.0.1":
         raise ValueError("The Chrome bridge may bind only to 127.0.0.1.")
@@ -113,6 +116,9 @@ def create_server(
     static_root = Path(__file__).with_name("static").resolve(strict=True)
     run_lock = threading.Lock()
     capture_lock = threading.Lock()
+    command_database = Path(command_db_path) if command_db_path else (
+        Path.home() / ".local" / "state" / "cyber_ia2" / "chrome_gpt_commands.sqlite3"
+    )
     latest_capture: dict | None = None
 
     class Handler(BaseHTTPRequestHandler):
@@ -186,17 +192,17 @@ def create_server(
             if not self._local_request():
                 return
             route_path = urlsplit(self.path).path
-            if route_path not in {"/api/run", "/api/capture"}:
+            if route_path not in {"/api/run", "/api/capture", "/api/command"}:
                 self._send_json(404, {"error": "Not found."})
                 return
 
-            if route_path == "/api/capture":
+            if route_path in {"/api/capture", "/api/command"}:
                 extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID", "").strip()
                 expected_origin = f"chrome-extension://{extension_id}" if extension_id else ""
                 if (not extension_id or self.headers.get("Origin") != expected_origin):
                     self._send_json(403, {"error": "Extension origin rejected."})
                     return
-                max_bytes = MAX_CAPTURE_BYTES
+                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else MAX_CAPTURE_BYTES
             else:
                 expected_origin = f"http://127.0.0.1:{self.server.server_port}"
                 if self.headers.get("Origin") != expected_origin:
@@ -205,7 +211,7 @@ def create_server(
                 max_bytes = MAX_BODY_BYTES
 
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-            expected_content_type = "text/plain" if route_path == "/api/capture" else "application/json"
+            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command"} else "application/json"
             if content_type != expected_content_type:
                 self._send_json(415, {"error": f"Content-Type must be {expected_content_type}."})
                 return
@@ -221,6 +227,32 @@ def create_server(
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 self._send_json(400, {"error": "Invalid JSON body."})
+                return
+
+            if route_path == "/api/command":
+                if (not isinstance(payload, dict)
+                        or set(payload) != {"command", "extension_id", "token"}
+                        or not isinstance(payload.get("extension_id"), str)
+                        or not isinstance(payload.get("token"), str)):
+                    self._send_json(400, {"error": "Expected command and local authentication fields."})
+                    return
+                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
+                if (payload["extension_id"] != extension_id or not expected_token
+                        or not hmac.compare_digest(
+                            payload["token"].encode("utf-8"),
+                            expected_token.encode("utf-8"),
+                        )):
+                    self._send_json(403, {"error": "Extension authentication failed."})
+                    return
+                try:
+                    result = execute_command(payload["command"], root, command_database)
+                except CommandRejected as error:
+                    self._send_json(400, {"error": str(error)})
+                    return
+                except (OSError, ValueError):
+                    self._send_json(400, {"error": "Command could not be processed."})
+                    return
+                self._send_json(200, {"result": result})
                 return
 
             if route_path == "/api/capture":
