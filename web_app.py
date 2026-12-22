@@ -19,6 +19,7 @@ from openai_gateway import OpenAIGateway
 from tool_runtime import ToolRegistry, ToolRuntime
 from workspace_tools import register_workspace_tools
 from chrome_gpt_commands import CommandRejected, execute_command
+from chrome_gpt_session import SessionContractError, build_session_contract, render_session_message
 
 
 READ_ONLY_TOOLS = (
@@ -34,6 +35,7 @@ MAX_OBJECTIVE_CHARS = 24_000
 MAX_CAPTURE_BYTES = 98_304
 MAX_CAPTURE_CHARS = 20_000
 MAX_COMMAND_BYTES = 8_192
+MAX_SESSION_BYTES = 16_384
 DEFAULT_PORT = 8765
 
 
@@ -192,17 +194,17 @@ def create_server(
             if not self._local_request():
                 return
             route_path = urlsplit(self.path).path
-            if route_path not in {"/api/run", "/api/capture", "/api/command"}:
+            if route_path not in {"/api/run", "/api/capture", "/api/command", "/api/session"}:
                 self._send_json(404, {"error": "Not found."})
                 return
 
-            if route_path in {"/api/capture", "/api/command"}:
+            if route_path in {"/api/capture", "/api/command", "/api/session"}:
                 extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID", "").strip()
                 expected_origin = f"chrome-extension://{extension_id}" if extension_id else ""
                 if (not extension_id or self.headers.get("Origin") != expected_origin):
                     self._send_json(403, {"error": "Extension origin rejected."})
                     return
-                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else MAX_CAPTURE_BYTES
+                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else (MAX_SESSION_BYTES if route_path == "/api/session" else MAX_CAPTURE_BYTES)
             else:
                 expected_origin = f"http://127.0.0.1:{self.server.server_port}"
                 if self.headers.get("Origin") != expected_origin:
@@ -211,7 +213,7 @@ def create_server(
                 max_bytes = MAX_BODY_BYTES
 
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command"} else "application/json"
+            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command", "/api/session"} else "application/json"
             if content_type != expected_content_type:
                 self._send_json(415, {"error": f"Content-Type must be {expected_content_type}."})
                 return
@@ -227,6 +229,33 @@ def create_server(
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 self._send_json(400, {"error": "Invalid JSON body."})
+                return
+
+            if route_path == "/api/session":
+                required = {"mode", "objective", "task_id", "extension_id", "token"}
+                if (not isinstance(payload, dict) or set(payload) != required
+                        or not all(isinstance(payload.get(key), str) for key in required)):
+                    self._send_json(400, {"error": "Expected mode, objective, task_id and local authentication fields."})
+                    return
+                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
+                if (payload["extension_id"] != extension_id or not expected_token
+                        or not hmac.compare_digest(
+                            payload["token"].encode("utf-8"),
+                            expected_token.encode("utf-8"),
+                        )):
+                    self._send_json(403, {"error": "Extension authentication failed."})
+                    return
+                try:
+                    contract = build_session_contract(
+                        payload["objective"], payload["mode"], payload["task_id"]
+                    )
+                except SessionContractError as error:
+                    self._send_json(400, {"error": str(error)})
+                    return
+                self._send_json(200, {
+                    "contract": contract,
+                    "message": render_session_message(contract),
+                })
                 return
 
             if route_path == "/api/command":
