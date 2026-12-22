@@ -5,6 +5,8 @@ from pathlib import Path
 
 from task_contract import create_task, load_task_checkpoint
 from task_orchestrator import OrchestrationError, resume_task, run_task
+from agent_router import AgentRoutingError, RoleBasedStepExecutor
+from capability_contract import AgentCapabilityManifest
 
 
 class FakeExecutor:
@@ -67,6 +69,97 @@ class ProviderSwitchRevalidationTests(unittest.TestCase):
         self.assertEqual(final["completed_steps"], ["inspect", "verify"])
         self.assertEqual(final["results"]["inspect"]["output"], "inspection retained")
         self.assertEqual(second.calls, ["verify"])
+
+    def test_router_revalidates_every_pending_step_against_replacement_manifest(self):
+        class Specialist:
+            provider = "provider-b"
+            model = "model-b"
+
+            def execute(self, task, step):
+                raise AssertionError("validation must not dispatch a task")
+
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-b", provider="provider-b", model="model-b",
+            model_capabilities=("text_generation", "structured_output"),
+        )
+        router = RoleBasedStepExecutor(
+            {"worker": Specialist()}, default_role="worker",
+            capability_manifests_by_role={"worker": manifest},
+        )
+        task = {
+            "pending_steps": ["verify"],
+            "plan": [{
+                "id": "verify",
+                "capability_requirements": [
+                    "model.text_generation", "model.structured_output",
+                ],
+            }],
+        }
+        result = router.validate_resume(
+            task,
+            {"provider": "provider-a", "model": "model-a"},
+            {"provider": "provider-b", "model": "model-b"},
+        )
+        self.assertEqual(result, {
+            "status": "compatible", "checked_pending_steps": ["verify"],
+        })
+
+    def test_router_blocks_replacement_without_fresh_required_capabilities(self):
+        class Specialist:
+            provider = "provider-b"
+            model = "model-b"
+
+            def execute(self, task, step):
+                raise AssertionError("validation must not dispatch a task")
+
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-b", provider="provider-b", model="model-b",
+            model_capabilities=("text_generation",),
+        )
+        router = RoleBasedStepExecutor(
+            {"worker": Specialist()}, default_role="worker",
+            capability_manifests_by_role={"worker": manifest},
+        )
+        task = {
+            "pending_steps": ["verify"],
+            "plan": [{
+                "id": "verify",
+                "capability_requirements": ["model.structured_output"],
+            }],
+        }
+        with self.assertRaises(AgentRoutingError):
+            router.validate_resume(
+                task,
+                {"provider": "provider-a", "model": "model-a"},
+                {"provider": "provider-b", "model": "model-b"},
+            )
+
+    def test_router_blocks_provider_switch_when_pending_step_has_no_manifest_requirements(self):
+        class Specialist:
+            provider = "provider-b"
+            model = "model-b"
+
+            def execute(self, task, step):
+                raise AssertionError("validation must not dispatch a task")
+
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-b", provider="provider-b", model="model-b",
+            model_capabilities=("text_generation",),
+        )
+        router = RoleBasedStepExecutor(
+            {"worker": Specialist()}, default_role="worker",
+            capability_manifests_by_role={"worker": manifest},
+        )
+        task = {
+            "pending_steps": ["verify"],
+            "plan": [{"id": "verify", "required_capabilities": ["task.execute"]}],
+        }
+        with self.assertRaises(AgentRoutingError):
+            router.validate_resume(
+                task,
+                {"provider": "provider-a", "model": "model-a"},
+                {"provider": "provider-b", "model": "model-b"},
+            )
 
     def test_provider_switch_without_revalidation_adapter_fails_closed(self):
         class UnvalidatedExecutor:
