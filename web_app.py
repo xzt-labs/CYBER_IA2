@@ -255,6 +255,11 @@ def create_server(
                     self._send_json(400, {"error": str(error)})
                     return
                 with session_lock:
+                    for old_task_id in [key for key, value in active_sessions.items() if value["stopped"]]:
+                        active_sessions.pop(old_task_id, None)
+                    if len(active_sessions) >= 16 and payload["task_id"] not in active_sessions:
+                        self._send_json(429, {"error": "Active session limit reached."})
+                        return
                     active_sessions[payload["task_id"]] = {
                         "contract": contract,
                         "stopped": False,
