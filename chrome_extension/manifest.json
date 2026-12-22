@@ -3,7 +3,7 @@
   "name": "CYBER Bridge for ChatGPT",
   "version": "0.5.0",
   "description": "Conecta ChatGPT con CYBER en modos supervisado y autónomo con política local.",
-  "minimum_chrome_version": "114",
+  "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
   "host_permissions": [
     "https://chatgpt.com/*",
