@@ -34,8 +34,8 @@
     catch { throw new Error("JSON de orden no válido o con contenido adicional."); }
   }
   async function sha256Hex(value) {
-    if (!root.crypto?.subtle) throw new Error("SHA-256 no está disponible en este contexto.");
-    const digest = await root.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+    if (!globalThis.crypto?.subtle) throw new Error("SHA-256 no está disponible en este contexto.");
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   }
   async function parseCommand(text, taskId) {
