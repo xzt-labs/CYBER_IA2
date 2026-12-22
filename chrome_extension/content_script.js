@@ -4,6 +4,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
   const runtime = {
     active: false,
     taskId: null,
+    conversationPath: null,
     observer: null,
     debounce: null,
     lastProcessedNode: null
@@ -95,13 +96,24 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.debounce = null;
     runtime.active = false;
     runtime.taskId = null;
+    runtime.conversationPath = null;
   }
 
   function inspectLatestResponse() {
     if (!runtime.active) return;
+    if (runtime.conversationPath && location.pathname !== runtime.conversationPath) {
+      chrome.runtime.sendMessage({
+        type: "CYBER_SESSION_CONTEXT_CHANGED", task_id: runtime.taskId
+      }).catch(() => {});
+      stopObserver();
+      return;
+    }
     const nodes = assistantNodes();
     const node = nodes.at(-1);
     const text = visibleText(node);
+    if (!runtime.conversationPath && location.pathname.startsWith("/c/")) {
+      runtime.conversationPath = location.pathname;
+    }
     if (!node || !text || text.length > 20000 || node === runtime.lastProcessedNode) return;
     runtime.lastProcessedNode = node;
     chrome.runtime.sendMessage({
@@ -140,6 +152,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       }
       runtime.active = true;
       runtime.taskId = message.task_id;
+      runtime.conversationPath = location.pathname.startsWith("/c/") ? location.pathname : null;
       runtime.lastProcessedNode = assistantNodes().at(-1) || null;
       startObserver();
       submitText(message.message).then(() => {
