@@ -39,6 +39,12 @@ class SupervisedStepExecutor:
         self.provider = getattr(executor, "provider", None)
         self.model = getattr(executor, "model", None)
 
+    def role_identities(self, task):
+        identity_reader = getattr(self.executor, "role_identities", None)
+        if not callable(identity_reader):
+            return None
+        return identity_reader(task)
+
     def validate_resume(self, task, previous_identity, current_identity):
         # A same-identity process restart is not a provider/model replacement.
         if previous_identity == current_identity:
