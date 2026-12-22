@@ -185,7 +185,11 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       runtime.debounce = setTimeout(inspectLatestResponse, 1800);
     });
     runtime.observer.observe(document.body, {
-      childList: true, subtree: true, characterData: true
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["aria-label", "data-testid", "disabled", "title", "class", "style"]
     });
   }
 
