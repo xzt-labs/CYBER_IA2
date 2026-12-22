@@ -215,7 +215,7 @@ def create_server(
                 max_bytes = MAX_BODY_BYTES
 
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop"} else "application/json"
+            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve"} else "application/json"
             if content_type != expected_content_type:
                 self._send_json(415, {"error": f"Content-Type must be {expected_content_type}."})
                 return
