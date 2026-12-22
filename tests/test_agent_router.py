@@ -1,6 +1,7 @@
 import unittest
 
 from agent_router import AgentRoutingError, RoleBasedStepExecutor
+from capability_contract import AgentCapabilityManifest, CapabilityEvidence
 
 
 class FakeExecutor:
@@ -109,6 +110,102 @@ class RoleBasedStepExecutorTests(unittest.TestCase):
         })
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["reason"], "missing_agent_capabilities")
+        self.assertEqual(worker.calls, [])
+
+    def test_manifest_satisfied_requirements_dispatch(self):
+        worker = FakeExecutor()
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-agent",
+            provider=worker.provider,
+            model=worker.model,
+            functional_capabilities=("task.execute",),
+            model_capabilities=("json_mode",),
+            enabled_tools=("workspace.read",),
+        )
+        router = RoleBasedStepExecutor(
+            {"worker": worker},
+            capability_manifests_by_role={"worker": manifest},
+        )
+        result = router.execute({}, {
+            "id": "s1", "agent_role": "worker",
+            "capability_requirements": [
+                "agent.task.execute", "model.json_mode", "tool.workspace.read",
+            ],
+        })
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(worker.calls, ["s1"])
+
+    def test_manifest_missing_capability_blocks_before_executor_call(self):
+        worker = FakeExecutor()
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-agent", provider=worker.provider, model=worker.model,
+            functional_capabilities=("task.execute",),
+        )
+        router = RoleBasedStepExecutor(
+            {"worker": worker}, capability_manifests_by_role={"worker": manifest}
+        )
+        result = router.execute({}, {
+            "id": "s1", "agent_role": "worker",
+            "capability_requirements": ["agent.network.probe"],
+        })
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "capability_requirements_incompatible")
+        self.assertEqual(result["capability_compatibility"]["missing"], ["agent.network.probe"])
+        self.assertEqual(worker.calls, [])
+
+    def test_manifest_indeterminate_competence_blocks_before_executor_call(self):
+        worker = FakeExecutor()
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-agent", provider=worker.provider, model=worker.model,
+        )
+        router = RoleBasedStepExecutor(
+            {"worker": worker}, capability_manifests_by_role={"worker": manifest}
+        )
+        result = router.execute({}, {
+            "id": "s1", "agent_role": "worker",
+            "capability_requirements": ["competence.python.debugging"],
+        })
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "capability_requirements_indeterminate")
+        self.assertEqual(worker.calls, [])
+
+    def test_manifest_identity_must_match_executor_provider_and_model(self):
+        worker = FakeExecutor()
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-agent", provider="other-provider", model=worker.model,
+        )
+        with self.assertRaisesRegex(AgentRoutingError, "identity does not match"):
+            RoleBasedStepExecutor(
+                {"worker": worker}, capability_manifests_by_role={"worker": manifest}
+            )
+
+    def test_namespaced_requirements_without_manifest_fail_closed(self):
+        worker = FakeExecutor()
+        router = RoleBasedStepExecutor(
+            {"worker": worker}, capabilities_by_role={"worker": ["agent.task.execute"]}
+        )
+        result = router.execute({}, {
+            "id": "s1", "agent_role": "worker",
+            "capability_requirements": ["agent.task.execute"],
+        })
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unknown_agent_capability_manifest")
+        self.assertEqual(worker.calls, [])
+
+    def test_malformed_manifest_requirements_fail_closed(self):
+        worker = FakeExecutor()
+        manifest = AgentCapabilityManifest(
+            agent_id="worker-agent", provider=worker.provider, model=worker.model,
+        )
+        router = RoleBasedStepExecutor(
+            {"worker": worker}, capability_manifests_by_role={"worker": manifest}
+        )
+        result = router.execute({}, {
+            "id": "s1", "agent_role": "worker",
+            "capability_requirements": ["agent. bad"],
+        })
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "invalid_capability_requirements")
         self.assertEqual(worker.calls, [])
 
     def test_rejects_malformed_capability_profile(self):
