@@ -293,7 +293,13 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     runtime.observer = new MutationObserver(() => {
       if (!runtime.active) return;
       if (runtime.debounce) clearTimeout(runtime.debounce);
-      runtime.debounce = setTimeout(() => { inspectLatestResponse().catch(() => {}); }, 700);
+      runtime.debounce = setTimeout(() => {
+        inspectLatestResponse().catch(error => {
+          reportDiagnostic("observer_processing_error", {
+            error: String(error?.message || error).slice(0, 300)
+          });
+        });
+      }, 700);
     });
     runtime.observer.observe(document.body, {
       childList: true, subtree: true, characterData: true, attributes: true,
