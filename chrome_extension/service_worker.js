@@ -287,6 +287,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: "Entrada de usuario no válida para la sesión activa." });
         return;
       }
+      await backend("/api/session/input", {
+        task_id: state.taskId, input_id: message.input_id, text: message.text.trim()
+      }, state.token);
       const inputs = Array.isArray(state.userInputs) ? state.userInputs : [];
       if (inputs.some(item => item.id === message.input_id)) {
         sendResponse({ ok: true, duplicate: true });
