@@ -124,10 +124,32 @@ assert.equal(
 
 const {
   ACTIVATION_PHRASE,
-  classifyUserMessage
+  classifyUserMessage,
+  shouldProcessAssistantResponse
 } = require("../chrome_extension/input_detection.js");
 
 assert.equal(ACTIVATION_PHRASE, "NEXUS-7 ACTIVAR CYBER");
+assert.equal(
+  shouldProcessAssistantResponse(false, false),
+  false,
+  "Assistant responses are not processed before activation."
+);
+assert.equal(
+  shouldProcessAssistantResponse(true, false),
+  false,
+  "Ordinary conversation replies after activation are ignored."
+);
+assert.equal(
+  shouldProcessAssistantResponse(true, true),
+  true,
+  "Only a reply awaited after a registered CYBER instruction enters the protocol."
+);
+assert.equal(
+  shouldProcessAssistantResponse(false, true),
+  false,
+  "A pending flag alone cannot bypass the activation gate."
+);
+
 assert.deepEqual(
   classifyUserMessage("NEXUS-7 ACTIVAR CYBER", false),
   { type: "activate" },
