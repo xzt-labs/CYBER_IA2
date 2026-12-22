@@ -200,7 +200,7 @@ def create_server(
                 self._send_json(404, {"error": "Not found."})
                 return
 
-            if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop"}:
+            if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve"}:
                 extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID", "").strip()
                 expected_origin = f"chrome-extension://{extension_id}" if extension_id else ""
                 if (not extension_id or self.headers.get("Origin") != expected_origin):
