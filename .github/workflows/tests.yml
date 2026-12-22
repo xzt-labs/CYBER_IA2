@@ -74,6 +74,7 @@ jobs:
           node --check chrome_extension/service_worker.js
           node --check chrome_extension/content_script.js
           node --check chrome_extension/response_capture.js
+          node --check chrome_extension/input_detection.js
           node --check chrome_extension/panel.js
           node tests/test_chrome_response_capture.js
       - name: Chrome extension manifest validation
