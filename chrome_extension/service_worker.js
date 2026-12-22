@@ -153,6 +153,12 @@ async function processAssistantResponse(message, sender) {
   try {
     state.processedResponseIds = [...processedIds.slice(-23), responseId];
     state.turnCount = (state.turnCount || 0) + 1;
+    state.lastAssistantResponse = {
+      responseId,
+      text: message.text.slice(0, 20000),
+      capturedAt: new Date().toISOString()
+    };
+    state.status = "Respuesta de ChatGPT capturada; evaluando el protocolo.";
     await writeState(state);
     if (message.text.includes(DONE)) {
       await stopSession("GPT declaró finalizada la tarea.");
