@@ -331,7 +331,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
             },
         )
         self.assertEqual(status, 403)
-        self.assertIn(b"human approval", body)
+        self.assertIn(b"explicitly approved", body)
 
     def test_supervised_action_executes_only_after_backend_records_approval(self):
         session_status, session_body = self.start_extension_session("supervised", "task-approval")
@@ -386,6 +386,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
         self.assertIn(b"only valid in supervised mode", body)
+
     def test_stopped_autonomous_session_rejects_new_actions(self):
         session_status, session_body = self.start_extension_session("autonomous", "task-stopped")
         self.assertEqual(session_status, 200, session_body.decode())
