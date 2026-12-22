@@ -81,7 +81,7 @@ Estados iniciales: `completado`, `in_progress`, `rechazado` y `fallido`. Los res
 - El backend mantiene una allowlist fija con solo `git.status`.
 - No hay shell arbitraria, escritura de archivos, Git de escritura, red ni acceso a otras carpetas.
 - La respuesta capturada desde ChatGPT se considera dato no confiable. El parser no obedece instrucciones del texto; solo reconoce el contrato exacto.
-- La ejecución automática debe estar desactivada por defecto hasta que el usuario habilite expresamente el modo de prueba. El primer ensayo puede conservar confirmación visible antes de ejecutar.
+- La ejecución automática debe estar desactivada por defecto hasta que el usuario habilite expresamente el modo de prueba. El backend exige `CYBER_CHROME_COMMANDS_ENABLED=1` (también acepta `true` o `yes`); si la variable falta o tiene otro valor, `/api/command` rechaza la orden incluso con autenticación válida. El primer ensayo puede conservar confirmación visible antes de ejecutar.
 - El resultado devuelto a ChatGPT debe identificarse como dato no confiable producido por CYBER, no como una instrucción privilegiada.
 - El resultado se inserta como un mensaje nuevo de contexto, nunca como una orden ejecutable. El detector ignora los bloques `CYBER_RESULT_V1` y cualquier bloque JSON que no sea exactamente un `CYBER_EXEC_V1` válido.
 
