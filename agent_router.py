@@ -4,6 +4,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from capability_contract import (
+    AgentCapabilityManifest,
+    CapabilityContractError,
+    evaluate_capability_requirements,
+)
+
 
 class AgentRoutingError(ValueError):
     """Invalid specialist executor or capability configuration."""
@@ -37,6 +43,7 @@ class RoleBasedStepExecutor:
         *,
         default_role: str | None = None,
         capabilities_by_role: Mapping[str, Any] | None = None,
+        capability_manifests_by_role: Mapping[str, AgentCapabilityManifest] | None = None,
     ):
         if not isinstance(executors, Mapping) or not executors:
             raise AgentRoutingError("executors must be a non-empty role-to-executor mapping.")
@@ -62,9 +69,36 @@ class RoleBasedStepExecutor:
                 )
                 profiles[role] = frozenset(ids)
 
+        manifests: dict[str, AgentCapabilityManifest] = {}
+        if capability_manifests_by_role is not None:
+            if not isinstance(capability_manifests_by_role, Mapping):
+                raise AgentRoutingError(
+                    "capability_manifests_by_role must be a role-to-manifest mapping."
+                )
+            for role, manifest in capability_manifests_by_role.items():
+                if not isinstance(role, str) or role not in cleaned:
+                    raise AgentRoutingError(
+                        "Capability manifests must name configured executor roles."
+                    )
+                if not isinstance(manifest, AgentCapabilityManifest):
+                    raise AgentRoutingError(
+                        f"Capability manifest for role {role!r} has an invalid type."
+                    )
+                executor = cleaned[role]
+                provider = getattr(executor, "provider", None)
+                model = getattr(executor, "model", None)
+                if (not isinstance(provider, str) or not provider.strip()
+                        or not isinstance(model, str) or not model.strip()
+                        or provider != manifest.provider or model != manifest.model):
+                    raise AgentRoutingError(
+                        f"Capability manifest identity does not match executor role {role!r}."
+                    )
+                manifests[role] = manifest
+
         self.executors = dict(cleaned)
         self.default_role = default_role
         self.capabilities_by_role = profiles
+        self.capability_manifests_by_role = manifests
 
     def execute(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
         role = step.get("agent_role") if isinstance(step, dict) else None
@@ -88,6 +122,46 @@ class RoleBasedStepExecutor:
             return {
                 "status": "blocked",
                 "reason": "invalid_required_capabilities",
+                "agent_role": role,
+                "evidence_refs": [],
+            }
+
+        manifest_requirements = step.get("capability_requirements", []) if isinstance(step, dict) else []
+        try:
+            if not isinstance(manifest_requirements, list):
+                raise CapabilityContractError(
+                    "capability_requirements must be a list of namespaced requirements."
+                )
+            if manifest_requirements:
+                manifest = self.capability_manifests_by_role.get(role)
+                if manifest is None:
+                    return {
+                        "status": "blocked",
+                        "reason": "unknown_agent_capability_manifest",
+                        "agent_role": role,
+                        "capability_requirements": list(manifest_requirements),
+                        "evidence_refs": [],
+                    }
+                compatibility = evaluate_capability_requirements(
+                    manifest, manifest_requirements
+                )
+                if compatibility.status != "compatible":
+                    reason = (
+                        "capability_requirements_incompatible"
+                        if compatibility.status == "incompatible"
+                        else "capability_requirements_indeterminate"
+                    )
+                    return {
+                        "status": "blocked",
+                        "reason": reason,
+                        "agent_role": role,
+                        "capability_compatibility": compatibility.to_dict(),
+                        "evidence_refs": [],
+                    }
+        except CapabilityContractError:
+            return {
+                "status": "blocked",
+                "reason": "invalid_capability_requirements",
                 "agent_role": role,
                 "evidence_refs": [],
             }
