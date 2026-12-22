@@ -242,10 +242,7 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
                     "Provider/model switch capability revalidation did not confirm compatibility."
                 )
         current = update_task(
-            current, execution={
-                "provider": provider, "model": model,
-                "role_identities": current["execution"].get("role_identities", {}),
-            },
+            current, execution={"provider": provider, "model": model},
         )
     _persist(current, checkpoint_root, ledger)
     _record(ledger, current, status="started", tool="task_orchestrator.run",
