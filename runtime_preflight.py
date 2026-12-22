@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -44,7 +46,7 @@ def _check_workspace(workspace: str | Path) -> dict[str, Any]:
     try:
         resolved = path.resolve(strict=True)
         ok = resolved.is_dir()
-        readable = ok and __import__("os").access(resolved, __import__("os").R_OK)
+        readable = ok and os.access(resolved, os.R_OK)
     except (OSError, RuntimeError):
         resolved, ok, readable = path, False, False
     return {
@@ -56,8 +58,19 @@ def _check_workspace(workspace: str | Path) -> dict[str, Any]:
 
 
 def _check_ollama(base_url: str, model: str, *, opener=None, timeout: float = 3.0) -> dict[str, Any]:
-    if not isinstance(base_url, str) or not base_url.startswith(("http://", "https://")):
-        return {"status": "blocked", "detail": "OLLAMA_BASE_URL must be an HTTP(S) URL."}
+    if not isinstance(base_url, str):
+        return {"status": "blocked", "detail": "OLLAMA_BASE_URL must be a local HTTP(S) URL."}
+    try:
+        parsed = urllib.parse.urlsplit(base_url)
+        local_host = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+        valid_url = parsed.scheme in {"http", "https"} and local_host and not parsed.username
+    except ValueError:
+        valid_url = False
+    if not valid_url:
+        return {
+            "status": "blocked",
+            "detail": "Only a loopback Ollama URL is allowed by the local startup preflight.",
+        }
     if not isinstance(model, str) or not model.strip():
         return {"status": "blocked", "detail": "An explicit Ollama model name is required."}
     request = urllib.request.Request(base_url.rstrip("/") + "/api/tags", method="GET")
@@ -130,7 +143,7 @@ def run_preflight(
             ],
             "note": "No placeholder dependencies are created; full autonomy fails closed.",
         },
-        "side_effects": "No model load, tool execution, network probe, or filesystem write.",
+        "side_effects": "No model load, tool execution, external network probe, or filesystem write.",
     }
 
 

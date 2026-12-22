@@ -70,13 +70,19 @@ class RuntimePreflightTests(unittest.TestCase):
         self.assertEqual(report["status"], "blocked")
         self.assertEqual(report["checks"]["dependencies"]["missing"], ["cryptography"])
 
-    def test_missing_workspace_blocks_preflight_without_network_access(self):
+    def test_missing_workspace_blocks_preflight_without_external_network_access(self):
         report = run_preflight(
             "/definitely/not/a/cyber-workspace", "model",
-            opener=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("offline")),
+            base_url="https://example.com:11434",
         )
         self.assertEqual(report["checks"]["workspace"]["status"], "blocked")
         self.assertEqual(report["checks"]["ollama"]["status"], "blocked")
+
+    def test_remote_ollama_url_is_rejected_without_calling_opener(self):
+        opener = unittest.mock.Mock()
+        result = _check_ollama("https://example.com:11434", "model", opener=opener)
+        self.assertEqual(result["status"], "blocked")
+        opener.assert_not_called()
 
     def test_invalid_ollama_response_fails_closed(self):
         result = _check_ollama(
