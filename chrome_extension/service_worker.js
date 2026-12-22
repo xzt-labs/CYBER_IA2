@@ -308,7 +308,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: "Diagnóstico de detector no válido para la sesión activa." });
         return;
       }
-      state.lastInputDiagnostic = {
+      const diagnostic = {
         stage: message.stage,
         userNodeCount: Number.isInteger(message.userNodeCount) ? message.userNodeCount : null,
         timestamp: typeof message.timestamp === "string" ? message.timestamp : new Date().toISOString(),
@@ -326,6 +326,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           error: typeof message.error === "string" ? message.error.slice(0, 300) : undefined
         }
       };
+      state.inputDiagnostics = [...(Array.isArray(state.inputDiagnostics) ? state.inputDiagnostics : []), diagnostic].slice(-30);
+      state.lastInputDiagnostic = diagnostic;
       await writeState(state);
       sendResponse({ ok: true });
     } else if (message.type === "CYBER_ACTIVATION_DETECTED") {
