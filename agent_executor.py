@@ -209,6 +209,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     return {"status": "blocked", "reason": "global_resource_budget_exhausted",
                             "output": str(error), "provider": self.provider,
                             "model": self.model, "evidence_refs": evidence}
+            inference_started_at = time.monotonic()
             try:
                 if remaining is not None and callable(timed_generate):
                     response = timed_generate(
@@ -227,6 +228,9 @@ class ToolEnabledAgentExecutor(StepExecutor):
                             "provider": self.provider, "model": self.model,
                             "evidence_refs": evidence}
                 raise
+            inference_duration_ms = max(
+                0, int((time.monotonic() - inference_started_at) * 1000)
+            )
             if self.resource_budget is not None:
                 metadata = getattr(response, "raw_metadata", {}) or {}
                 usage = None
@@ -331,7 +335,7 @@ class ToolEnabledAgentExecutor(StepExecutor):
                     ).hexdigest()
                     inference_event = self._append_ledger_event(
                         task=task, step_id=step_id, status="completed",
-                        tool="model.inference", duration_ms=0,
+                        tool="model.inference", duration_ms=inference_duration_ms,
                         evidence={
                             "phase": "model_inference_result",
                             "content_sha256": content_sha256,
