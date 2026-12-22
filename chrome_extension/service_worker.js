@@ -127,7 +127,7 @@ async function startSession(message) {
     active: true, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
     token: message.token, pending: null, result: null, actionCount: 0, turnCount: 0,
-    lastResponseId: null
+    processedResponseIds: []
   };
   await writeState(state);
   try {
@@ -183,12 +183,14 @@ async function processAssistantResponse(message, sender) {
       || typeof message.response_id !== "string" || message.response_id.length > 128) return;
 
   const responseId = message.response_id;
-  if (state.lastResponseId === responseId || processingResponseIds.has(responseId)) return;
+  const processedIds = Array.isArray(state.processedResponseIds)
+    ? state.processedResponseIds : [];
+  if (processedIds.includes(responseId) || processingResponseIds.has(responseId)) return;
   processingResponseIds.add(responseId);
   try {
-    // Persist the response identity before any side effect. Re-delivery of
-    // the same captured response cannot trigger a second continuation/action.
-    state.lastResponseId = responseId;
+    // Keep a bounded idempotency window across service-worker restarts.
+    // Re-delivery of a captured response cannot trigger a second side effect.
+    state.processedResponseIds = [...processedIds.slice(-23), responseId];
     state.turnCount = (state.turnCount || 0) + 1;
     await writeState(state);
 
