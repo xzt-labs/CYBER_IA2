@@ -5,9 +5,11 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from model_gateway import ModelResponse, ToolCall
+import web_app
 from web_app import create_server
 from chrome_gpt_commands import build_command
 
@@ -414,6 +416,49 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertIn(b"No active CYBER session", body)
 
+    def test_session_rejects_parallel_action_while_one_is_running(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-parallel")
+        self.assertEqual(session_status, 200, session_body.decode())
+        entered = threading.Event()
+        release = threading.Event()
+        first_result = {}
+
+        def slow_execute(command, workspace, database):
+            entered.set()
+            release.wait(3)
+            return {"protocolo": "CYBER_RESULT_V1", "estado": "completado"}
+
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        first_payload = {
+            "command": build_command("task-parallel", "action-first"),
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        second_payload = {
+            "command": build_command("task-parallel", "action-second"),
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        def send_first():
+            first_result["response"] = self.request(
+                "POST", "/api/command", body=json.dumps(first_payload), headers=headers,
+            )
+
+        with patch.object(web_app, "execute_command", side_effect=slow_execute):
+            thread = threading.Thread(target=send_first)
+            thread.start()
+            self.assertTrue(entered.wait(2))
+            status, body = self.request(
+                "POST", "/api/command", body=json.dumps(second_payload), headers=headers,
+            )
+            self.assertEqual(status, 409, body.decode())
+            self.assertIn(b"already executing", body)
+            release.set()
+            thread.join(3)
+        self.assertEqual(first_result["response"][0], 200)
     def test_extension_command_rejects_invalid_authentication_and_origin(self):
         session_status, session_body = self.start_extension_session("autonomous", "task-http")
         self.assertEqual(session_status, 200, session_body.decode())
