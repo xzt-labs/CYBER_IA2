@@ -1,0 +1,32 @@
+name: Chrome bridge validation
+
+on:
+  push:
+    branches:
+      - codex/chrome-bridge-dual-modes-2026-12-22
+  pull_request:
+    branches:
+      - codex/chrome-gpt-bridge-stable-protocol-2026-12-22
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Python session and command contracts
+        run: python -m unittest discover -s tests -p 'test_chrome_gpt_*.py' -v
+      - name: Validate bridge HTTP endpoints
+        run: python -m unittest discover -s tests -p 'test_web_app.py' -v
+      - name: Check extension JavaScript syntax
+        run: |
+          node --check chrome_extension/service_worker.js
+          node --check chrome_extension/content_script.js
+          node --check chrome_extension/panel.js
+      - name: Validate extension manifest
+        run: python -m json.tool chrome_extension/manifest.json > /dev/null
