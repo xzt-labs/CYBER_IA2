@@ -66,8 +66,12 @@ class ChatGPTWebGateway:
         normalized_messages = self._validate_messages(messages)
         if tools is not None and not isinstance(tools, list):
             raise ChatGPTWebGatewayError("tools must be a list when supplied.")
+        if tools:
+            raise ChatGPTWebGatewayError("ChatGPT Web adapter is text-only and does not support native tool calling.")
         if options is not None and not isinstance(options, dict):
             raise ChatGPTWebGatewayError("options must be an object when supplied.")
+        if options:
+            raise ChatGPTWebGatewayError("ChatGPT Web cannot guarantee model sampling options through the browser UI.")
 
         envelope = {
             "protocol": "CYBER_MODEL_EXCHANGE_V1",
