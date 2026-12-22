@@ -6,7 +6,9 @@ Versión experimental 0.5.0. Usa un panel lateral persistente para mantener la e
 
 ### Supervisado
 - CYBER envía a ChatGPT el contrato inicial de sesión.
-- El lector observa respuestas completas y detecta solicitudes CYBER_EXEC_V1.
+- El lector solo entrega respuestas cuando el DOM confirma un estado de generación completada; una pausa de mutaciones no se considera finalización.
+- Si el estado de ChatGPT no puede identificarse, el lector falla de forma cerrada y no procesa el texto.
+- Las respuestas capturadas llevan un identificador único para impedir que una misma respuesta active dos veces el ciclo.
 - La orden aparece en el panel lateral.
 - CYBER no ejecuta hasta que el usuario pulsa **Autorizar y ejecutar esta acción**.
 - El resultado se devuelve a ChatGPT y se envía para continuar el ciclo.
@@ -31,7 +33,7 @@ El endpoint local `POST /api/session` crea un contrato versionado `CYBER_GPT_SES
 
 En modo supervisado, el backend registra la autorización humana mediante `POST /api/session/approve` y exige esa aprobación antes de aceptar `POST /api/command`. En modo autónomo, el backend acepta órdenes solo para una sesión autónoma activa. Ambos modos requieren además `CYBER_CHROME_COMMANDS_ENABLED=1`.
 
-GPT debe terminar su respuesta final con el marcador literal `<<<CYBER_DONE_V1>>>`. Si no lo hace, el puente solicita continuar, con un límite de 12 turnos.
+GPT debe terminar su respuesta final con el marcador literal `<<<CYBER_DONE_V1>>>`. Solo una respuesta que haya alcanzado el estado de generación completada puede activar el protocolo. Si una respuesta completa no incluye el marcador ni una solicitud de herramienta, el puente solicita continuar, con un límite de 12 turnos. Una cancelación no activa continuaciones.
 
 ## Protocolo de acción
 
@@ -84,7 +86,10 @@ El servidor escucha únicamente en `127.0.0.1:8765`. Las rutas de sesión y coma
 - El lector se ejecuta en la pestaña ChatGPT mientras esa pestaña permanece abierta.
 - El panel lateral puede cerrarse sin detener la escucha.
 - Cerrar la pestaña de ChatGPT detiene la sesión.
-- El lector espera a que la última respuesta visible permanezca estable antes de procesarla.
+- El lector espera a que la última respuesta visible permanezca estable y, además, exige una señal positiva de interfaz inactiva (control de envío visible) antes de procesarla.
+- Mientras aparece el control de detener generación, el lector no captura ni procesa el contenido.
+- Si el usuario pulsa detener generación o Escape durante la generación, la sesión se detiene y la respuesta parcial se descarta.
+- Si los selectores de estado de ChatGPT cambian, el lector no adivina: deja la respuesta sin procesar hasta adaptar y probar el detector.
 - En el ciclo de sesión, el puente inserta y envía el contrato inicial y los resultados de CYBER para que GPT pueda continuar.
 - El envío automático está limitado a esos mensajes de sesión. No se habilita el envío automático de mensajes arbitrarios del usuario.
 - El DOM de ChatGPT puede cambiar; si los selectores dejan de funcionar, el puente puede fallar y debe detenerse, no intentar métodos alternativos.
