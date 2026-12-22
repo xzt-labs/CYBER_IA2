@@ -3,7 +3,8 @@
 const assert = require("node:assert/strict");
 const {
   classifyGenerationState,
-  isStopControl
+  isStopControl,
+  shouldCaptureResponse
 } = require("../chrome_extension/response_capture.js");
 
 function control(testId, ariaLabel = "") {
@@ -64,6 +65,32 @@ assert.equal(
   isStopControl({ closest: () => control("stop-button") }),
   true,
   "The stop control can be recognized from a click target."
+);
+
+
+const assistantNode = {};
+const generatingDocument = fakeDocument({ stop: [control("stop-button")] });
+const completedDocument = fakeDocument({ send: [control("send-button", "Send prompt")] });
+
+assert.equal(
+  shouldCaptureResponse(generatingDocument, assistantNode, null),
+  false,
+  "A partial response must not be dispatched while generation is active."
+);
+assert.equal(
+  shouldCaptureResponse(fakeDocument(), assistantNode, null),
+  false,
+  "An unrecognized UI state must fail closed."
+);
+assert.equal(
+  shouldCaptureResponse(completedDocument, assistantNode, null),
+  true,
+  "A new response may be dispatched only after completion is positively identified."
+);
+assert.equal(
+  shouldCaptureResponse(completedDocument, assistantNode, assistantNode),
+  false,
+  "The same response node must not be dispatched twice."
 );
 
 console.log("Chrome response capture state tests passed.");
