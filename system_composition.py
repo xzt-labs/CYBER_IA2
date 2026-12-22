@@ -62,8 +62,8 @@ def build_autonomous_controller(
 
     An empty global allowlist means derive its ceiling from the explicitly
     configured specialists. A non-empty caller allowlist is a hard upper bound.
-    Role-specific tool allowlists can only narrow that global set. Capability
-    Legacy capability profiles declare runtime-enabled functions. Optional
+    Role-specific tool allowlists can only narrow that global set. Legacy
+    capability profiles declare runtime-enabled functions. Optional
     provider/model-bound manifests additionally check namespaced functional,
     model, tool and independently evidenced competence requirements. Neither
     declaration path replaces independent result verification by VERITAS.
@@ -107,6 +107,30 @@ def build_autonomous_controller(
     for role, names in role_allowlists.items():
         if not set(names).issubset(set(global_tools)):
             raise ValueError(f"Role {role} allows a tool outside the global tool allowlist.")
+
+    if capability_manifests_by_role is not None:
+        if not isinstance(capability_manifests_by_role, Mapping):
+            raise ValueError("capability_manifests_by_role must be a role-to-manifest mapping.")
+        unknown_manifest_roles = set(capability_manifests_by_role) - set(executors_by_role)
+        if unknown_manifest_roles:
+            raise ValueError(
+                "Capability manifests must name configured executor roles."
+            )
+        for role, manifest in capability_manifests_by_role.items():
+            if not isinstance(manifest, AgentCapabilityManifest):
+                raise ValueError(f"Capability manifest for role {role!r} has an invalid type.")
+            actual_tools = set(role_allowlists[role])
+            declared_tools = set(manifest.enabled_tools)
+            if not declared_tools.issubset(actual_tools):
+                raise ValueError(
+                    f"Capability manifest for role {role!r} declares tools outside its runtime allowlist."
+                )
+            actual_agent_id = getattr(executors_by_role[role], "agent_id", None)
+            if (isinstance(actual_agent_id, str) and actual_agent_id.strip()
+                    and actual_agent_id != manifest.agent_id):
+                raise ValueError(
+                    f"Capability manifest agent_id does not match executor role {role!r}."
+                )
 
     planner = TaskPlanner(
         planner_gateway,
