@@ -39,6 +39,14 @@ class SupervisedStepExecutor:
         self.provider = getattr(executor, "provider", None)
         self.model = getattr(executor, "model", None)
 
+    def validate_resume(self, task, previous_identity, current_identity):
+        revalidate = getattr(self.executor, "validate_resume", None)
+        if not callable(revalidate):
+            raise TaskSupervisorError(
+                "Wrapped executor does not provide capability revalidation."
+            )
+        return revalidate(task, previous_identity, current_identity)
+
     def execute(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
         return self._execute(task, step)
 
