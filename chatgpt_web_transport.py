@@ -93,8 +93,11 @@ class ChatGPTWebTransport:
             while True:
                 item = self._requests[request_id]
                 if item["state"] == "completed":
-                    return dict(item["response"])
+                    response = dict(item["response"])
+                    self._requests.pop(request_id, None)
+                    return response
                 if item["state"] in {"cancelled", "expired"}:
+                    self._requests.pop(request_id, None)
                     raise ChatGPTWebTransportError("Provider request was cancelled or expired.")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
