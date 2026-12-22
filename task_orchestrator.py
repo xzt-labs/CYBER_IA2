@@ -345,7 +345,8 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         result_model = result.get("model", model)
         if result_provider != provider or result_model != model:
             provider, model = result_provider, result_model
-        execution = {"provider": provider, "model": model}
+        execution = copy.deepcopy(current["execution"])
+        execution.update({"provider": provider, "model": model})
         messages = current["messages"] + (
             [{"role": "executor", "step_id": step_id, "content": str(result.get("output", ""))}]
             if result.get("output") is not None else []
