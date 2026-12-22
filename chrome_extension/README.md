@@ -10,6 +10,7 @@ Versión experimental 0.5.0. Usa un panel lateral persistente para mantener la e
 - La sesión comienza desactivada. Para habilitar la escucha de órdenes CYBER, el usuario debe enviar exactamente `NEXUS-7 ACTIVAR CYBER` como mensaje independiente.
 - Tras la activación, solo se registran mensajes nuevos que comiencen con `CYBER:`; el resto de la conversación se ignora. El prefijo se elimina antes de registrar la instrucción en la sesión CYBER existente.
 - La activación y las instrucciones se deduplican por nodo de mensaje de la conversación y por identificador de entrada; la activación no amplía permisos ni reinicia el contrato.
+- Las respuestas del asistente solo entran al protocolo cuando existe una instrucción CYBER pendiente. Las respuestas a conversación normal se muestran en el panel, pero no pueden disparar herramientas ni continuaciones automáticas.
 - ChatGPT ve los mensajes en la conversación normal y produce la respuesta visible. El endpoint de entrada del backend registra el texto y su identificador; no debe confundirse ese registro con la ejecución de una tarea autónoma de CYBER.
 - ChatGPT reevalúa la tarea con el nuevo contexto y CYBER sigue validando cualquier acción contra la política vigente.
 - Si el estado de ChatGPT no puede identificarse, el lector falla de forma cerrada y no procesa el texto.
