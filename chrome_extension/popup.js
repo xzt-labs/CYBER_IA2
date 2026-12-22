@@ -16,7 +16,7 @@ let pendingResult = null;
 
 function parseCommand(text) {
   const fence = String.fromCharCode(96).repeat(3);
-  const pattern = new RegExp(fence + "json\\\\s*([\\\\s\\\\S]*?)" + fence, "gi");
+  const pattern = new RegExp(fence + "json\\s*([\\s\\S]*?)" + fence, "gi");
   const blocks = [...text.matchAll(pattern)];
   if (blocks.length !== 1) {
     throw new Error("Se requiere exactamente un bloque cercado json en la última respuesta.");
