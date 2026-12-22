@@ -64,6 +64,20 @@ seguido de un único bloque JSON:
 
 GPT no incluye `payload_hash`; la extensión lo calcula y CYBER lo verifica. Cada `action_id` debe ser único dentro de la tarea. Cualquier herramienta, argumento, campo o identificador fuera del contrato se rechaza.
 
+## Transporte de proveedor ChatGPT Web (experimental)
+
+El backend incorpora un canal autenticado de solicitud/respuesta para el contrato neutral `ModelGateway`:
+
+- CYBER encola una petición ligada a un `task_id` y un `request_id` únicos.
+- La extensión consulta las solicitudes pendientes mediante `/api/model/poll`, envía el sobre al compositor de ChatGPT y captura la respuesta terminada.
+- La extensión devuelve la respuesta a `/api/model/respond` con ambos identificadores. El backend rechaza respuestas duplicadas, no solicitadas, de otra tarea o recibidas después de detener la sesión.
+- Detener la sesión cancela y despierta las peticiones que estén esperando. El intercambio tiene timeout y presupuesto por tarea.
+- El sondeo usa Chrome Alarms (intervalo mínimo de 30 segundos en las versiones compatibles); no requiere permisos de host adicionales.
+
+La composición local puede obtener un gateway ligado a una sesión con `server.chatgpt_web_transport.gateway_for_task(task_id)`. El transporte no ejecuta las herramientas que aparezcan en el contenido de ChatGPT: la respuesta vuelve como texto del proveedor y debe pasar por el núcleo y sus políticas.
+
+**Límite actual:** este cambio implementa y prueba el canal de transporte, pero todavía no conecta ese gateway a `TaskPlanner` / `TaskOrchestrator` ni configura ejecutores, investigador y verificador independientes. Por tanto, no significa que la sesión Chrome ya ejecute tareas del núcleo CYBER. Esa integración requiere una etapa separada y pruebas propias.
+
 ## Instalar o actualizar
 
 1. Abre `chrome://extensions` y activa **Modo de desarrollador**.
