@@ -76,7 +76,9 @@ El backend incorpora un canal autenticado de solicitud/respuesta para el contrat
 
 La composición local puede obtener un gateway ligado a una sesión con `server.chatgpt_web_transport.gateway_for_task(task_id)`. Este adaptador es de texto únicamente: rechaza herramientas nativas y opciones de muestreo que la interfaz web no puede garantizar. La respuesta vuelve como texto del proveedor y debe pasar por el núcleo y sus políticas.
 
-**Límite actual:** este cambio implementa y prueba el canal de transporte, pero todavía no conecta ese gateway a `TaskPlanner` / `TaskOrchestrator` ni configura ejecutores, investigador y verificador independientes. Por tanto, no significa que la sesión Chrome ya ejecute tareas del núcleo CYBER. Esa integración requiere una etapa separada y pruebas propias.
+**Modo actual:** una entrada `CYBER:` se envía a `/api/model/plan`, que construye `TaskPlanner` con el gateway de la sesión y un allowlist vacío. El plan debe pasar `validate_plan` y `to_task_steps`; se guardan el plan y sus pasos, pero `execution_started` permanece en `false`. Se limita a 12 subtareas, un turno de planificación, cero llamadas a herramientas y un presupuesto máximo de 300 segundos por paso. Una petición de herramientas, investigación externa o un plan inválido queda bloqueado; no se activa ningún ejecutor.
+
+**Límite actual:** la integración alcanza `TaskPlanner` en modo exclusivamente de planificación. No conecta todavía `TaskOrchestrator`, ejecutores por rol, investigador ni verificador independiente. Por tanto, Chrome puede solicitar y recibir un plan validado, pero todavía no ejecuta tareas del núcleo CYBER. Esa integración requiere una etapa separada y pruebas propias.
 
 ## Instalar o actualizar
 
