@@ -164,6 +164,11 @@ class RoleBasedStepExecutor:
             step = steps_by_id.get(step_id)
             if not isinstance(step, dict):
                 raise AgentRoutingError("A pending step is missing from the persisted plan.")
+            role = step.get("agent_role", self.default_role)
+            if not isinstance(role, str) or role not in self.executors:
+                raise AgentRoutingError(f"Pending step {step_id!r} has no configured agent role.")
+            if role_scoped and role not in changed_roles:
+                continue
             requirements = _validated_capability_ids(
                 step.get("capability_requirements", []),
                 field="capability_requirements",
@@ -172,11 +177,6 @@ class RoleBasedStepExecutor:
                 raise AgentRoutingError(
                     f"Pending step {step_id!r} has no namespaced capability requirements."
                 )
-            role = step.get("agent_role", self.default_role)
-            if role_scoped and role not in changed_roles:
-                continue
-            if not isinstance(role, str) or role not in self.executors:
-                raise AgentRoutingError(f"Pending step {step_id!r} has no configured agent role.")
             manifest = self.capability_manifests_by_role.get(role)
             if manifest is None:
                 raise AgentRoutingError(
