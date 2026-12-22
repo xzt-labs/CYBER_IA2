@@ -32,6 +32,9 @@ class ExecutionAttemptBudget:
         return getattr(self.executor, "model", None)
 
     def validate_resume(self, task, previous_identity, current_identity):
+        # A same-identity process restart is not a provider/model replacement.
+        if previous_identity == current_identity:
+            return {"status": "compatible", "checked_pending_steps": []}
         revalidate = getattr(self.executor, "validate_resume", None)
         if not callable(revalidate):
             raise ValueError("Wrapped executor does not provide capability revalidation.")
