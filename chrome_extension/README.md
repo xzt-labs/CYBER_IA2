@@ -62,7 +62,7 @@ GPT no incluye `payload_hash`; la extensión lo calcula y CYBER lo verifica. Cad
 2. Pulsa **Cargar descomprimida** o **Recargar** y selecciona la carpeta `chrome_extension` de esta rama.
 3. Abre ChatGPT en `https://chatgpt.com/`.
 4. Pulsa el icono de CYBER Bridge para abrir el panel lateral.
-5. El panel lateral requiere Chrome 114 o posterior.
+5. El panel lateral requiere Chrome 116 o posterior.
 
 ## Iniciar el backend
 
