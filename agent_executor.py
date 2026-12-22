@@ -326,6 +326,29 @@ class ToolEnabledAgentExecutor(StepExecutor):
                 return result
             if not response.tool_calls:
                 if response.content.strip():
+                    inference_event = self._append_ledger_event(
+                        task=task, step_id=step_id, status="completed",
+                        tool="model.inference", duration_ms=0,
+                        evidence={
+                            "phase": "model_inference_result",
+                            "content_sha256": hashlib.sha256(
+                                response.content.encode("utf-8")
+                            ).hexdigest(),
+                            "content_nonempty": True,
+                            "tool_call_count": 0,
+                        },
+                        metadata={
+                            "phase": "model_inference_result",
+                            "model_turn": model_turn,
+                            "task_id": task_id,
+                        },
+                    )
+                    if inference_event:
+                        evidence.append({
+                            "type": "model_inference",
+                            "success": True,
+                            **inference_event,
+                        })
                     result = {
                         "status": "completed", "output": response.content,
                         "evidence_refs": evidence,
