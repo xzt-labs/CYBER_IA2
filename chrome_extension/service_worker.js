@@ -278,7 +278,11 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || typeof message.type !== "string") return false;
+  const handledTypes = [
+    "CYBER_START_SESSION", "CYBER_STOP_SESSION", "CYBER_GET_STATE",
+    "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION", "CYBER_ASSISTANT_RESPONSE"
+  ];
+  if (!message || !handledTypes.includes(message.type)) return false;
   (async () => {
     if (["CYBER_START_SESSION", "CYBER_STOP_SESSION", "CYBER_GET_STATE",
          "CYBER_APPROVE_ACTION", "CYBER_REJECT_ACTION"].includes(message.type)
