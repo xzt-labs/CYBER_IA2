@@ -7,6 +7,7 @@ Versión experimental 0.5.0. Usa un panel lateral persistente para mantener la e
 ### Supervisado
 - CYBER envía a ChatGPT el contrato inicial de sesión.
 - El lector solo entrega respuestas cuando el DOM confirma un estado de generación completada; una pausa de mutaciones no se considera finalización.
+- El usuario puede enviar nuevas instrucciones directamente en el chat mientras la sesión está activa; el Bridge las identifica, deduplica y registra en la sesión CYBER existente sin reiniciar el contrato. ChatGPT reevalúa la tarea con ese nuevo contexto y CYBER sigue validando cualquier acción contra la política vigente.
 - Si el estado de ChatGPT no puede identificarse, el lector falla de forma cerrada y no procesa el texto.
 - Las respuestas capturadas llevan un identificador único para impedir que una misma respuesta active dos veces el ciclo.
 - La orden aparece en el panel lateral.
@@ -84,11 +85,12 @@ El servidor escucha únicamente en `127.0.0.1:8765`. Las rutas de sesión y coma
 ## Escucha y envío
 
 - El lector se ejecuta en la pestaña ChatGPT mientras esa pestaña permanece abierta.
+- Para cambiar o ampliar el objetivo durante una sesión, escribe y envía el mensaje directamente en el compositor normal de ChatGPT. No detengas ni reinicies el Bridge. La entrada se registra con el `task_id` activo; la allowlist y los límites del contrato no cambian.
 - El panel lateral puede cerrarse sin detener la escucha.
 - Cerrar la pestaña de ChatGPT detiene la sesión.
 - El lector espera a que la última respuesta visible permanezca estable y, además, exige una señal positiva de interfaz inactiva (control de envío visible) antes de procesarla.
 - Mientras aparece el control de detener generación, el lector no captura ni procesa el contenido.
-- Si el usuario pulsa detener generación o Escape durante la generación, la sesión se detiene y la respuesta parcial se descarta.
+- Si el usuario pulsa detener generación o Escape, la respuesta parcial se descarta, pero la sesión CYBER permanece activa. Una nueva instrucción enviada en el chat reactiva la escucha de respuestas.
 - Si los selectores de estado de ChatGPT cambian, el lector no adivina: deja la respuesta sin procesar hasta adaptar y probar el detector.
 - En el ciclo de sesión, el puente inserta y envía el contrato inicial y los resultados de CYBER para que GPT pueda continuar.
 - El envío automático está limitado a esos mensajes de sesión. No se habilita el envío automático de mensajes arbitrarios del usuario.
