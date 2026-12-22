@@ -33,8 +33,9 @@ def _validated_capability_ids(value: Any, *, field: str, allow_set: bool = False
 class RoleBasedStepExecutor:
     """Dispatch only to a configured role whose enabled capabilities satisfy a step.
 
-    Capability profiles describe runtime-enabled functions, not proven semantic
-    competence. The selected executor must still enforce its own tool allowlists.
+    Legacy profiles gate runtime-enabled functions. Optional manifests add
+    provider/model-bound checks; they do not replace executor tool enforcement
+    or independent verification of execution results.
     """
 
     def __init__(
@@ -126,12 +127,11 @@ class RoleBasedStepExecutor:
                 "evidence_refs": [],
             }
 
-        manifest_requirements = step.get("capability_requirements", []) if isinstance(step, dict) else []
+        manifest_value = step.get("capability_requirements", []) if isinstance(step, dict) else []
         try:
-            if not isinstance(manifest_requirements, list):
-                raise CapabilityContractError(
-                    "capability_requirements must be a list of namespaced requirements."
-                )
+            manifest_requirements = _validated_capability_ids(
+                manifest_value, field="capability_requirements"
+            )
             if manifest_requirements:
                 manifest = self.capability_manifests_by_role.get(role)
                 if manifest is None:
@@ -142,8 +142,17 @@ class RoleBasedStepExecutor:
                         "capability_requirements": list(manifest_requirements),
                         "evidence_refs": [],
                     }
+                executor = self.executors[role]
+                if (getattr(executor, "provider", None) != manifest.provider
+                        or getattr(executor, "model", None) != manifest.model):
+                    return {
+                        "status": "blocked",
+                        "reason": "capability_manifest_identity_mismatch",
+                        "agent_role": role,
+                        "evidence_refs": [],
+                    }
                 compatibility = evaluate_capability_requirements(
-                    manifest, manifest_requirements
+                    manifest, list(manifest_requirements)
                 )
                 if compatibility.status != "compatible":
                     reason = (
@@ -158,7 +167,7 @@ class RoleBasedStepExecutor:
                         "capability_compatibility": compatibility.to_dict(),
                         "evidence_refs": [],
                     }
-        except CapabilityContractError:
+        except (CapabilityContractError, AgentRoutingError):
             return {
                 "status": "blocked",
                 "reason": "invalid_capability_requirements",
