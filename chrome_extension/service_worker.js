@@ -172,6 +172,7 @@ async function processAssistantResponse(message, sender) {
   if (!state.active || !contentSender(sender, state)
       || message.task_id !== state.taskId || typeof message.text !== "string") return;
   state.turnCount = (state.turnCount || 0) + 1;
+  await writeState(state);
   if (message.text.includes(DONE)) {
     await stopSession("GPT declaró finalizada la tarea.");
     return;
@@ -231,6 +232,9 @@ async function approvePending(actionId) {
   state.status = "Ejecutando la acción autorizada…";
   await writeState(state);
   try {
+    await backend("/api/session/approve", {
+      task_id: state.taskId, action_id: command.action_id
+    }, state.token);
     const data = await backend("/api/command", { command }, state.token);
     state = await readState();
     if (!state.active) return state;
@@ -238,7 +242,7 @@ async function approvePending(actionId) {
     state.result = data.result;
     state.status = "Acción autorizada completada; devolviendo evidencia a ChatGPT.";
     await writeState(state);
-    await deliverToChatGPT(state, data.result, true);
+    await deliverToChatGPT(state, data.result);
     return state;
   } catch (error) {
     state = await readState();
@@ -260,7 +264,7 @@ async function rejectPending(actionId) {
     protocolo: "CYBER_RESULT_V1", task_id: state.taskId,
     action_id: actionId, estado: "rechazado_por_usuario",
     resultado: null, no_confiable: true
-  }, true);
+  });
   return next;
 }
 
