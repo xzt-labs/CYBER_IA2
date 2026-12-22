@@ -136,6 +136,11 @@ async function processAssistantResponse(message, sender) {
       return;
     }
     if (!message.text.includes(LAUNCHER)) {
+      if (!state.activated) {
+        state.status = "Contrato recibido; Bridge espera la activación humana y no solicitará continuaciones ni acciones.";
+        await writeState(state);
+        return;
+      }
       if (state.turnCount >= 12) {
         await stopSession("Presupuesto de 12 turnos de ChatGPT agotado sin marcador de finalización.");
         return;
@@ -310,6 +315,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       sendResponse({ ok: true });
     }
-  })().catch(error => sendResponse({ ok: false, error: error.message || "Error interno del puente." }));
+  })().catch(async error => {
+    if (message.type === "CYBER_USER_INPUT") {
+      const state = await readState().catch(() => null);
+      if (state?.active) {
+        state.status = "CYBER no pudo aceptar la entrada; comprueba si el backend reinició o perdió la sesión. " +
+          (error.message || "Error de conexión.");
+        await writeState(state).catch(() => {});
+      }
+    }
+    sendResponse({ ok: false, error: error.message || "Error interno del puente." });
+  });
   return true;
 });
