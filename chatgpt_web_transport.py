@@ -154,8 +154,9 @@ class ChatGPTWebTransport:
         with self._condition:
             self._cancelled_tasks.add(task_id)
             for item in self._requests.values():
-                if item["task_id"] == task_id and item["state"] in {"queued", "delivered"}:
+                if item["task_id"] == task_id and item["state"] in {"queued", "delivered", "completed"}:
                     item["state"] = "cancelled"
+                    item["response"] = None
             self._queues.pop(task_id, None)
             self._condition.notify_all()
 
