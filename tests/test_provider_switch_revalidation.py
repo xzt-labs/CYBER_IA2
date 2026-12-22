@@ -301,7 +301,7 @@ class ProviderSwitchRevalidationTests(unittest.TestCase):
         replacement_manifests = {
             "alpha": manifest("alpha", "provider-b", "model-b", ("text_generation",)),
             "beta": manifest("beta", "provider-b", "model-b", ("text_generation",)),
-            "gamma": manifest("gamma", "provider-b", "model-b", ()),
+            "gamma": manifest("gamma", "provider-b", "model-b", ("tool_calling",)),
         }
         replacement = self._wrapped_router(
             replacements, replacement_manifests, default_role="alpha",
