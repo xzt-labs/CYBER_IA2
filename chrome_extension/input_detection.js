@@ -15,7 +15,7 @@
     }
     if (!activated) return { type: "ignore" };
     const match = normalized.match(/^CYBER:\s*([\s\S]+)$/i);
-    if (!match) return { type: "ignore" };
+    if (!match) return { type: "unrelated" };
     const instruction = match[1].trim();
     if (!instruction || instruction.length > 8000) return { type: "ignore" };
     return { type: "instruction", text: instruction };
