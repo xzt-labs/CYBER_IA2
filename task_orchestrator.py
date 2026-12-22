@@ -145,12 +145,12 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         previous_provider is not None and previous_model is not None
         and (previous_provider != provider or previous_model != model)
     )
-    if identity_changed:
-        revalidate = getattr(executor, "validate_resume", None)
-        if not callable(revalidate):
-            raise OrchestrationError(
-                "Provider/model switch requires an explicit capability revalidation adapter."
-            )
+    revalidate = getattr(executor, "validate_resume", None)
+    if identity_changed and not callable(revalidate):
+        raise OrchestrationError(
+            "Provider/model switch requires an explicit capability revalidation adapter."
+        )
+    if previous_provider is not None and previous_model is not None and callable(revalidate):
         previous_identity = {"provider": previous_provider, "model": previous_model}
         current_identity = {"provider": provider, "model": model}
         try:
