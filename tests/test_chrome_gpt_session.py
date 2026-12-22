@@ -50,6 +50,10 @@ class ChromeGPTSessionContractTests(unittest.TestCase):
         self.assertTrue(contract["live_user_input"]["preserve_task_id"])
         self.assertTrue(contract["live_user_input"]["preserve_contract_and_policy"])
         self.assertFalse(contract["live_user_input"]["may_grant_capabilities"])
+        self.assertTrue(contract["live_user_input"]["activation_required"])
+        self.assertEqual(contract["live_user_input"]["activation_phrase"], "NEXUS-7 ACTIVAR CYBER")
+        self.assertEqual(contract["live_user_input"]["instruction_prefix"], "CYBER:")
+        self.assertTrue(contract["live_user_input"]["normal_messages_ignored"])
         self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
         self.assertEqual(contract["limits"]["max_actions_per_task"], 12)
 
@@ -61,6 +65,9 @@ class ChromeGPTSessionContractTests(unittest.TestCase):
         self.assertIn("<<<CYBER_EXECUTE_V1>>>", message)
         self.assertIn("git.status", message)
         self.assertIn("No inventes capacidades", message)
+        self.assertIn("NEXUS-7 ACTIVAR CYBER", message)
+        self.assertIn("CYBER:", message)
+        self.assertIn("bloque Markdown etiquetado como json", message)
 
 
 if __name__ == "__main__":
