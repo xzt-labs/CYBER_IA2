@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install runtime dependency for HTTP tests
+        run: python -m pip install cryptography
       - name: Validate Python session and command contracts
         run: python -m unittest discover -s tests -p 'test_chrome_gpt_*.py' -v
       - name: Validate bridge HTTP endpoints
