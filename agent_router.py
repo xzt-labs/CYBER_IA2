@@ -101,6 +101,31 @@ class RoleBasedStepExecutor:
         self.capabilities_by_role = profiles
         self.capability_manifests_by_role = manifests
 
+    def role_identities(self, task: dict[str, Any]) -> dict[str, dict[str, str]]:
+        """Return provider/model identities for every role referenced by the task plan."""
+        if not isinstance(task, dict) or not isinstance(task.get("plan"), list):
+            raise AgentRoutingError("Task plan is malformed for role identity inspection.")
+        roles = set()
+        for step in task["plan"]:
+            role = step.get("agent_role") if isinstance(step, dict) else None
+            if role is None:
+                role = self.default_role
+            if not isinstance(role, str) or role not in self.executors:
+                raise AgentRoutingError("Task plan references an unconfigured agent role.")
+            roles.add(role)
+        identities = {}
+        for role in sorted(roles):
+            executor = self.executors[role]
+            provider = getattr(executor, "provider", None)
+            model = getattr(executor, "model", None)
+            if (not isinstance(provider, str) or not provider.strip()
+                    or not isinstance(model, str) or not model.strip()):
+                raise AgentRoutingError(
+                    f"Executor role {role!r} does not expose a stable provider/model identity."
+                )
+            identities[role] = {"provider": provider, "model": model}
+        return identities
+
     def validate_resume(
         self, task: dict[str, Any], previous_identity: dict[str, str],
         current_identity: dict[str, str],
@@ -110,6 +135,26 @@ class RoleBasedStepExecutor:
             raise AgentRoutingError("Resume task state is malformed.")
         if not isinstance(previous_identity, dict) or not isinstance(current_identity, dict):
             raise AgentRoutingError("Resume provider/model identities are malformed.")
+        previous_roles = previous_identity.get("role_identities")
+        current_roles = current_identity.get("role_identities")
+        role_scoped = isinstance(previous_roles, dict) and isinstance(current_roles, dict)
+        changed_roles = None
+        if role_scoped:
+            pending_roles = set()
+            for item in task.get("plan", []):
+                if not isinstance(item, dict):
+                    continue
+                step_id = item.get("id")
+                if step_id in task["pending_steps"]:
+                    role = item.get("agent_role", self.default_role)
+                    if isinstance(role, str):
+                        pending_roles.add(role)
+            changed_roles = {
+                role for role in pending_roles
+                if previous_roles.get(role) != current_roles.get(role)
+            }
+            if not changed_roles:
+                return {"status": "compatible", "checked_pending_steps": []}
         checked = []
         steps_by_id = {
             step.get("id"): step for step in task.get("plan", [])
@@ -128,6 +173,8 @@ class RoleBasedStepExecutor:
                     f"Pending step {step_id!r} has no namespaced capability requirements."
                 )
             role = step.get("agent_role", self.default_role)
+            if role_scoped and role not in changed_roles:
+                continue
             if not isinstance(role, str) or role not in self.executors:
                 raise AgentRoutingError(f"Pending step {step_id!r} has no configured agent role.")
             manifest = self.capability_manifests_by_role.get(role)
