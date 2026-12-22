@@ -110,6 +110,7 @@ async function startSession(message) {
     await injectAndStart(tab.id, { type: "CYBER_START_SESSION", message: created.message, task_id: taskId });
   } catch (error) {
     await backend("/api/session/stop", { task_id: taskId }, message.token).catch(() => {});
+    await chrome.alarms.clear("cyber-provider-poll");
     await writeState({ ...state, active: false, status: error.message });
     throw error;
   }
@@ -159,7 +160,9 @@ async function pollModelRequest() {
   if (request.protocol !== "CYBER_MODEL_REQUEST_V1" || request.task_id !== state.taskId
       || typeof request.request_id !== "string" || !request.request_id
       || !request.envelope || typeof request.envelope !== "object"
-      || Array.isArray(request.envelope)) {
+      || Array.isArray(request.envelope)
+      || request.envelope.protocol !== "CYBER_MODEL_EXCHANGE_V1"
+      || !Array.isArray(request.envelope.messages)) {
     await stopSession("Solicitud del proveedor fuera de contrato; sesión detenida.");
     return;
   }
