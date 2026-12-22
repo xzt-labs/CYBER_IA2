@@ -1,1 +1,39 @@
-test
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CYBER Bridge</title>
+  <style>
+    body { width: 360px; margin: 0; padding: 16px; color: #e9edf3; background: #151a22; font: 14px/1.45 system-ui, sans-serif; }
+    h1 { margin: 0 0 8px; font-size: 18px; }
+    p { color: #aeb9c8; line-height: 1.45; }
+    label { display: block; margin: 12px 0 6px; font-weight: 600; }
+    input, textarea { box-sizing: border-box; width: 100%; padding: 9px; color: #fff; background: #0d1117; border: 1px solid #465264; border-radius: 6px; font: inherit; }
+    textarea { min-height: 110px; resize: vertical; }
+    button { width: 100%; margin-top: 10px; padding: 10px; border: 0; border-radius: 6px; background: #d9e4f4; color: #111923; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    #status { min-height: 38px; overflow-wrap: anywhere; }
+    .warning { font-size: 12px; }
+  </style>
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <h1>ChatGPT ↔ CYBER</h1>
+  <p>La extensión solo inspecciona la última respuesta visible. Las órdenes se revisan y requieren confirmación explícita antes de ejecutarse.</p>
+  <button id="capture" type="button">1. Capturar última respuesta</button>
+  <label for="preview">Respuesta capturada</label>
+  <textarea id="preview" readonly placeholder="La respuesta aparecerá aquí."></textarea>
+  <button id="detect" type="button" disabled>2. Detectar orden EJECUTAR</button>
+  <label for="commandPreview">Orden que se propone ejecutar</label>
+  <textarea id="commandPreview" readonly placeholder="Solo se acepta CYBER_EXEC_V1 con git.status."></textarea>
+  <label for="token">Token local de CYBER</label>
+  <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Token del terminal">
+  <button id="execute" type="button" disabled>3. Confirmar y ejecutar git.status</button>
+  <label for="resultPreview">Resultado de CYBER (dato no confiable)</label>
+  <textarea id="resultPreview" readonly placeholder="El resultado aparecerá aquí."></textarea>
+  <button id="insert" type="button" disabled>4. Insertar resultado en ChatGPT</button>
+  <p id="status" role="status" aria-live="polite">Nada se ejecuta ni se envía a ChatGPT sin pulsar los botones correspondientes.</p>
+  <p class="warning">La extensión no pulsa Enviar en ChatGPT. Tras insertar el resultado, revísalo y envíalo manualmente. El token no se guarda.</p>
+</body>
+</html>
