@@ -260,6 +260,10 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
   }
   async function submitInterceptedCyberInstruction() {
     if (!runtime.active || !runtime.activated || runtime.processingInput) return;
+    if (globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) !== "completed") {
+      await reportDiagnostic("instruction_waiting_for_chatgpt_idle");
+      return;
+    }
     const composer = composerNode();
     const raw = composerText(composer);
     if (!raw || raw.length > 8000) return;
