@@ -15,9 +15,14 @@ async function readState() {
   };
 }
 
+function publicState(state) {
+  const { token, ...safe } = state;
+  return safe;
+}
+
 async function writeState(state) {
   await chrome.storage.session.set({ [STATE_KEY]: state });
-  try { await chrome.runtime.sendMessage({ type: "CYBER_PANEL_STATE", state }); } catch {}
+  try { await chrome.runtime.sendMessage({ type: "CYBER_PANEL_STATE", state: publicState(state) }); } catch {}
   return state;
 }
 
@@ -291,16 +296,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     if (message.type === "CYBER_START_SESSION") {
       const state = await startSession(message);
-      sendResponse({ ok: true, state });
+      sendResponse({ ok: true, state: publicState(state) });
     } else if (message.type === "CYBER_STOP_SESSION") {
       const state = await stopSession();
       sendResponse({ ok: true, state });
     } else if (message.type === "CYBER_GET_STATE") {
-      sendResponse({ ok: true, state: await readState() });
+      sendResponse({ ok: true, state: publicState(await readState()) });
     } else if (message.type === "CYBER_APPROVE_ACTION") {
-      sendResponse({ ok: true, state: await approvePending(message.action_id) });
+      sendResponse({ ok: true, state: publicState(await approvePending(message.action_id)) });
     } else if (message.type === "CYBER_REJECT_ACTION") {
-      sendResponse({ ok: true, state: await rejectPending(message.action_id) });
+      sendResponse({ ok: true, state: publicState(await rejectPending(message.action_id)) });
     } else if (message.type === "CYBER_ASSISTANT_RESPONSE") {
       await processAssistantResponse(message, sender);
       sendResponse({ ok: true });
