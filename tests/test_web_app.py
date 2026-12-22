@@ -317,6 +317,64 @@ class ChromeBridgeWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
 
+    def test_session_endpoint_returns_explicit_contract_for_both_modes(self):
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        for mode, autonomous, approval in (
+            ("supervised", False, True),
+            ("autonomous", True, False),
+        ):
+            payload = {
+                "mode": mode,
+                "objective": "Inspect repository state",
+                "task_id": "task-" + mode,
+                "extension_id": "test-extension-id",
+                "token": "local-test-token",
+            }
+            status, body = self.request(
+                "POST", "/api/session", body=json.dumps(payload), headers=headers,
+            )
+            self.assertEqual(status, 200, body.decode())
+            data = json.loads(body)
+            contract = data["contract"]
+            self.assertEqual(contract["protocol"], "CYBER_GPT_SESSION_V1")
+            self.assertEqual(contract["mode"], mode)
+            self.assertEqual(contract["policy"]["autonomous_execution"], autonomous)
+            self.assertEqual(contract["policy"]["human_approval_per_action"], approval)
+            self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
+            self.assertIn("CONTRATO ESTRUCTURADO", data["message"])
+
+    def test_session_endpoint_rejects_bad_mode_objective_and_auth(self):
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        payload = {
+            "mode": "unrestricted",
+            "objective": "Do anything",
+            "task_id": "task-bad",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, _ = self.request(
+            "POST", "/api/session", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 400)
+        payload["mode"] = "autonomous"
+        payload["token"] = "wrong-token"
+        status, _ = self.request(
+            "POST", "/api/session", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+        payload["token"] = "local-test-token"
+        payload["objective"] = " "
+        status, _ = self.request(
+            "POST", "/api/session", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 400)
+
     def test_refuses_non_loopback_bind(self):
         with self.assertRaises(ValueError):
             create_server(self.workspace, host="0.0.0.0", port=0)
