@@ -32,6 +32,13 @@ El endpoint local `POST /api/session` crea un contrato versionado `CYBER_GPT_SES
 
 **Política inicial estricta:** solo `git.status` sin argumentos, lectura, máximo 12 acciones y 12 turnos de ChatGPT por sesión. No están habilitados shell, escritura de archivos, red, instalación de paquetes ni control general del navegador. La lista permitida está fijada en el backend; el contrato que recibe GPT no puede ampliarla.
 
+### Activación obligatoria
+- Al iniciar, Bridge crea la sesión local y envía el contrato, pero todavía no permite acciones.
+- La sesión espera el mensaje independiente exacto `NEXUS-7 ACTIVAR CYBER`.
+- Antes de esa activación, el backend rechaza tanto aprobaciones como comandos.
+- Después de activar, solo registra como instrucciones de tarea los mensajes que comiencen con `CYBER:`; los mensajes normales se ignoran para el protocolo.
+- Cada acción supervisada sigue requiriendo la aprobación individual en el panel lateral; una autorización general por chat no sustituye esa aprobación.
+
 En modo supervisado, el backend registra la autorización humana mediante `POST /api/session/approve` y exige esa aprobación antes de aceptar `POST /api/command`. En modo autónomo, el backend acepta órdenes solo para una sesión autónoma activa. Ambos modos requieren además `CYBER_CHROME_COMMANDS_ENABLED=1`.
 
 GPT debe terminar su respuesta final con el marcador literal `<<<CYBER_DONE_V1>>>`. Solo una respuesta que haya alcanzado el estado de generación completada puede activar el protocolo. Si una respuesta completa no incluye el marcador ni una solicitud de herramienta, el puente solicita continuar, con un límite de 12 turnos. Una cancelación no activa continuaciones.
@@ -57,7 +64,7 @@ seguido de un único bloque JSON:
 }
 ```
 
-GPT no incluye `payload_hash`; la extensión lo calcula y CYBER lo verifica. Cada `action_id` debe ser único dentro de la tarea. Cualquier herramienta, argumento, campo o identificador fuera del contrato se rechaza.
+GPT no incluye `payload_hash`; la extensión lo calcula y CYBER lo verifica. El JSON se emite en un único bloque Markdown `json` inmediatamente después del lanzador; el parser también tolera un objeto JSON sin fence si el cliente elimina el formato, pero rechaza texto adicional, bloques múltiples y campos fuera del esquema. Cada `action_id` debe ser único dentro de la tarea. Cualquier herramienta, argumento, campo o identificador fuera del contrato se rechaza.
 
 ## Instalar o actualizar
 
