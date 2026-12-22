@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "CYBER Bridge for ChatGPT",
-  "version": "0.4.0",
-  "description": "Captura respuestas, valida órdenes limitadas y devuelve resultados a ChatGPT con confirmación explícita.",
-  "minimum_chrome_version": "110",
-  "permissions": ["activeTab", "scripting"],
+  "version": "0.5.0",
+  "description": "Conecta ChatGPT con CYBER en modos supervisado y autónomo con política local.",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
   "host_permissions": [
     "https://chatgpt.com/*",
     "http://127.0.0.1:8765/*"
@@ -12,8 +12,8 @@
   "background": {
     "service_worker": "service_worker.js"
   },
+  "side_panel": { "default_path": "panel.html" },
   "action": {
-    "default_title": "Conectar ChatGPT con CYBER",
-    "default_popup": "popup.html"
+    "default_title": "Abrir panel CYBER Bridge"
   }
 }

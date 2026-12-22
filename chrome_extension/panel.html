@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CYBER Bridge</title>
+  <style>
+    body { margin: 0; padding: 16px; color: #e9edf3; background: #151a22; font: 14px/1.5 system-ui, sans-serif; }
+    h1 { margin: 0 0 8px; font-size: 19px; }
+    p { color: #aeb9c8; }
+    label { display: block; margin: 14px 0 5px; font-weight: 650; }
+    input, textarea, select { box-sizing: border-box; width: 100%; padding: 9px; color: #fff; background: #0d1117; border: 1px solid #465264; border-radius: 6px; font: inherit; }
+    textarea { min-height: 100px; resize: vertical; }
+    button { width: 100%; margin-top: 10px; padding: 10px; border: 0; border-radius: 6px; background: #d9e4f4; color: #111923; font-weight: 700; cursor: pointer; }
+    button.secondary { background: #344155; color: #fff; }
+    button.danger { background: #7c3038; color: #fff; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    #status { min-height: 42px; overflow-wrap: anywhere; }
+    .warning { font-size: 12px; }
+    .hidden { display: none; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: #0d1117; border-radius: 6px; }
+  </style>
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <h1>ChatGPT ↔ CYBER</h1>
+  <p>Panel persistente: permanece activo aunque cierres este panel. La sesión termina al detenerla o cerrar la pestaña de ChatGPT.</p>
+  <label for="mode">Modo de interacción</label>
+  <select id="mode">
+    <option value="supervised">Supervisado — autorizar cada acción</option>
+    <option value="autonomous">Autónomo — ejecutar solo la política CYBER</option>
+  </select>
+  <label for="objective">Objetivo de trabajo</label>
+  <textarea id="objective" placeholder="Describe el objetivo concreto de la sesión."></textarea>
+  <label for="token">Token local de CYBER</label>
+  <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Token generado en el terminal">
+  <button id="start">Iniciar sesión y enviar contrato a ChatGPT</button>
+  <button id="stop" class="danger" disabled>Detener sesión</button>
+  <p id="status" role="status" aria-live="polite">Sesión inactiva.</p>
+  <section id="approval" class="hidden">
+    <h2>Orden pendiente de autorización</h2>
+    <pre id="command"></pre>
+    <button id="approve">Autorizar y ejecutar esta acción</button>
+    <button id="reject" class="secondary">Rechazar orden</button>
+  </section>
+  <section>
+    <h2>Último resultado</h2>
+    <pre id="result">Sin resultados.</pre>
+  </section>
+  <p class="warning">Política inicial: solo git.status (lectura), máximo 12 acciones por sesión. El modo autónomo no concede permisos nuevos. El resultado de CYBER se devuelve a ChatGPT como dato no confiable.</p>
+</body>
+</html>

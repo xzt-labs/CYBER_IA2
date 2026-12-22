@@ -5,9 +5,11 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from model_gateway import ModelResponse, ToolCall
+import web_app
 from web_app import create_server
 from chrome_gpt_commands import build_command
 
@@ -249,7 +251,25 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
 
+    def start_extension_session(self, mode, task_id):
+        payload = {
+            "mode": mode,
+            "objective": "Inspect repository state",
+            "task_id": task_id,
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        return self.request(
+            "POST", "/api/session", body=json.dumps(payload),
+            headers={
+                "Origin": "chrome-extension://test-extension-id",
+                "Content-Type": "text/plain",
+            },
+        )
+
     def test_extension_command_executes_git_status_and_is_idempotent(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-http")
+        self.assertEqual(session_status, 200, session_body.decode())
         command = build_command("task-http", "action-http")
         payload = {
             "command": command,
@@ -277,6 +297,8 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertEqual(second["resultado"], first["resultado"])
 
     def test_extension_command_is_disabled_without_explicit_opt_in(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-http")
+        self.assertEqual(session_status, 200, session_body.decode())
         command = build_command("task-http", "action-disabled")
         payload = {
             "command": command,
@@ -295,7 +317,151 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertIn(b"disabled", body)
         os.environ["CYBER_CHROME_COMMANDS_ENABLED"] = "1"
 
+    def test_supervised_session_cannot_execute_without_approval(self):
+        session_status, session_body = self.start_extension_session("supervised", "task-supervised")
+        self.assertEqual(session_status, 200, session_body.decode())
+        payload = {
+            "command": build_command("task-supervised", "action-1"),
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/command", body=json.dumps(payload),
+            headers={
+                "Origin": "chrome-extension://test-extension-id",
+                "Content-Type": "text/plain",
+            },
+        )
+        self.assertEqual(status, 403)
+        self.assertIn(b"explicitly approved", body)
+
+    def test_supervised_action_executes_only_after_backend_records_approval(self):
+        session_status, session_body = self.start_extension_session("supervised", "task-approval")
+        self.assertEqual(session_status, 200, session_body.decode())
+        command = build_command("task-approval", "action-approved")
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        command_payload = {
+            "command": command,
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/command", body=json.dumps(command_payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+        self.assertIn(b"not been explicitly approved", body)
+        approval_payload = {
+            "task_id": "task-approval",
+            "action_id": "action-approved",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/session/approve", body=json.dumps(approval_payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(json.loads(body)["approved"])
+        status, body = self.request(
+            "POST", "/api/command", body=json.dumps(command_payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertEqual(json.loads(body)["result"]["estado"], "completado")
+
+    def test_autonomous_session_rejects_human_approval_endpoint(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-no-approval")
+        self.assertEqual(session_status, 200, session_body.decode())
+        payload = {
+            "task_id": "task-no-approval",
+            "action_id": "action-1",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/session/approve", body=json.dumps(payload),
+            headers={
+                "Origin": "chrome-extension://test-extension-id",
+                "Content-Type": "text/plain",
+            },
+        )
+        self.assertEqual(status, 403)
+        self.assertIn(b"only valid in supervised mode", body)
+
+    def test_stopped_autonomous_session_rejects_new_actions(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-stopped")
+        self.assertEqual(session_status, 200, session_body.decode())
+        stop_payload = {
+            "task_id": "task-stopped",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        status, body = self.request(
+            "POST", "/api/session/stop", body=json.dumps(stop_payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        command_payload = {
+            "command": build_command("task-stopped", "action-after-stop"),
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/command", body=json.dumps(command_payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+        self.assertIn(b"No active CYBER session", body)
+
+    def test_session_rejects_parallel_action_while_one_is_running(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-parallel")
+        self.assertEqual(session_status, 200, session_body.decode())
+        entered = threading.Event()
+        release = threading.Event()
+        first_result = {}
+
+        def slow_execute(command, workspace, database):
+            entered.set()
+            release.wait(3)
+            return {"protocolo": "CYBER_RESULT_V1", "estado": "completado"}
+
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        first_payload = {
+            "command": build_command("task-parallel", "action-first"),
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        second_payload = {
+            "command": build_command("task-parallel", "action-second"),
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        def send_first():
+            first_result["response"] = self.request(
+                "POST", "/api/command", body=json.dumps(first_payload), headers=headers,
+            )
+
+        with patch.object(web_app, "execute_command", side_effect=slow_execute):
+            thread = threading.Thread(target=send_first)
+            thread.start()
+            self.assertTrue(entered.wait(2))
+            status, body = self.request(
+                "POST", "/api/command", body=json.dumps(second_payload), headers=headers,
+            )
+            self.assertEqual(status, 409, body.decode())
+            self.assertIn(b"already executing", body)
+            release.set()
+            thread.join(3)
+        self.assertEqual(first_result["response"][0], 200)
     def test_extension_command_rejects_invalid_authentication_and_origin(self):
+        session_status, session_body = self.start_extension_session("autonomous", "task-http")
+        self.assertEqual(session_status, 200, session_body.decode())
         command = build_command("task-http", "action-auth")
         payload = {
             "command": command,
@@ -316,6 +482,64 @@ class ChromeBridgeWebTests(unittest.TestCase):
             "POST", "/api/command", body=json.dumps(payload), headers=headers,
         )
         self.assertEqual(status, 403)
+
+    def test_session_endpoint_returns_explicit_contract_for_both_modes(self):
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        for mode, autonomous, approval in (
+            ("supervised", False, True),
+            ("autonomous", True, False),
+        ):
+            payload = {
+                "mode": mode,
+                "objective": "Inspect repository state",
+                "task_id": "task-" + mode,
+                "extension_id": "test-extension-id",
+                "token": "local-test-token",
+            }
+            status, body = self.request(
+                "POST", "/api/session", body=json.dumps(payload), headers=headers,
+            )
+            self.assertEqual(status, 200, body.decode())
+            data = json.loads(body)
+            contract = data["contract"]
+            self.assertEqual(contract["protocol"], "CYBER_GPT_SESSION_V1")
+            self.assertEqual(contract["mode"], mode)
+            self.assertEqual(contract["policy"]["autonomous_execution"], autonomous)
+            self.assertEqual(contract["policy"]["human_approval_per_action"], approval)
+            self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
+            self.assertIn("CONTRATO ESTRUCTURADO", data["message"])
+
+    def test_session_endpoint_rejects_bad_mode_objective_and_auth(self):
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        payload = {
+            "mode": "unrestricted",
+            "objective": "Do anything",
+            "task_id": "task-bad",
+            "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, _ = self.request(
+            "POST", "/api/session", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 400)
+        payload["mode"] = "autonomous"
+        payload["token"] = "wrong-token"
+        status, _ = self.request(
+            "POST", "/api/session", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+        payload["token"] = "local-test-token"
+        payload["objective"] = " "
+        status, _ = self.request(
+            "POST", "/api/session", body=json.dumps(payload), headers=headers,
+        )
+        self.assertEqual(status, 400)
 
     def test_refuses_non_loopback_bind(self):
         with self.assertRaises(ValueError):

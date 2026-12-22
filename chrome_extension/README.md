@@ -1,19 +1,54 @@
-# Extensión Chrome: ChatGPT ↔ CYBER
+# Extensión Chrome: CYBER Bridge for ChatGPT
 
-Versión experimental 0.4.0. El puente permite capturar manualmente la última respuesta visible de ChatGPT, enviarla al backend local de CYBER, detectar un formato de orden estricto y devolver resultados a ChatGPT. No utiliza la API de OpenAI ni requiere una API key.
+Versión experimental 0.5.0. Usa un panel lateral persistente para mantener la escucha aunque el panel se cierre. No utiliza la API de OpenAI ni requiere una API key: trabaja sobre la conversación visible de ChatGPT Web.
 
-## Lanzador y contrato GPT
+## Modos
 
-GPT solo debe emitir una orden CYBER cuando sea necesario solicitar una acción de herramienta. La respuesta debe contener exactamente una señal literal, seguida de un único bloque JSON:
+### Supervisado
+- CYBER envía a ChatGPT el contrato inicial de sesión.
+- El lector solo entrega respuestas cuando el DOM confirma un estado de generación completada; una pausa de mutaciones no se considera finalización.
+- Si el estado de ChatGPT no puede identificarse, el lector falla de forma cerrada y no procesa el texto.
+- Las respuestas capturadas llevan un identificador único para impedir que una misma respuesta active dos veces el ciclo.
+- La orden aparece en el panel lateral.
+- CYBER no ejecuta hasta que el usuario pulsa **Autorizar y ejecutar esta acción**.
+- El resultado se devuelve a ChatGPT y se envía para continuar el ciclo.
+
+### Autónomo
+- Comparte el mismo contrato y protocolo.
+- Las órdenes válidas se envían automáticamente a CYBER.
+- El backend vuelve a comprobar la sesión y la política antes de ejecutar.
+- Los resultados se devuelven y se envían automáticamente a ChatGPT.
+- La sesión se detiene con el botón del panel, al cerrar la pestaña o al agotar los límites.
+
+## Contrato y política inicial
+
+El endpoint local `POST /api/session` crea un contrato versionado `CYBER_GPT_SESSION_V1` con:
+- Objetivo y `task_id`.
+- Roles de ChatGPT, CYBER y usuario.
+- Capacidades y protocolo de solicitud.
+- Política del modo, límites y formato de respuesta.
+- Estado y requisito de evidencia.
+
+**Política inicial estricta:** solo `git.status` sin argumentos, lectura, máximo 12 acciones y 12 turnos de ChatGPT por sesión. No están habilitados shell, escritura de archivos, red, instalación de paquetes ni control general del navegador. La lista permitida está fijada en el backend; el contrato que recibe GPT no puede ampliarla.
+
+En modo supervisado, el backend registra la autorización humana mediante `POST /api/session/approve` y exige esa aprobación antes de aceptar `POST /api/command`. En modo autónomo, el backend acepta órdenes solo para una sesión autónoma activa. Ambos modos requieren además `CYBER_CHROME_COMMANDS_ENABLED=1`.
+
+GPT debe terminar su respuesta final con el marcador literal `<<<CYBER_DONE_V1>>>`. Solo una respuesta que haya alcanzado el estado de generación completada puede activar el protocolo. Si una respuesta completa no incluye el marcador ni una solicitud de herramienta, el puente solicita continuar, con un límite de 12 turnos. Una cancelación no activa continuaciones.
+
+## Protocolo de acción
+
+Cuando GPT necesite `git.status`, debe emitir exactamente un lanzador:
 
 `<<<CYBER_EXECUTE_V1>>>`
+
+seguido de un único bloque JSON:
 
 ```json
 {
   "protocolo": "CYBER_EXEC_V1",
   "disparador": "EJECUTAR",
-  "task_id": "task-20261222-001",
-  "action_id": "action-001",
+  "task_id": "task-id-del-contrato",
+  "action_id": "action-id-unico",
   "accion": {
     "herramienta": "git.status",
     "argumentos": {}
@@ -21,68 +56,59 @@ GPT solo debe emitir una orden CYBER cuando sea necesario solicitar una acción 
 }
 ```
 
-Reglas del formato:
-
-- La señal debe aparecer exactamente una vez y antes del bloque JSON.
-- Debe existir exactamente un bloque cercado `json`.
-- El objeto debe contener exactamente los cinco campos mostrados; no se acepta `payload_hash` generado por GPT.
-- `task_id` y `action_id` deben ser identificadores ASCII de 1 a 128 caracteres: letras, números, punto, guion, guion bajo o dos puntos.
-- En esta versión solo se admite `git.status` con argumentos vacíos.
-- La extensión calcula el SHA-256 del objeto canónico y añade `payload_hash`. GPT no debe calcularlo.
-- El backend vuelve a validar el esquema y el hash. La señal no autoriza ni ejecuta por sí misma ninguna acción.
-- Cualquier señal duplicada, bloque adicional, JSON inválido, campo inesperado o herramienta no permitida se rechaza.
-
-Instrucción que se puede dar a GPT:
-
-> Cuando necesites solicitar a CYBER la herramienta git.status, responde con la señal exacta `<<<CYBER_EXECUTE_V1>>>` y, justo después, un único bloque `json` que cumpla el contrato CYBER_EXEC_V1 documentado. No inventes herramientas ni argumentos. Usa identificadores task_id y action_id nuevos. No incluyas payload_hash: la extensión lo calcula. Si no necesitas esa herramienta, no emitas la señal.
-
-## Flujo de comunicación
-
-1. ChatGPT produce una respuesta visible con el lanzador y el JSON.
-2. El usuario abre el popup y pulsa **Capturar última respuesta de GPT**.
-3. El usuario introduce el token local y pulsa **Enviar captura a CYBER**. La extensión transmite texto, título y URL al endpoint `POST /api/capture`.
-4. El popup detecta el lanzador y valida el contrato localmente.
-5. El usuario revisa la orden y pulsa **Confirmar y ejecutar git.status**. El backend valida de nuevo y registra el resultado idempotente.
-6. El usuario pulsa **Insertar resultado en ChatGPT**, revisa el texto insertado y lo envía manualmente.
-
-La captura y la ejecución son pasos separados. Enviar una captura a CYBER no ejecuta ninguna herramienta.
-
-## Permisos y límites
-
-- `activeTab`: acceso a la pestaña activa después de abrir el popup.
-- `scripting`: inyección del lector solo tras la acción del usuario.
-- Host permissions limitados a `https://chatgpt.com/*` y `http://127.0.0.1:8765/*`.
-- No accede al historial, cookies, todas las páginas, depuración ni descargas.
-- Solo inspecciona la última respuesta visible del asistente.
-- El backend solo escucha en `127.0.0.1`, valida origen de extensión, ID y token local.
-- El token no se guarda en la extensión.
-- El resultado se inserta como dato no confiable. La extensión no pulsa Enviar en ChatGPT.
-- El DOM de ChatGPT puede cambiar y romper captura o inserción; si ocurre, la extensión informa el error y no intenta una vía alternativa.
+GPT no incluye `payload_hash`; la extensión lo calcula y CYBER lo verifica. Cada `action_id` debe ser único dentro de la tarea. Cualquier herramienta, argumento, campo o identificador fuera del contrato se rechaza.
 
 ## Instalar o actualizar
 
-1. Abre `chrome://extensions` y activa Modo de desarrollador.
-2. Pulsa Recargar en la extensión o Cargar descomprimida y selecciona `chrome_extension` de esta rama.
-3. Conserva el ID que muestra Chrome. Si cambia, reinicia el backend con el nuevo ID.
+1. Abre `chrome://extensions` y activa **Modo de desarrollador**.
+2. Pulsa **Cargar descomprimida** o **Recargar** y selecciona la carpeta `chrome_extension` de esta rama.
+3. Abre ChatGPT en `https://chatgpt.com/`.
+4. Pulsa el icono de CYBER Bridge para abrir el panel lateral.
+5. El panel lateral requiere Chrome 116 o posterior.
 
-## Iniciar backend local
+## Iniciar el backend
 
 Desde la raíz del repositorio:
 
-    export CYBER_CHROME_EXTENSION_ID='ID_ACTUAL_DE_CHROME'
-    export CYBER_CHROME_EXTENSION_TOKEN="$(openssl rand -hex 32)"
-    python3 web_app.py --workspace "$PWD"
+```bash
+export CYBER_CHROME_EXTENSION_ID='ID_ACTUAL_DE_CHROME'
+export CYBER_CHROME_EXTENSION_TOKEN="$(openssl rand -hex 32)"
+export CYBER_CHROME_COMMANDS_ENABLED=1
+python3 web_app.py --workspace "$PWD"
+```
 
-Para habilitar la única acción de prueba:
+Introduce el token en el panel lateral al iniciar una sesión. El token se conserva solo en `chrome.storage.session` durante la sesión del navegador; no se escribe en el almacenamiento local persistente de la extensión. No lo compartas.
 
-    export CYBER_CHROME_COMMANDS_ENABLED=1
+El servidor escucha únicamente en `127.0.0.1:8765`. Las rutas de sesión y comandos validan origen de extensión, ID y token. El servidor necesita reiniciarse con el ID que muestra Chrome si ese ID cambia.
 
-El token se mantiene en el terminal y se introduce en el popup. No lo compartas. La captura funciona sin configurar OPENAI_API_KEY. El servidor no necesita una conexión con la API de OpenAI para recibir capturas ni ejecutar la acción local git.status.
+## Escucha y envío
+
+- El lector se ejecuta en la pestaña ChatGPT mientras esa pestaña permanece abierta.
+- El panel lateral puede cerrarse sin detener la escucha.
+- Cerrar la pestaña de ChatGPT detiene la sesión.
+- El lector espera a que la última respuesta visible permanezca estable y, además, exige una señal positiva de interfaz inactiva (control de envío visible) antes de procesarla.
+- Mientras aparece el control de detener generación, el lector no captura ni procesa el contenido.
+- Si el usuario pulsa detener generación o Escape durante la generación, la sesión se detiene y la respuesta parcial se descarta.
+- Si los selectores de estado de ChatGPT cambian, el lector no adivina: deja la respuesta sin procesar hasta adaptar y probar el detector.
+- En el ciclo de sesión, el puente inserta y envía el contrato inicial y los resultados de CYBER para que GPT pueda continuar.
+- El envío automático está limitado a esos mensajes de sesión. No se habilita el envío automático de mensajes arbitrarios del usuario.
+- El DOM de ChatGPT puede cambiar; si los selectores dejan de funcionar, el puente puede fallar y debe detenerse, no intentar métodos alternativos.
+
+## Seguridad y límites conocidos
+
+- Los resultados de CYBER y el contenido de la conversación se tratan como datos no confiables.
+- El backend vuelve a validar cada orden; la validación del navegador no es suficiente por sí sola.
+- La sesión y su política residen en memoria del backend; reiniciar el backend invalida las sesiones anteriores.
+- El estado y el token de la extensión usan almacenamiento de sesión de Chrome, no almacenamiento permanente.
+- El límite de acciones es 12 por tarea. El límite de turnos de ChatGPT también es 12.
+- El botón **Detener sesión inmediatamente** bloquea nuevas acciones y desactiva la escucha.
+- La primera versión no concede capacidades de escritura, terminal ni red.
+- Esto es una integración experimental; todavía requiere pruebas reales en Chrome antes de considerarse operativa.
 
 ## Diagnóstico
 
-- Si aparece `Receiving end does not exist`, recarga la extensión en `chrome://extensions`, vuelve a abrir el popup y reintenta.
-- Si no encuentra respuesta, comprueba que ChatGPT terminó de responder y que la pestaña correcta está activa.
-- Si CYBER no recibe la captura, comprueba que el backend está activo y que el ID y token coinciden.
-- Si la orden se rechaza, revisa que la señal y el único bloque JSON cumplan el contrato.
-- Si no encuentra compositor, la interfaz de ChatGPT pudo cambiar. No hay envío automático.
+- Si no aparece el panel, recarga la extensión y vuelve a abrirlo.
+- Si no se conecta con CYBER, comprueba que el backend está activo, que el ID coincide y que el token es el mismo.
+- Si no detecta una respuesta, comprueba que ChatGPT terminó de generar y que la pestaña correcta está activa.
+- Si no encuentra el compositor o el botón Enviar, la interfaz de ChatGPT puede haber cambiado.
+- Si CYBER rechaza una orden, revisa el modo, la sesión activa y el contrato. No amplíes la allowlist para resolver un rechazo.
