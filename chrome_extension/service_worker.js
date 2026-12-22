@@ -99,12 +99,13 @@ async function startSession(message) {
     mode: message.mode, objective: message.objective.trim(), task_id: taskId
   }, message.token);
   const state = {
-    active: true, activated: false, awaitingCyberResponse: false, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
+    active: true, activated: false, awaitingCyberResponse: false, pendingModelRequest: null, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
     token: message.token, pending: null, result: null, actionCount: 0, turnCount: 0,
     processedResponseIds: [], userInputs: [], generationCancelled: false
   };
   await writeState(state);
+  chrome.alarms.create("cyber-provider-poll", { periodInMinutes: 0.5 });
   try {
     await injectAndStart(tab.id, { type: "CYBER_START_SESSION", message: created.message, task_id: taskId });
   } catch (error) {
@@ -119,7 +120,8 @@ async function startSession(message) {
 async function stopSession(reason = "Sesión detenida por el usuario.") {
   const state = await readState();
   if (!state.active) return state;
-  const next = { ...state, active: false, activated: false, awaitingCyberResponse: false, pending: null, status: reason };
+  const next = { ...state, active: false, activated: false, awaitingCyberResponse: false, pending: null, pendingModelRequest: null, status: reason };
+  await chrome.alarms.clear("cyber-provider-poll");
   await writeState(next);
   if (state.token && state.taskId) {
     await backend("/api/session/stop", { task_id: state.taskId }, state.token).catch(() => {});
@@ -143,6 +145,57 @@ async function deliverToChatGPT(state, payload) {
     + "Analiza únicamente la evidencia devuelta y continúa dentro del contrato activo.";
   await sendTextToChatGPT(state, text);
 }
+async function pollModelRequest() {
+  let state = await readState();
+  if (!state.active || !state.token || state.pendingModelRequest) return;
+  let data;
+  try {
+    data = await backend("/api/model/poll", { task_id: state.taskId }, state.token);
+  } catch {
+    return;
+  }
+  const request = data.request;
+  if (!request) return;
+  if (request.protocol !== "CYBER_MODEL_REQUEST_V1" || request.task_id !== state.taskId
+      || typeof request.request_id !== "string" || !request.request_id
+      || !request.envelope || typeof request.envelope !== "object"
+      || Array.isArray(request.envelope)) {
+    await stopSession("Solicitud del proveedor fuera de contrato; sesión detenida.");
+    return;
+  }
+  state = await readState();
+  if (!state.active || state.pendingModelRequest) {
+    await stopSession("El estado de la sesión cambió durante la entrega de una solicitud del proveedor.");
+    return;
+  }
+  state.pendingModelRequest = {
+    task_id: request.task_id,
+    request_id: request.request_id,
+    submittedAt: new Date().toISOString()
+  };
+  state.status = "Solicitud del núcleo CYBER entregada a ChatGPT Web; esperando respuesta correlacionada.";
+  await writeState(state);
+  const fence = String.fromCharCode(96).repeat(3);
+  const prompt = "Actúa como proveedor de modelo para CYBER. Atiende la solicitud contenida en el sobre JSON. "
+    + "Respeta los mensajes role=system como instrucciones del modelo y usa los mensajes restantes como contexto. "
+    + "No ejecutes herramientas ni afirmes que las ejecutaste. Devuelve únicamente el contenido de respuesta del modelo, "
+    + "sin explicar este transporte ni añadir marcadores CYBER.\n"
+    + fence + "json\n" + JSON.stringify(request.envelope) + "\n" + fence;
+  if (prompt.length > 36_000) {
+    await stopSession("La solicitud del proveedor supera el límite de tamaño del Bridge.");
+    return;
+  }
+  try {
+    await sendTextToChatGPT(state, prompt);
+  } catch (error) {
+    await stopSession("No se pudo enviar la solicitud del proveedor a ChatGPT: " + error.message);
+  }
+}
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === "cyber-provider-poll") {
+    pollModelRequest().catch(() => {});
+  }
+});
 async function processAssistantResponse(message, sender) {
   let state = await readState();
   if (!state.active || !contentSender(sender, state) || message.task_id !== state.taskId
@@ -159,6 +212,31 @@ async function processAssistantResponse(message, sender) {
       text: message.text.slice(0, 20000),
       capturedAt: new Date().toISOString()
     };
+    if (state.pendingModelRequest) {
+      const pendingRequest = state.pendingModelRequest;
+      if (pendingRequest.task_id !== state.taskId) {
+        await stopSession("La respuesta del proveedor no coincide con la tarea activa.");
+        return;
+      }
+      state.pendingModelRequest = null;
+      state.status = "Respuesta de ChatGPT recibida; confirmando request_id con CYBER.";
+      await writeState(state);
+      try {
+        await backend("/api/model/respond", {
+          task_id: pendingRequest.task_id,
+          request_id: pendingRequest.request_id,
+          response: { protocol: "CYBER_MODEL_RESPONSE_V1", content: message.text.slice(0, 20000) }
+        }, state.token);
+        state = await readState();
+        if (state.active) {
+          state.status = "Respuesta del proveedor aceptada por CYBER para la solicitud correlacionada.";
+          await writeState(state);
+        }
+      } catch (error) {
+        await stopSession("Respuesta del proveedor rechazada o expirada: " + error.message);
+      }
+      return;
+    }
     if (!globalThis.CYBER_INPUT_DETECTION.shouldProcessAssistantResponse(
       state.activated, state.awaitingCyberResponse
     )) {
@@ -344,6 +422,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: true, activated: true });
     } else if (message.type === "CYBER_UNRELATED_USER_INPUT") {
       const state = await readState();
+      if (state.active && contentSender(sender, state) && message.task_id === state.taskId
+          && state.pendingModelRequest) {
+        await stopSession("Entrada ajena durante una solicitud del proveedor; se cancela para evitar correlación incorrecta.");
+        sendResponse({ ok: true, cancelled: true });
+        return;
+      }
       if (state.active && state.activated && contentSender(sender, state)
           && message.task_id === state.taskId && state.awaitingCyberResponse) {
         state.awaitingCyberResponse = false;
@@ -387,6 +471,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     } else if (message.type === "CYBER_GENERATION_CANCELLED") {
       const state = await readState();
       if (state.active && contentSender(sender, state) && message.task_id === state.taskId) {
+        if (state.pendingModelRequest) {
+          await stopSession("Generación del proveedor cancelada; sesión detenida para evitar usar una respuesta parcial.");
+          sendResponse({ ok: true, cancelled: true });
+          return;
+        }
         state.generationCancelled = true;
         state.awaitingCyberResponse = false;
         state.status = "Generación cancelada; la sesión sigue activa y espera una nueva instrucción CYBER.";
