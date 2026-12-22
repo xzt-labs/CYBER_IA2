@@ -251,7 +251,20 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
 
-    def start_extension_session(self, mode, task_id):
+    def activate_session(self, task_id):
+        payload = {
+            "task_id": task_id, "input_id": "activation-" + task_id,
+            "text": "NEXUS-7 ACTIVAR CYBER",
+            "extension_id": "test-extension-id", "token": "local-test-token",
+        }
+        status, body = self.request(
+            "POST", "/api/session/input", body=json.dumps(payload),
+            headers={"Origin": "chrome-extension://test-extension-id", "Content-Type": "text/plain"},
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(json.loads(body)["activated"])
+
+    def start_extension_session(self, mode, task_id, *, activate=True):
         payload = {
             "mode": mode,
             "objective": "Inspect repository state",
@@ -259,13 +272,16 @@ class ChromeBridgeWebTests(unittest.TestCase):
             "extension_id": "test-extension-id",
             "token": "local-test-token",
         }
-        return self.request(
+        response = self.request(
             "POST", "/api/session", body=json.dumps(payload),
             headers={
                 "Origin": "chrome-extension://test-extension-id",
                 "Content-Type": "text/plain",
             },
         )
+        if activate and response[0] == 200:
+            self.activate_session(task_id)
+        return response
 
     def test_extension_command_executes_git_status_and_is_idempotent(self):
         session_status, session_body = self.start_extension_session("autonomous", "task-http")
@@ -510,7 +526,12 @@ class ChromeBridgeWebTests(unittest.TestCase):
             self.assertEqual(contract["policy"]["autonomous_execution"], autonomous)
             self.assertEqual(contract["policy"]["human_approval_per_action"], approval)
             self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
+            self.assertTrue(contract["live_user_input"]["activation_required"])
+            self.assertEqual(contract["live_user_input"]["activation_phrase"], "NEXUS-7 ACTIVAR CYBER")
+            self.assertEqual(contract["live_user_input"]["instruction_prefix"], "CYBER:")
+            self.assertTrue(contract["live_user_input"]["normal_messages_ignored"])
             self.assertIn("CONTRATO ESTRUCTURADO", data["message"])
+            self.assertIn("NEXUS-7 ACTIVAR CYBER", data["message"])
 
     def test_session_endpoint_rejects_bad_mode_objective_and_auth(self):
         headers = {
@@ -551,7 +572,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
         payload = {
             "task_id": "task-live-input",
             "input_id": "input-1",
-            "text": "Prioriza revisar el estado de la rama actual.",
+            "text": "CYBER: Prioriza revisar el estado de la rama actual.",
             "extension_id": "test-extension-id",
             "token": "local-test-token",
         }
@@ -578,6 +599,69 @@ class ChromeBridgeWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 200, body.decode())
         self.assertEqual(json.loads(body)["result"]["estado"], "completado")
+
+    def test_command_and_approval_are_blocked_until_exact_activation(self):
+        session_status, session_body = self.start_extension_session(
+            "supervised", "task-before-activation", activate=False
+        )
+        self.assertEqual(session_status, 200, session_body.decode())
+        headers = {"Origin": "chrome-extension://test-extension-id", "Content-Type": "text/plain"}
+        command = build_command("task-before-activation", "action-before-activation")
+        command_payload = {
+            "command": command, "extension_id": "test-extension-id", "token": "local-test-token",
+        }
+        status, body = self.request("POST", "/api/command",
+            body=json.dumps(command_payload), headers=headers)
+        self.assertEqual(status, 403)
+        self.assertIn(b"activation is required", body)
+        approval_payload = {
+            "task_id": "task-before-activation", "action_id": command["action_id"],
+            "extension_id": "test-extension-id", "token": "local-test-token",
+        }
+        status, body = self.request("POST", "/api/session/approve",
+            body=json.dumps(approval_payload), headers=headers)
+        self.assertEqual(status, 403)
+        self.assertIn(b"activation is required", body)
+        wrong = {
+            "task_id": "task-before-activation", "input_id": "wrong-activation",
+            "text": "NEXUS-7 ACTIVAR CYBER!", "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request("POST", "/api/session/input",
+            body=json.dumps(wrong), headers=headers)
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body)["accepted"])
+        correct = dict(wrong, input_id="correct-activation", text="NEXUS-7 ACTIVAR CYBER")
+        status, body = self.request("POST", "/api/session/input",
+            body=json.dumps(correct), headers=headers)
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(json.loads(body)["activated"])
+        status, body = self.request("POST", "/api/session/approve",
+            body=json.dumps(approval_payload), headers=headers)
+        self.assertEqual(status, 200, body.decode())
+        status, body = self.request("POST", "/api/command",
+            body=json.dumps(command_payload), headers=headers)
+        self.assertEqual(status, 200, body.decode())
+
+    def test_normal_live_input_is_ignored_and_cyber_prefix_is_required(self):
+        self.start_extension_session("autonomous", "task-prefix-filter")
+        headers = {"Origin": "chrome-extension://test-extension-id", "Content-Type": "text/plain"}
+        ordinary = {
+            "task_id": "task-prefix-filter", "input_id": "ordinary-input",
+            "text": "Please do something", "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, body = self.request("POST", "/api/session/input",
+            body=json.dumps(ordinary), headers=headers)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["ignored"])
+        self.assertFalse(json.loads(body)["accepted"])
+        cyber = dict(ordinary, input_id="cyber-input", text="CYBER: Inspect current branch.")
+        status, body = self.request("POST", "/api/session/input",
+            body=json.dumps(cyber), headers=headers)
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(json.loads(body)["accepted"])
+        self.assertTrue(json.loads(body)["activated"])
 
     def test_active_session_user_input_rejects_invalid_auth_and_oversized_text(self):
         self.start_extension_session("autonomous", "task-live-input-invalid")
