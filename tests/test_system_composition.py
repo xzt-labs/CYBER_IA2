@@ -61,8 +61,73 @@ class SystemCompositionTests(unittest.TestCase):
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["reason"], "unconfigured_agent_role")
 
+    def test_composition_passes_enabled_capabilities_to_role_dispatcher(self):
+        executor = FakeExecutor()
+        controller = build_autonomous_controller(
+            planner_gateway=FakeGateway(),
+            executors_by_role={"executor": executor},
+            evidence_verifier=FakeVerifier(),
+            investigator=lambda data: {"findings": ["fixture"]},
+            capabilities_by_role={"executor": ["task.execute", "workspace.read"]},
+        )
+        result = controller.executor.execute(
+            {"objective": "fixture"},
+            {
+                "id": "step",
+                "agent_role": "executor",
+                "required_capabilities": ["task.execute", "workspace.read"],
+            },
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(executor.calls, 1)
 
-    def test_composed_system_runs_planner_specialist_supervisor_and_verifier_end_to_end(self):
+    def test_composition_blocks_missing_capability_before_executor_call(self):
+        executor = FakeExecutor()
+        controller = build_autonomous_controller(
+            planner_gateway=FakeGateway(),
+            executors_by_role={"executor": executor},
+            evidence_verifier=FakeVerifier(),
+            investigator=lambda data: {"findings": ["fixture"]},
+            capabilities_by_role={"executor": ["workspace.read"]},
+        )
+        result = controller.executor.execute(
+            {"objective": "fixture"},
+            {"id": "step", "agent_role": "executor",
+             "required_capabilities": ["task.execute"]},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "missing_agent_capabilities")
+        self.assertEqual(result["missing_capabilities"], ["task.execute"])
+        self.assertEqual(executor.calls, 0)
+
+    def test_composition_fails_closed_when_role_capability_profile_is_unknown(self):
+        executor = FakeExecutor()
+        controller = build_autonomous_controller(
+            planner_gateway=FakeGateway(),
+            executors_by_role={"executor": executor},
+            evidence_verifier=FakeVerifier(),
+            investigator=lambda data: {"findings": ["fixture"]},
+        )
+        result = controller.executor.execute(
+            {"objective": "fixture"},
+            {"id": "step", "agent_role": "executor",
+             "required_capabilities": ["task.execute"]},
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unknown_agent_capabilities")
+        self.assertEqual(executor.calls, 0)
+
+    def test_composition_rejects_capability_profile_for_unknown_role(self):
+        with self.assertRaisesRegex(ValueError, "configured executor roles"):
+            build_autonomous_controller(
+                planner_gateway=FakeGateway(),
+                executors_by_role={"executor": FakeExecutor()},
+                evidence_verifier=FakeVerifier(),
+                investigator=lambda data: {"findings": ["fixture"]},
+                capabilities_by_role={"unknown": ["task.execute"]},
+            )
+
+    def test_composed_system_runs_required_capability_end_to_end(self):
         plan = {
             "schema": "cyber-ia2-plan-v1",
             "schema_version": 1,
@@ -78,7 +143,7 @@ class SystemCompositionTests(unittest.TestCase):
                 "depends_on": [],
                 "skill_ids": ["IMPLEMENTATION"],
                 "agent_role": "executor",
-                "required_capabilities": [],
+                "required_capabilities": ["task.execute"],
                 "allowed_tools": ["workspace.read_text"],
                 "expected_evidence": ["deterministic executor output"],
                 "acceptance": {"checks": [
@@ -107,6 +172,7 @@ class SystemCompositionTests(unittest.TestCase):
                 evidence_verifier=FakeVerifier(),
                 investigator=lambda data: {"findings": ["not needed in successful path"]},
                 available_tools={"workspace.read_text"},
+                capabilities_by_role={"executor": ["task.execute"]},
                 controller_options={
                     "max_actions": 2,
                     "checkpoint_root": checkpoint_root,
@@ -117,8 +183,6 @@ class SystemCompositionTests(unittest.TestCase):
         self.assertEqual(result["stop_reason"], "all_steps_independently_verified")
         self.assertEqual(executor.calls, 1)
         self.assertEqual(result["executor_attempt_count"], 1)
-
-
 
     def test_auto_derives_global_allowlist_from_specialist_runtime_registry(self):
         from tool_runtime import ToolRegistry, ToolRuntime, ToolSpec
@@ -165,9 +229,7 @@ class SystemCompositionTests(unittest.TestCase):
                 available_tools=("notes.search",),
             )
 
-
     def test_resource_budget_requires_compatible_specialist_accounting(self):
-        import tempfile
         from pathlib import Path
         from execution_resource_budget import ResourceBudget
         with tempfile.TemporaryDirectory() as root:
@@ -184,6 +246,7 @@ class SystemCompositionTests(unittest.TestCase):
                     investigator=lambda data: {"findings": ["fixture"]},
                     resource_budget=budget,
                 )
+
 
 if __name__ == "__main__":
     unittest.main()
