@@ -139,9 +139,9 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
 
     // Only process a response when ChatGPT exposes its idle/send control.
     // A quiet DOM is not proof that generation has finished.
-    const generationState = globalThis.CYBER_RESPONSE_CAPTURE
-      ?.classifyGenerationState(document);
-    if (generationState !== "completed") return;
+    if (!globalThis.CYBER_RESPONSE_CAPTURE?.shouldCaptureResponse(
+      document, node, runtime.lastProcessedNode
+    )) return;
 
     // Mark only after a positively identified completed response. The same
     // node may be updated many times while streaming; those updates remain
