@@ -162,8 +162,8 @@ assert.deepEqual(
 );
 assert.deepEqual(
   classifyUserMessage("NEXUS-7 ACTIVAR CYBER", true),
-  { type: "already_activated" },
-  "Repeated activation does not create a new activation."
+  { type: "unrelated" },
+  "Repeated activation does not reactivate CYBER and invalidates any pending response."
 );
 assert.deepEqual(
   classifyUserMessage("hola, ¿cómo estás?", true),
@@ -182,13 +182,13 @@ assert.deepEqual(
 );
 assert.deepEqual(
   classifyUserMessage("CYBER:", true),
-  { type: "ignore" },
-  "An empty CYBER instruction is ignored."
+  { type: "unrelated" },
+  "An empty CYBER message cannot be mistaken for a response-triggering instruction."
 );
 assert.deepEqual(
   classifyUserMessage("CYBER: " + "x".repeat(8001), true),
-  { type: "ignore" },
-  "Instructions above the 8000-character limit are ignored."
+  { type: "unrelated" },
+  "Oversized CYBER messages cannot be mistaken for valid instructions."
 );
 
 console.log("Chrome response capture and input detection tests passed.");
