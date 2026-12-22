@@ -140,9 +140,7 @@ class RoleBasedStepExecutor:
             executor = self.executors[role]
             provider = getattr(executor, "provider", None)
             model = getattr(executor, "model", None)
-            if (provider != current_identity["provider"]
-                    or model != current_identity["model"]
-                    or manifest.provider != provider or manifest.model != model):
+            if manifest.provider != provider or manifest.model != model:
                 raise AgentRoutingError(
                     f"Pending step {step_id!r} capability manifest identity does not match replacement executor."
                 )
