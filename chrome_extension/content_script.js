@@ -213,28 +213,11 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
         continue;
       }
       if (decision.type === "instruction") {
-        const inputId = crypto.randomUUID();
-        runtime.cancelled = false;
-        let response = null;
-        try {
-          response = await chrome.runtime.sendMessage({
-            type: "CYBER_USER_INPUT", task_id: runtime.taskId,
-            input_id: inputId, text: decision.text
-          });
-        } catch (error) {
-          await reportDiagnostic("instruction_delivery_error", {
-            error: String(error?.message || error).slice(0, 300)
-          });
-        }
-        if (response?.ok) {
-          markUserNodeProcessed(node);
-          await reportDiagnostic("instruction_registered");
-        } else {
-          await reportDiagnostic("instruction_not_acknowledged", {
-            error: String(response?.error || "No hubo confirmación del service worker.").slice(0, 300)
-          });
-          scheduleInputRetry();
-        }
+        // A DOM-observed user message has already been submitted to ChatGPT.
+        // It is too late to safely turn that same in-flight generation into a
+        // correlated TaskPlanner provider exchange. Only pre-submit capture is accepted.
+        markUserNodeProcessed(node);
+        await reportDiagnostic("instruction_requires_pre_submit_capture");
       }
     }
     await reportDiagnostic("input_scan_completed", {
@@ -270,6 +253,63 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       response_id: crypto.randomUUID(), text
     }).catch(() => {});
   }
+  function composerText(composer) {
+    if (!composer) return "";
+    return (composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement
+      ? composer.value : composer.innerText || "").trim();
+  }
+  async function submitInterceptedCyberInstruction() {
+    if (!runtime.active || !runtime.activated || runtime.processingInput) return;
+    const composer = composerNode();
+    const raw = composerText(composer);
+    if (!raw || raw.length > 8000) return;
+    const decision = globalThis.CYBER_INPUT_DETECTION.classifyUserMessage(raw, true);
+    if (decision.type !== "instruction") return;
+    runtime.processingInput = true;
+    runtime.cancelled = false;
+    await reportDiagnostic("instruction_intercepted_before_chatgpt_submission");
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: "CYBER_USER_INPUT",
+        task_id: runtime.taskId,
+        input_id: crypto.randomUUID(),
+        text: decision.text
+      });
+      if (!response?.ok) throw new Error(response?.error || "CYBER no aceptó la instrucción.");
+      if (composerNode() === composer) setComposerText("");
+      await reportDiagnostic("instruction_registered_for_planning_only");
+    } catch (error) {
+      await reportDiagnostic("instruction_delivery_error", {
+        error: String(error?.message || error).slice(0, 300)
+      });
+    } finally {
+      runtime.processingInput = false;
+    }
+  }
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    const composer = composerNode();
+    if (!composer || !(event.target === composer || composer.contains(event.target))) return;
+    const raw = composerText(composer);
+    if (!runtime.active || !runtime.activated
+        || globalThis.CYBER_INPUT_DETECTION.classifyUserMessage(raw, true).type !== "instruction") return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    submitInterceptedCyberInstruction().catch(() => {});
+  }, true);
+  document.addEventListener("click", event => {
+    const button = event.target?.closest?.("button");
+    if (!button || button !== sendButton()) return;
+    const composer = composerNode();
+    const raw = composerText(composer);
+    if (!runtime.active || !runtime.activated
+        || globalThis.CYBER_INPUT_DETECTION.classifyUserMessage(raw, true).type !== "instruction") return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    submitInterceptedCyberInstruction().catch(() => {});
+  }, true);
   function reportGenerationCancelled() {
     if (!runtime.active || runtime.cancelled) return;
     runtime.cancelled = true;
