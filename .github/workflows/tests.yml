@@ -74,8 +74,10 @@ jobs:
           node --check chrome_extension/service_worker.js
           node --check chrome_extension/content_script.js
           node --check chrome_extension/response_capture.js
+          node --check chrome_extension/command_protocol.js
           node --check chrome_extension/panel.js
           node tests/test_chrome_response_capture.js
+          node tests/test_chrome_command_protocol.js
       - name: Chrome extension manifest validation
         run: python -m json.tool chrome_extension/manifest.json > /dev/null
       - name: Cold end-to-end integration tests
