@@ -147,16 +147,14 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         and (previous_provider != provider or previous_model != model)
     )
     revalidate = getattr(executor, "validate_resume", None)
-    revalidation_required = identity_changed or (
-        resuming_existing and (
-            provider is not None or model is not None or callable(revalidate)
-        )
-    )
-    if revalidation_required and not callable(revalidate):
+    # Capability revalidation is mandatory when the provider/model identity
+    # changes. A process restart with the same implementation is not a switch;
+    # generic executors need not expose a redundant adapter for that case.
+    if identity_changed and not callable(revalidate):
         raise OrchestrationError(
             "Provider/model switch requires an explicit capability revalidation adapter."
         )
-    if resuming_existing and callable(revalidate):
+    if identity_changed:
         previous_identity = {"provider": previous_provider, "model": previous_model}
         current_identity = {"provider": provider, "model": model}
         try:
