@@ -138,7 +138,33 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         current = transition_task(current, "running", reason="resume_requested")
     elif current["status"] == "pending":
         current = transition_task(current, "running", reason="execution_started")
+    previous_provider = current["execution"].get("provider")
+    previous_model = current["execution"].get("model")
     provider, model = _executor_identity(executor, current)
+    identity_changed = (
+        previous_provider is not None and previous_model is not None
+        and (previous_provider != provider or previous_model != model)
+    )
+    if identity_changed:
+        revalidate = getattr(executor, "validate_resume", None)
+        if not callable(revalidate):
+            raise OrchestrationError(
+                "Provider/model switch requires an explicit capability revalidation adapter."
+            )
+        previous_identity = {"provider": previous_provider, "model": previous_model}
+        current_identity = {"provider": provider, "model": model}
+        try:
+            validation = revalidate(
+                copy.deepcopy(current), previous_identity, current_identity
+            )
+        except Exception as error:
+            raise OrchestrationError(
+                "Provider/model switch capability revalidation failed; task checkpoint was preserved."
+            ) from error
+        if not isinstance(validation, dict) or validation.get("status") != "compatible":
+            raise OrchestrationError(
+                "Provider/model switch capability revalidation did not confirm compatibility."
+            )
     current = update_task(current, execution={"provider": provider, "model": model})
     _persist(current, checkpoint_root, ledger)
     _record(ledger, current, status="started", tool="task_orchestrator.run",
