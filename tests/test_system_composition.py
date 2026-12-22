@@ -141,6 +141,24 @@ class SystemCompositionTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual(executor.calls, 1)
 
+    def test_composition_rejects_manifest_tools_outside_runtime_allowlist(self):
+        executor = FakeExecutor()
+        manifest = AgentCapabilityManifest(
+            agent_id="executor-agent",
+            provider=executor.provider,
+            model=executor.model,
+            enabled_tools=("workspace.shell",),
+        )
+        with self.assertRaisesRegex(ValueError, "outside its runtime allowlist"):
+            build_autonomous_controller(
+                planner_gateway=FakeGateway(),
+                executors_by_role={"executor": executor},
+                evidence_verifier=FakeVerifier(),
+                investigator=lambda data: {"findings": ["fixture"]},
+                available_tools=("workspace.read",),
+                capability_manifests_by_role={"executor": manifest},
+            )
+
     def test_composition_rejects_manifest_for_unknown_role(self):
         manifest = AgentCapabilityManifest(
             agent_id="executor-agent", provider="cold-test", model="worker",
