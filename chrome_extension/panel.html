@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CYBER Bridge</title>
+  <title>CYBER para ChatGPT</title>
   <style>
     body { margin: 0; padding: 16px; color: #e9edf3; background: #151a22; font: 14px/1.5 system-ui, sans-serif; }
     h1 { margin: 0 0 8px; font-size: 19px; }
@@ -23,8 +23,8 @@
   <script src="panel.js" defer></script>
 </head>
 <body>
-  <h1>ChatGPT ↔ CYBER</h1>
-  <p>Panel persistente: permanece activo aunque cierres este panel. La sesión termina al detenerla o cerrar la pestaña de ChatGPT.</p>
+  <h1>CYBER para ChatGPT</h1>
+  <p>Panel persistente. ChatGPT Web aporta planificación; CYBER conserva el control de tareas, permisos, ejecución, estado y verificación.</p>
   <label for="mode">Modo de interacción</label>
   <select id="mode">
     <option value="supervised">Supervisado — autorizar cada acción</option>
@@ -39,13 +39,13 @@
   <p id="status" role="status" aria-live="polite">Sesión inactiva.</p>
   <p id="activation" role="status" aria-live="polite">Activación: pendiente.</p>
   <section id="approval" class="hidden">
-    <h2>Orden pendiente de autorización</h2>
+    <h2>Paso pendiente de autorización</h2>
     <pre id="command"></pre>
-    <button id="approve">Autorizar y ejecutar esta acción</button>
-    <button id="reject" class="secondary">Rechazar orden</button>
+    <button id="approve">Autorizar y ejecutar este paso</button>
+    <button id="reject" class="secondary">Rechazar este paso</button>
   </section>
   <section>
-    <h2>Último plan validado (solo planificación)</h2>
+    <h2>Plan validado y estado de ejecución</h2>
     <pre id="plan">Todavía no hay un plan validado.</pre>
   </section>
   <section>
@@ -57,9 +57,9 @@
     <pre id="assistant-response">Aún no se ha capturado ninguna respuesta.</pre>
   </section>
   <section>
-    <h2>Último resultado de herramienta CYBER</h2>
+    <h2>Estado y resultados de la tarea CYBER</h2>
     <pre id="result">Sin resultados de herramientas.</pre>
   </section>
-  <p class="warning">Política inicial: solo git.status (lectura), máximo 12 acciones por sesión. El modo autónomo no concede permisos nuevos. El resultado de CYBER se devuelve a ChatGPT como dato no confiable.</p>
+  <p class="warning">Política inicial: solo git.status (lectura), máximo 12 acciones por sesión. La ejecución requiere CYBER_CHROME_TASKS_ENABLED=1, una fábrica runtime local y un verificador independiente real. Si falta alguno, CYBER bloquea la tarea. El modo autónomo no concede permisos nuevos.</p>
 </body>
 </html>
