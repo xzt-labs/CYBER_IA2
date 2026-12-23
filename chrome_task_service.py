@@ -29,6 +29,28 @@ class ChromeTaskServiceError(RuntimeError):
     """Invalid Chrome-to-CYBER runtime configuration or lifecycle request."""
 
 
+class _CancellationSignal:
+    """Atomic cancellation/step-dispatch boundary for one task execution."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancelled = False
+
+    def is_set(self) -> bool:
+        with self._lock:
+            return self._cancelled
+
+    def set(self) -> None:
+        with self._lock:
+            self._cancelled = True
+
+    def begin_step(self, step_id: str) -> bool:
+        # The lock defines the linearization point: if cancel() wins, the
+        # executor is never invoked; if this wins, the step is in-flight.
+        with self._lock:
+            return not self._cancelled
+
+
 def _step_fingerprint(task: dict[str, Any], step: dict[str, Any]) -> str:
     payload = {
         "task_id": task["task_id"],
@@ -268,16 +290,16 @@ class ChromeTaskService:
         self.max_total_tool_calls = max_total_tool_calls
         self._execution_locks: dict[str, threading.RLock] = {}
         self._execution_locks_lock = threading.Lock()
-        self._cancellation_events: dict[str, threading.Event] = {}
+        self._cancellation_events: dict[str, _CancellationSignal] = {}
         self._cancellation_events_lock = threading.Lock()
 
     def _execution_lock(self, execution_id: str) -> threading.RLock:
         with self._execution_locks_lock:
             return self._execution_locks.setdefault(execution_id, threading.RLock())
 
-    def _cancellation_event(self, execution_id: str) -> threading.Event:
+    def _cancellation_event(self, execution_id: str) -> _CancellationSignal:
         with self._cancellation_events_lock:
-            return self._cancellation_events.setdefault(execution_id, threading.Event())
+            return self._cancellation_events.setdefault(execution_id, _CancellationSignal())
 
     def cancel(self, execution_id: str) -> dict[str, Any] | None:
         if not isinstance(execution_id, str) or not TASK_ID.fullmatch(execution_id):
