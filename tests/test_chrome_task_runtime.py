@@ -91,6 +91,15 @@ class ChromeGitStatusRuntimeTests(unittest.TestCase):
         self.assertEqual(result["reason"], "unsupported_objective_for_git_status_runtime")
         self.assertNotIn("claims", result)
 
+    def test_executor_blocks_compound_objectives_that_require_file_inspection(self):
+        task = {
+            "task_id": "chrome-runtime-test-008",
+            "objective": "Inspect Git status and read README",
+        }
+        result = self.executor.execute(task, self.step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unsupported_objective_for_git_status_runtime")
+
     def test_executor_allows_explicitly_prohibited_side_effects_as_constraints(self):
         task = {
             "task_id": "chrome-runtime-test-006",
