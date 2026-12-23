@@ -102,6 +102,15 @@ class ChatGPTWebTransport:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     item["state"] = "expired"
+                    self._requests.pop(request_id, None)
+                    queue = self._queues.get(task_id)
+                    if queue is not None:
+                        try:
+                            queue.remove(request_id)
+                        except ValueError:
+                            pass
+                        if not queue:
+                            self._queues.pop(task_id, None)
                     self._condition.notify_all()
                     raise ChatGPTWebTransportError("ChatGPT Web provider request timed out.")
                 self._condition.wait(remaining)
