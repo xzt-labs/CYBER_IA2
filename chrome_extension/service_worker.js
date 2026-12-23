@@ -159,7 +159,7 @@ async function pollModelRequest() {
     + "sin explicar este transporte ni añadir marcadores CYBER.\n"
     + fence + "json\n" + JSON.stringify(request.envelope) + "\n" + fence;
   if (prompt.length > 36_000) {
-    await stopSession("La solicitud del proveedor supera el límite de tamaño del Bridge.");
+    await stopSession("La solicitud del proveedor supera el límite de tamaño del adaptador.");
     return;
   }
   try {
