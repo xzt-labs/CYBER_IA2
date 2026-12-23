@@ -99,9 +99,14 @@ async function startSession(message) {
     mode: message.mode, objective: message.objective.trim(), task_id: taskId
   }, message.token);
   const state = {
-    active: true, activated: false, awaitingCyberResponse: false, pendingModelRequest: null, status: "Contrato creado; enviando estructura inicial a ChatGPT.",
+    active: true, activated: false, awaitingCyberResponse: false, pendingModelRequest: null,
+    status: "Contrato creado; enviando estructura inicial a ChatGPT.",
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
-    token: message.token, pending: null, result: null, actionCount: 0, turnCount: 0,
+    token: message.token, pending: null, pendingApproval: null, result: null,
+    task: null, executionId: null, plan: null, planSteps: [], planning: false,
+    taskRuntimeConfigured: created.task_runtime_configured === true,
+    tasksEnabled: created.tasks_enabled === true,
+    actionCount: 0, turnCount: 0,
     processedResponseIds: [], userInputs: [], generationCancelled: false
   };
   await writeState(state);
@@ -121,7 +126,11 @@ async function startSession(message) {
 async function stopSession(reason = "Sesión detenida por el usuario.") {
   const state = await readState();
   if (!state.active) return state;
-  const next = { ...state, active: false, activated: false, awaitingCyberResponse: false, pending: null, pendingModelRequest: null, status: reason };
+  const next = {
+    ...state, active: false, activated: false, awaitingCyberResponse: false,
+    pending: null, pendingApproval: null, pendingModelRequest: null,
+    planning: false, status: reason
+  };
   await chrome.alarms.clear("cyber-provider-poll");
   await writeState(next);
   if (state.token && state.taskId) {
