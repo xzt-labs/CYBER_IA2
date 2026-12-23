@@ -91,6 +91,7 @@ def build_session_contract(objective: str, mode: str, task_id: str) -> dict:
         },
         "limits": {
             "max_actions_per_task": 12,
+            "max_tasks_per_session": 12,
             "max_model_turns_per_cycle": 1,
             "max_result_chars": 12000,
             "no_parallel_actions": True,
