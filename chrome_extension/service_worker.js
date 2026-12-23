@@ -111,6 +111,13 @@ async function stopSession(reason = "Sesión detenida por el usuario.") {
   }
   return next;
 }
+async function notifyContentTaskState(state) {
+  if (!state?.active || !Number.isInteger(state.tabId)) return;
+  await chrome.tabs.sendMessage(state.tabId, {
+    type: "CYBER_TASK_STATE_CHANGED",
+    task_id: state.taskId
+  }).catch(() => {});
+}
 async function sendTextToChatGPT(state, text, providerRequestId = null) {
   if (!state.active) return;
   const message = { type: "CYBER_RETURN_RESULT", text, autoSubmit: true };
@@ -418,9 +425,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: "Entrada CYBER no válida para la sesión activada." });
         return;
       }
-      if (state.pendingModelRequest) {
-        await stopSession("Nueva instrucción recibida mientras el proveedor esperaba respuesta; sesión detenida para evitar mezclar solicitudes.");
-        sendResponse({ ok: false, error: "La solicitud anterior del proveedor fue cancelada; inicia una sesión nueva." });
+      const terminalTaskStatuses = new Set(["completed", "failed", "cancelled", "blocked"]);
+      const taskStillRunning = state.task
+        && !terminalTaskStatuses.has(state.task.status);
+      if (state.pendingModelRequest || state.planning || state.pendingApproval || taskStillRunning) {
+        sendResponse({
+          ok: false, busy: true,
+          error: "CYBER todavía está procesando la tarea anterior o espera una aprobación."
+        });
         return;
       }
       const inputs = Array.isArray(state.userInputs) ? state.userInputs : [];
@@ -487,6 +499,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await writeState(state);
           }
         }
+        await notifyContentTaskState(state);
         sendResponse({
           ok: true, execution_started: true,
           execution_id: executed.execution_id,
@@ -513,6 +526,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }).catch(() => {});
           }
         }
+        await notifyContentTaskState(state);
         sendResponse({ ok: false, blocked: true, error: error.message });
       }
     } else if (message.type === "CYBER_APPROVE_TASK_STEP"
@@ -573,6 +587,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await writeState(updated);
           }
         }
+        await notifyContentTaskState(updated);
         sendResponse({
           ok: true,
           approved,
