@@ -290,6 +290,40 @@ class ChromeAdapterWebTests(unittest.TestCase):
         self.assertEqual(status, 200, body.decode())
         return json.loads(body)
 
+    def test_session_task_id_cannot_be_reused_after_stop(self):
+        task_id = "task-session-id-reuse"
+        status, body = self.start_extension_session("autonomous", task_id)
+        self.assertEqual(status, 200, body.decode())
+
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        status, stopped = self.request(
+            "POST", "/api/session/stop",
+            body=json.dumps({
+                "task_id": task_id,
+                "extension_id": "test-extension-id",
+                "token": "local-test-token",
+            }),
+            headers=headers,
+        )
+        self.assertEqual(status, 200, stopped.decode())
+
+        status, duplicate = self.request(
+            "POST", "/api/session",
+            body=json.dumps({
+                "mode": "autonomous",
+                "objective": "Inspect repository state",
+                "task_id": task_id,
+                "extension_id": "test-extension-id",
+                "token": "local-test-token",
+            }),
+            headers=headers,
+        )
+        self.assertEqual(status, 409)
+        self.assertIn(b"already been used", duplicate)
+
     def test_backend_activation_and_input_binding_are_enforced(self):
         task_id = "task-server-activation"
         self.start_extension_session("autonomous", task_id, activate=False)
