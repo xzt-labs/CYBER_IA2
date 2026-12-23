@@ -106,7 +106,6 @@ start() {
       export CYBER_CHROME_EXTENSION_ID CYBER_CHROME_EXTENSION_TOKEN
       export CYBER_CHROME_TASKS_ENABLED=1
       export CYBER_CHROME_TASK_RUNTIME_FACTORY=chrome_task_runtime:build_chrome_task_service
-      export CYBER_AI_LEDGER_PATH="$STATE_DIR/ledger.sqlite3"
       export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
       exec "$PYTHON" "$ROOT/web_app.py" --workspace "$ROOT"
     ) >> "$LOGFILE" 2>&1 &
