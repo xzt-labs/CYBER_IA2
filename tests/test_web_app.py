@@ -420,9 +420,10 @@ class ChromeAdapterWebTests(unittest.TestCase):
                 os.environ.pop("CYBER_CHROME_TASKS_ENABLED", None)
             else:
                 os.environ["CYBER_CHROME_TASKS_ENABLED"] = previous
-        self.assertEqual(status, 503, body)
-        self.assertFalse(body["execution_started"])
-        self.assertEqual(body["error"], "task_runtime_not_configured")
+        self.assertEqual(status, 503, body.decode())
+        response_payload = json.loads(body)
+        self.assertFalse(response_payload["execution_started"])
+        self.assertEqual(response_payload["error"], "task_runtime_not_configured")
 
     def test_correlated_model_transport_round_trip_requires_extension_auth(self):
         session_status, session_body = self.start_extension_session("autonomous", "task-model-http")
