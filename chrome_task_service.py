@@ -189,7 +189,7 @@ class ChromeTaskService:
         minimum_sources = getattr(evidence_verifier, "min_independent_sources", None)
         if (isinstance(minimum_sources, bool) or not isinstance(minimum_sources, int)
                 or minimum_sources < 2):
-            raise ChromeTaskServiceError("The evidence verifier must enforce at least two independent sources.")
+            raise ChromeTaskServiceError("The evidence verifier must enforce at least two independently authenticated evidence groups.")
         if not isinstance(allowed_tools_by_role, Mapping):
             raise ChromeTaskServiceError("allowed_tools_by_role must map configured roles to tool names.")
         if not isinstance(executors_by_role, Mapping) or not executors_by_role:
