@@ -398,8 +398,17 @@ def create_server(
                         self._send_json(404, {"error": "Session not found."})
                         return
                     session["stopped"] = True
+                    task_service = session.get("task_service")
+                    execution_id = session.get("current_execution_id")
                 model_transport.cancel_task(payload["task_id"])
-                self._send_json(200, {"stopped": True, "task_id": payload["task_id"]})
+                cancelled_task = None
+                if task_service is not None and execution_id:
+                    cancelled_task = task_service.cancel(execution_id)
+                self._send_json(200, {
+                    "stopped": True, "task_id": payload["task_id"],
+                    "task_status": cancelled_task.get("status")
+                    if isinstance(cancelled_task, dict) else None,
+                })
                 return
 
             if route_path == "/api/task/submit":
@@ -530,6 +539,12 @@ def create_server(
                     execution_id = "chrome-" + hashlib.sha256(
                         (payload["task_id"] + ":" + input_id).encode("utf-8")
                     ).hexdigest()[:40]
+                    with session_lock:
+                        current = active_sessions.get(payload["task_id"])
+                        if current is None or current["stopped"]:
+                            raise ChromeTaskServiceError("Session stopped before task execution began.")
+                        current["current_execution_id"] = execution_id
+                        current["task_service"] = service
                     context = {
                         "session_task_id": payload["task_id"],
                         "session_objective": contract["objective"],
