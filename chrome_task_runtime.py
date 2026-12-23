@@ -49,6 +49,18 @@ def _supports_git_status_objective(objective: Any) -> bool:
     if not any(marker in normalized for marker in supported_markers):
         return False
 
+    negative_inspection = re.compile(
+        r"(?:\\bno\\b|\\bsin\\b|\\bnot\\b|\\bdon't\\b|\\bdont\\b|"
+        r"\\bnever\\b|\\bnunca\\b|\\bavoid\\b|\\bevitar\\b)"
+        r"(?:\\s+[a-z]+){0,3}\\s+"
+        r"(?:check|checking|inspect|inspecting|review|reviewing|show|showing|"
+        r"report|reporting|verify|verifying|list|listing|revises|revisar|"
+        r"revises|compruebes|comprobar|inspecciones|inspeccionar|verifiques|"
+        r"verificar|mostrar|informar|listar)\\b"
+    )
+    if negative_inspection.search(normalized):
+        return False
+
     # A supported read-only phrase must not mask a second, unsupported action.
     # Allow explicit prohibitions such as "check status without modifying files".
     side_effect = (
