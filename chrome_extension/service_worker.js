@@ -8,6 +8,8 @@ const processingUserInputTasks = new Set();
 let pollingModelRequest = false;
 let startingSession = false;
 let cancelStartingSession = false;
+let startingSessionPromise = null;
+let resolveStartingSession = null;
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -56,6 +58,7 @@ async function startSession(message) {
   if (startingSession) throw new Error("Ya hay un inicio de sesión en curso.");
   startingSession = true;
   cancelStartingSession = false;
+  startingSessionPromise = new Promise(resolve => { resolveStartingSession = resolve; });
   let taskId = null;
   let tabId = null;
   let token = null;
@@ -114,25 +117,37 @@ async function startSession(message) {
       if (!alreadyStopped) {
         await backend("/api/session/stop", { task_id: taskId }, token).catch(() => {});
       }
-      if (latest.taskId === taskId && latest.token === token) {
+      if (latest.taskId === taskId) {
         await chrome.alarms.clear("cyber-provider-poll");
-        const failedState = {
-          ...latest, active: false, activated: false,
-          planning: false, pendingApproval: null, pendingModelRequest: null,
-          status: error.message
-        };
-        delete failedState.token;
-        await writeState(failedState);
+        if (latest.token === token) {
+          const failedState = {
+            ...latest, active: false, activated: false,
+            planning: false, pendingApproval: null, pendingModelRequest: null,
+            status: error.message
+          };
+          delete failedState.token;
+          await writeState(failedState);
+        }
+        if (!latest.active && Number.isInteger(tabId)) {
+          chrome.tabs.sendMessage(tabId, { type: "CYBER_STOP_LISTENING" }).catch(() => {});
+        }
       }
     }
     throw error;
   } finally {
     startingSession = false;
     cancelStartingSession = false;
+    resolveStartingSession?.();
+    resolveStartingSession = null;
+    startingSessionPromise = null;
   }
 }
 async function stopSession(reason = "Sesión detenida por el usuario.") {
-  if (startingSession) cancelStartingSession = true;
+  if (startingSession) {
+    cancelStartingSession = true;
+    const pendingStart = startingSessionPromise;
+    if (pendingStart) await pendingStart;
+  }
   const state = await readState();
   if (!state.active) return state;
   const token = state.token;
