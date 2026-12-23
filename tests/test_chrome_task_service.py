@@ -156,6 +156,28 @@ class ChromeTaskServiceTests(unittest.TestCase):
             self.assertIsNone(completed["pending_approval"])
             self.assertTrue((Path(directory) / "chrome-session-001.input-001.json").is_file())
 
+    def test_rejecting_pending_step_cancels_checkpoint_and_allows_a_new_task(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service, executor, _, _, objective = self.make_service(directory)
+            execution_id = "chrome-session-001.input-rejected"
+            submitted = service.submit(execution_id, objective)
+            pending = submitted["pending_approval"]
+            self.assertEqual(submitted["task"]["status"], "blocked")
+
+            rejected = service.reject_approval(execution_id, pending["approval_id"])
+            self.assertEqual(rejected["task_status"], "cancelled")
+            self.assertEqual(rejected["task"]["status"], "cancelled")
+            self.assertIsNone(rejected["pending_approval"])
+            self.assertEqual(executor.calls, 0)
+
+            from task_contract import load_task_checkpoint
+            checkpoint = load_task_checkpoint(execution_id, root=directory)
+            self.assertEqual(checkpoint["task"]["status"], "cancelled")
+
+            next_task = service.submit("chrome-session-001.input-next", objective)
+            self.assertEqual(next_task["task"]["status"], "blocked")
+            self.assertIsNotNone(next_task["pending_approval"])
+
     def test_autonomous_mode_executes_without_human_step_approval_but_keeps_verification(self):
         with tempfile.TemporaryDirectory() as directory:
             service, executor, verifier, _, objective = self.make_service(
