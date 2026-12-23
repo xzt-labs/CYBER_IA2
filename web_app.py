@@ -304,6 +304,8 @@ def create_server(
                 self._send_json(200, {
                     "contract": contract,
                     "message": render_session_message(contract),
+                    "task_runtime_configured": callable(task_runtime_factory),
+                    "tasks_enabled": os.environ.get("CYBER_CHROME_TASKS_ENABLED", "").strip() == "1",
                 })
                 return
 
