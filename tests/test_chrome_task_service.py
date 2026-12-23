@@ -105,11 +105,11 @@ class WeakEvidenceVerifier(FakeEvidenceVerifier):
 
 class ChromeTaskServiceTests(unittest.TestCase):
     def make_service(self, root, *, mode="supervised", plan=None, max_total_tool_calls=12,
-                     verifier=None):
+                     verifier="default"):
         objective = "Inspect the configured repository and report its Git status."
         gateway = FakePlannerGateway(plan or sample_plan(objective))
         executor = FakeExecutor()
-        evidence_verifier = verifier or FakeEvidenceVerifier()
+        evidence_verifier = FakeEvidenceVerifier() if verifier == "default" else verifier
         service = ChromeTaskService(
             session_task_id="chrome-session-001",
             mode=mode,
