@@ -276,8 +276,25 @@ async function testApprovalMessageFromChatGPTTabIsRejected() {
   assert.equal(harness.fetchCalls.length, 0);
 }
 
+async function testStopSessionClearsStoredToken() {
+  const harness = makeHarness({
+    active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
+    token: TOKEN, mode: "supervised", pendingModelRequest: null,
+    pendingApproval: null,
+  }, async pathname => {
+    assert.equal(pathname, "/api/session/stop");
+    return { status: 200, body: { stopped: true } };
+  });
+  const response = await harness.send({ type: "CYBER_STOP_SESSION" }, panelSender);
+  assert.equal(response.ok, true);
+  assert.equal(harness.getState().active, false);
+  assert.equal(Object.hasOwn(harness.getState(), "token"), false);
+  assert.equal(harness.fetchCalls[0].body.token, TOKEN);
+}
+
 (async () => {
   await testActivationUpdatesState();
+  await testStopSessionClearsStoredToken();
   await testUserInstructionSubmitsCoreTaskAndReturnsCompletedResult();
   await testPanelApprovalCallsCoreApprovalEndpointAndReturnsState();
   await testPanelRejectionCallsCoreAndLeavesTaskBlocked();
