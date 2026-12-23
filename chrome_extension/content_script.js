@@ -6,6 +6,7 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     debounce: null, lastProcessedNode: null, lastProcessedUserNode: null,
     cancelled: false, activated: false, providerSubmittedTexts: new Set(),
     pendingProviderRequest: null, queuedInstruction: null,
+    queuedInstructionReady: false,
     responseIdsByNode: new WeakMap(),
     processedUserNodes: new WeakSet(), retryTimer: null, responseRetryTimer: null,
     lastDiagnostic: ""
@@ -154,6 +155,7 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     runtime.responseRetryTimer = null;
     runtime.pendingProviderRequest = null;
     runtime.queuedInstruction = null;
+    runtime.queuedInstructionReady = false;
     runtime.active = false;
     runtime.taskId = null;
     runtime.conversationPath = null;
@@ -258,17 +260,23 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     }, 1000);
   }
   async function processQueuedInstruction() {
-    if (!runtime.queuedInstruction || runtime.processingInput
-        || globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) !== "completed") {
+    if (!runtime.queuedInstruction) return;
+    if (runtime.processingInput) {
+      runtime.queuedInstructionReady = true;
+      return;
+    }
+    if (globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) !== "completed") {
       return;
     }
     const queued = runtime.queuedInstruction;
     if (composerText(composerNode()) !== queued) {
       runtime.queuedInstruction = null;
+      runtime.queuedInstructionReady = false;
       await reportDiagnostic("queued_instruction_changed_before_processing");
       return;
     }
     runtime.queuedInstruction = null;
+    runtime.queuedInstructionReady = false;
     await submitInterceptedCyberInstruction(queued);
   }
   async function inspectLatestResponse() {
@@ -333,23 +341,41 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
       ? composer.value : composer.innerText || "").trim();
   }
   async function submitInterceptedCyberInstruction(queuedText = null) {
-    if (!runtime.active || !runtime.activated || runtime.processingInput) return;
+    if (!runtime.active || !runtime.activated) return;
     const composer = composerNode();
     const raw = queuedText || composerText(composer);
     if (!raw || raw.length > 8000) return;
+    if (runtime.processingInput) {
+      if (!runtime.queuedInstruction || runtime.queuedInstruction === raw) {
+        runtime.queuedInstruction = raw;
+        runtime.queuedInstructionReady = true;
+      } else {
+        await reportDiagnostic("instruction_queue_full");
+      }
+      return;
+    }
     if (queuedText && composerText(composer) !== queuedText) {
       runtime.queuedInstruction = null;
+      runtime.queuedInstructionReady = false;
       await reportDiagnostic("queued_instruction_changed_before_processing");
       return;
     }
     if (globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) !== "completed") {
-      runtime.queuedInstruction = raw;
+      if (!runtime.queuedInstruction || runtime.queuedInstruction === raw) {
+        runtime.queuedInstruction = raw;
+        runtime.queuedInstructionReady = false;
+      } else {
+        await reportDiagnostic("instruction_queue_full");
+      }
       await reportDiagnostic("instruction_queued_until_chatgpt_idle");
       return;
     }
     const decision = globalThis.CYBER_INPUT_DETECTION.classifyUserMessage(raw, true);
     if (decision.type !== "instruction") return;
-    runtime.queuedInstruction = null;
+    if (runtime.queuedInstruction === raw) {
+      runtime.queuedInstruction = null;
+      runtime.queuedInstructionReady = false;
+    }
     runtime.processingInput = true;
     runtime.cancelled = false;
     await reportDiagnostic("instruction_intercepted_before_chatgpt_submission");
@@ -361,12 +387,17 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
         text: decision.text
       });
       if (response?.busy) {
-        runtime.queuedInstruction = raw;
+        if (!runtime.queuedInstruction || runtime.queuedInstruction === raw) {
+          runtime.queuedInstruction = raw;
+          runtime.queuedInstructionReady = false;
+        } else {
+          await reportDiagnostic("instruction_queue_full");
+        }
         await reportDiagnostic("instruction_queued_while_task_busy");
         return;
       }
       if (!response?.ok) throw new Error(response?.error || "CYBER no aceptó la instrucción.");
-      if (composerNode() === composer) setComposerText("");
+      if (composerNode() === composer && composerText(composer) === raw) setComposerText("");
       await reportDiagnostic("instruction_submitted_to_cyber_task_runtime");
     } catch (error) {
       await reportDiagnostic("instruction_delivery_error", {
@@ -374,6 +405,16 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
       });
     } finally {
       runtime.processingInput = false;
+      if (runtime.queuedInstruction && runtime.queuedInstructionReady) {
+        runtime.queuedInstructionReady = false;
+        setTimeout(() => {
+          processQueuedInstruction().catch(error => {
+            reportDiagnostic("queued_instruction_resume_error", {
+              error: String(error?.message || error).slice(0, 300)
+            });
+          });
+        }, 0);
+      }
     }
   }
   document.addEventListener("keydown", event => {
