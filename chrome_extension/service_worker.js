@@ -426,6 +426,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           || message.execution_id !== state.executionId
           || typeof message.approval_id !== "string"
           || !/^[A-Fa-f0-9]{32}$/.test(message.approval_id)
+          || message.approval_id !== state.pendingApproval?.approval_id
           || state.mode !== "supervised" || !state.pendingApproval) {
         sendResponse({ ok: false, error: "La aprobación no corresponde al paso pendiente de esta sesión." });
         return;
