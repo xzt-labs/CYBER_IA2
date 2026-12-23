@@ -290,7 +290,8 @@ class ChromeTaskService:
                 return None
             restored = load_task_checkpoint(execution_id, root=self.checkpoint_root)
             task = restored["task"]
-            if task.get("status") in {"pending", "blocked"}:
+            if (task.get("status") in {"pending", "blocked"}
+                    and task.get("inflight_step") is None):
                 task = transition_task(task, "cancelled", reason="session_stopped")
                 save_task_checkpoint(task, root=self.checkpoint_root, ledger=self.ledger)
             self.approvals.cancel_task(execution_id)
