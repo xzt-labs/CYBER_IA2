@@ -225,7 +225,9 @@ async function testPanelApprovalCallsCoreApprovalEndpointAndReturnsState() {
   assert.equal(response.state.task.status, "completed");
   assert.equal(harness.getState().pendingApproval, null);
   assert.equal(harness.fetchCalls[0].body.execution_id, "chrome-execution-test");
-  assert.equal(harness.tabMessages.length, 1);
+  assert.equal(harness.tabMessages.length, 2);
+  assert.equal(harness.tabMessages[0].message.type, "CYBER_RETURN_RESULT");
+  assert.equal(harness.tabMessages[1].message.type, "CYBER_TASK_STATE_CHANGED");
 }
 
 async function testPanelRejectionCallsCoreAndLeavesTaskBlocked() {
