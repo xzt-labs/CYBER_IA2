@@ -327,6 +327,12 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
 
         _persist(current, checkpoint_root, ledger)
 
+    if cancel_event is not None and cancel_event.is_set():
+        current = transition_task(current, "cancelled", reason="cancellation_requested")
+        _persist(current, checkpoint_root, ledger)
+        _record(ledger, current, status="cancelled", tool="task_orchestrator.run",
+                evidence={"event": "task_cancelled_at_completion_boundary"})
+        return current
     if not current["pending_steps"]:
         current = transition_task(current, "completed", reason="all_steps_completed")
         _persist(current, checkpoint_root, ledger)
@@ -362,7 +368,7 @@ def resume_task(task_id: str, executor: StepExecutor, *, checkpoint_root=None,
     if task["status"] not in {"pending", "running", "blocked"}:
         raise OrchestrationError(f"La tarea {task_id} está en estado terminal: {task['status']}.")
     return run_task(task, executor, checkpoint_root=checkpoint_root, ledger=ledger,
-                    max_steps=max_steps)
+                    max_steps=max_steps, cancel_event=cancel_event)
 
 
 def reconcile_inflight_step(task_id: str, verifier, *, checkpoint_root=None,
