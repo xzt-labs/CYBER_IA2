@@ -1,3 +1,4 @@
+import hashlib
 import http.client
 import json
 import os
@@ -398,6 +399,10 @@ class ChromeAdapterWebTests(unittest.TestCase):
             submitter.join(2)
             self.assertFalse(submitter.is_alive())
             self.assertEqual(transport.pending_count(task_id), 0)
+            execution_id = "chrome-" + hashlib.sha256(
+                (task_id + ":" + input_id).encode("utf-8")
+            ).hexdigest()[:40]
+            self.assertTrue(created_services[0]._cancellation_event(execution_id).is_set())
             self.assertIn(submit_result["response"][0], {409, 422})
         finally:
             server.shutdown()
