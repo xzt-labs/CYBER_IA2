@@ -36,7 +36,7 @@ El endpoint local `POST /api/session` crea un contrato versionado `CYBER_GPT_SES
 
 **Política inicial estricta:** solo `git.status` sin argumentos, lectura, máximo 12 acciones y 12 turnos de ChatGPT por sesión. No están habilitados shell, escritura de archivos, red, instalación de paquetes ni control general del navegador. La lista permitida está fijada en el backend; el contrato que recibe GPT no puede ampliarla.
 
-En modo supervisado, el backend exige aprobación humana antes de ejecutar cada paso que invoque herramientas, mediante `POST /api/task/approve`. En modo autónomo, el núcleo puede ejecutar esos pasos sin aprobación humana, pero mantiene exactamente la misma allowlist, presupuestos, checkpoints y verificación. Ambos modos requieren `CYBER_CHROME_TASKS_ENABLED=1` y una fábrica runtime local válida.
+En modo supervisado, el backend exige aprobación humana antes de ejecutar cada paso que invoque herramientas, mediante `POST /api/task/approve`. Rechazar un paso cancela el checkpoint de esa tarea y permite iniciar otra. Si la verificación bloquea una tarea sin dejar una aprobación pendiente, se puede enviar una nueva instrucción únicamente porque la allowlist actual es de solo lectura. En modo autónomo, el núcleo puede ejecutar esos pasos sin aprobación humana, pero mantiene exactamente la misma allowlist, presupuestos, checkpoints y verificación. Ambos modos requieren `CYBER_CHROME_TASKS_ENABLED=1` y una fábrica runtime local válida.
 
 ChatGPT Web no emite órdenes de herramientas ni marcadores de ejecución. Responde únicamente a solicitudes estructuradas del proveedor `CYBER_MODEL_EXCHANGE_V1`. La extensión transporta la respuesta al backend; TaskPlanner valida el plan y TaskOrchestrator decide si puede ejecutarse.
 
