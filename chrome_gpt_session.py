@@ -5,6 +5,8 @@ import re
 
 CONTRACT_VERSION = "CYBER_GPT_SESSION_V1"
 MODES = frozenset({"supervised", "autonomous"})
+ACTIVATION_PHRASE = "NEXUS-7 ACTIVAR CYBER"
+INSTRUCTION_PREFIX = "CYBER:"
 MAX_OBJECTIVE_CHARS = 8_000
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
@@ -152,6 +154,7 @@ def render_session_message(contract: dict) -> str:
 
 
 __all__ = [
-    "CAPABILITIES", "CONTRACT_VERSION", "MODES", "SessionContractError",
+    "ACTIVATION_PHRASE", "CAPABILITIES", "CONTRACT_VERSION",
+    "INSTRUCTION_PREFIX", "MODES", "SessionContractError",
     "build_session_contract", "render_session_message",
 ]
