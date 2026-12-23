@@ -36,7 +36,11 @@ class ChromeGitStatusRuntimeTests(unittest.TestCase):
             self.authenticator, min_independent_sources=2,
         )
         self.task = {"task_id": "chrome-runtime-test-001", "objective": "Inspect Git status"}
-        self.step = {"id": "inspect_git", "allowed_tools": ["git.status"]}
+        self.step = {
+            "id": "inspect_git",
+            "objective": "Inspect Git status",
+            "allowed_tools": ["git.status"],
+        }
 
     def tearDown(self):
         self.temp.cleanup()
@@ -76,6 +80,38 @@ class ChromeGitStatusRuntimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["reason"], "unsupported_objective_for_git_status_runtime")
         self.assertNotIn("claims", result)
+
+    def test_executor_blocks_compound_objectives_with_unsupported_side_effects(self):
+        task = {
+            "task_id": "chrome-runtime-test-005",
+            "objective": "Inspect Git status and modify a source file",
+        }
+        result = self.executor.execute(task, self.step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unsupported_objective_for_git_status_runtime")
+        self.assertNotIn("claims", result)
+
+    def test_executor_allows_explicitly_prohibited_side_effects_as_constraints(self):
+        task = {
+            "task_id": "chrome-runtime-test-006",
+            "objective": "Inspect Git status without modifying files",
+        }
+        result = self.executor.execute(task, self.step)
+        self.assertEqual(result["status"], "completed")
+
+    def test_executor_blocks_step_objectives_outside_git_status_scope(self):
+        task = {
+            "task_id": "chrome-runtime-test-007",
+            "objective": "Inspect Git status",
+        }
+        step = {
+            "id": "inspect_git",
+            "objective": "Modify source files",
+            "allowed_tools": ["git.status"],
+        }
+        result = self.executor.execute(task, step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unsupported_step_objective_for_git_status_runtime")
 
     def test_executor_does_not_execute_explanatory_git_status_questions(self):
         task = {
