@@ -137,7 +137,7 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
       throw new Error("El compositor contiene texto no enviado; CYBER no lo sobrescribirá.");
     }
     let inserted = initialComposerText === normalizedText;
-    for (let attempt = 0; attempt < 30; attempt += 1) {
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 120));
       if (!runtime.active || runtime.taskId !== taskId
           || runtime.sessionGeneration !== sessionGeneration) {
