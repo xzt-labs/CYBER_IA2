@@ -96,6 +96,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_plan_validator.py' -v
       - name: Model-backed task planner tests
         run: python -m unittest discover -s tests -p 'test_task_planner.py' -v
+      - name: Chrome task orchestration and approval tests
+        run: python -m unittest discover -s tests -p 'test_chrome_task_service.py' -v
       - name: Plan execution guard tests
         run: python -m unittest discover -s tests -p 'test_plan_execution_guards.py' -v
       - name: Independent evidence verifier tests
