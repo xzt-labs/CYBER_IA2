@@ -196,6 +196,7 @@ def create_server(
                     "model_configured": bool(os.environ.get("OPENAI_MODEL", "").strip()),
                     "workspace_configured": root.is_dir(),
                     "chrome_task_runtime_configured": callable(task_runtime_factory),
+                    "chrome_tasks_enabled": os.environ.get("CYBER_CHROME_TASKS_ENABLED", "").strip() == "1",
                 })
                 return
             assets = {
@@ -455,6 +456,17 @@ def create_server(
                     user_inputs = copy.deepcopy(session.get("user_inputs", []))
                     prior_executions = copy.deepcopy(list(session.get("executions", {}).values())[-12:])
                     service = session.get("task_service")
+                if os.environ.get("CYBER_CHROME_TASKS_ENABLED", "").strip() != "1":
+                    with session_lock:
+                        current = active_sessions.get(payload["task_id"])
+                        if current is not None and current.get("planning_input_id") == input_id:
+                            current["planning_input_id"] = None
+                    self._send_json(403, {
+                        "execution_started": False,
+                        "error": "task_execution_disabled",
+                        "message": "La ejecución de tareas Chrome está desactivada por política local.",
+                    })
+                    return
                 if not callable(task_runtime_factory):
                     with session_lock:
                         current = active_sessions.get(payload["task_id"])
