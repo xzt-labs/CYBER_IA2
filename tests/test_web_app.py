@@ -252,7 +252,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
 
-    def start_extension_session(self, mode, task_id):
+    def start_extension_session(self, mode, task_id, *, activate=True):
         payload = {
             "mode": mode,
             "objective": "Inspect repository state",
@@ -260,13 +260,113 @@ class ChromeBridgeWebTests(unittest.TestCase):
             "extension_id": "test-extension-id",
             "token": "local-test-token",
         }
-        return self.request(
-            "POST", "/api/session", body=json.dumps(payload),
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        status, body = self.request(
+            "POST", "/api/session", body=json.dumps(payload), headers=headers,
+        )
+        if activate and status == 200:
+            activation_status, activation_body = self.request(
+                "POST", "/api/session/activate",
+                body=json.dumps({
+                    "task_id": task_id,
+                    "phrase": "NEXUS-7 ACTIVAR CYBER",
+                    "extension_id": "test-extension-id",
+                    "token": "local-test-token",
+                }),
+                headers=headers,
+            )
+            self.assertEqual(activation_status, 200, activation_body.decode())
+        return status, body
+
+    def register_session_input(self, task_id, input_id, text):
+        status, body = self.request(
+            "POST", "/api/session/input",
+            body=json.dumps({
+                "task_id": task_id, "input_id": input_id,
+                "text": "CYBER: " + text,
+                "extension_id": "test-extension-id",
+                "token": "local-test-token",
+            }),
             headers={
                 "Origin": "chrome-extension://test-extension-id",
                 "Content-Type": "text/plain",
             },
         )
+        self.assertEqual(status, 200, body.decode())
+        return json.loads(body)
+
+    def test_backend_activation_and_input_binding_are_enforced(self):
+        task_id = "task-server-activation"
+        self.start_extension_session("autonomous", task_id, activate=False)
+        headers = {
+            "Origin": "chrome-extension://test-extension-id",
+            "Content-Type": "text/plain",
+        }
+        input_payload = {
+            "task_id": task_id, "input_id": "input-before-activation",
+            "text": "CYBER: inspect the repository",
+            "extension_id": "test-extension-id", "token": "local-test-token",
+        }
+        status, _ = self.request(
+            "POST", "/api/session/input", body=json.dumps(input_payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+
+        poll_payload = {
+            "task_id": task_id, "extension_id": "test-extension-id",
+            "token": "local-test-token",
+        }
+        status, _ = self.request(
+            "POST", "/api/model/poll", body=json.dumps(poll_payload), headers=headers,
+        )
+        self.assertEqual(status, 403)
+
+        activation = {
+            "task_id": task_id, "phrase": "NEXUS-7 ACTIVAR CYBER incorrect",
+            "extension_id": "test-extension-id", "token": "local-test-token",
+        }
+        status, _ = self.request(
+            "POST", "/api/session/activate", body=json.dumps(activation), headers=headers,
+        )
+        self.assertEqual(status, 403)
+
+        activation["phrase"] = "NEXUS-7 ACTIVAR CYBER"
+        status, body = self.request(
+            "POST", "/api/session/activate", body=json.dumps(activation), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+        self.assertTrue(json.loads(body)["activated"])
+
+        input_payload["text"] = "inspect the repository"
+        status, _ = self.request(
+            "POST", "/api/session/input", body=json.dumps(input_payload), headers=headers,
+        )
+        self.assertEqual(status, 400)
+
+        input_payload["text"] = "CYBER: inspect the repository"
+        status, body = self.request(
+            "POST", "/api/session/input", body=json.dumps(input_payload), headers=headers,
+        )
+        self.assertEqual(status, 200, body.decode())
+
+        changed_duplicate = dict(input_payload, text="CYBER: inspect another repository")
+        status, _ = self.request(
+            "POST", "/api/session/input", body=json.dumps(changed_duplicate), headers=headers,
+        )
+        self.assertEqual(status, 409)
+
+        plan_payload = {
+            "task_id": task_id, "input_id": input_payload["input_id"],
+            "objective": "a different objective",
+            "extension_id": "test-extension-id", "token": "local-test-token",
+        }
+        status, _ = self.request(
+            "POST", "/api/model/plan", body=json.dumps(plan_payload), headers=headers,
+        )
+        self.assertEqual(status, 409)
 
     def test_correlated_model_transport_round_trip_requires_extension_auth(self):
         session_status, session_body = self.start_extension_session("autonomous", "task-model-http")
@@ -375,6 +475,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
                 "stop_conditions": ["The requested source is unavailable."],
             }],
         }
+        self.register_session_input("task-model-plan", "input-plan-001", objective)
         request_result = {}
         finished = threading.Event()
         headers = {
@@ -472,6 +573,9 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertEqual(status, 403)
 
         payload["token"] = "local-test-token"
+        self.register_session_input(
+            "task-model-plan-block", "input-plan-block", payload["objective"]
+        )
         request_result = {}
         finished = threading.Event()
 
@@ -837,7 +941,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
         payload = {
             "task_id": "task-live-input",
             "input_id": "input-1",
-            "text": "Prioriza revisar el estado de la rama actual.",
+            "text": "CYBER: Prioriza revisar el estado de la rama actual.",
             "extension_id": "test-extension-id",
             "token": "local-test-token",
         }
