@@ -231,25 +231,26 @@ async function processAssistantResponse(message, sender) {
   let state = await readState();
   if (!state.active || !contentSender(sender, state) || message.task_id !== state.taskId
       || typeof message.text !== "string" || typeof message.response_id !== "string"
-      || message.response_id.length > 128) return;
+      || message.response_id.length > 128) {
+    return { ok: false, error: "Respuesta de ChatGPT no válida para la sesión activa." };
+  }
   const responseId = message.response_id;
   const completedProviderRequestIds = Array.isArray(state.completedProviderRequestIds)
     ? state.completedProviderRequestIds : [];
   if (typeof message.request_id === "string") {
     if (completedProviderRequestIds.includes(message.request_id)) {
-      sendResponse({ ok: true, duplicate: true });
-      return;
+      return { ok: true, duplicate: true };
     }
     if (!state.pendingModelRequest || message.request_id !== state.pendingModelRequest.request_id) {
-      sendResponse({ ok: false, error: "La respuesta no pertenece a una solicitud de proveedor pendiente." });
-      return;
+      return { ok: false, error: "La respuesta no pertenece a una solicitud de proveedor pendiente." };
     }
   } else if (state.pendingModelRequest) {
-    sendResponse({ ok: false, error: "Se esperaba la respuesta correlacionada del proveedor." });
-    return;
+    return { ok: false, error: "Se esperaba la respuesta correlacionada del proveedor." };
   }
   const processedIds = Array.isArray(state.processedResponseIds) ? state.processedResponseIds : [];
-  if (processedIds.includes(responseId) || processingResponseIds.has(responseId)) return;
+  if (processedIds.includes(responseId) || processingResponseIds.has(responseId)) {
+    return { ok: true, duplicate: true };
+  }
   processingResponseIds.add(responseId);
   try {
     state.processedResponseIds = [...processedIds.slice(-23), responseId];
@@ -263,12 +264,11 @@ async function processAssistantResponse(message, sender) {
       if (pendingRequest.task_id !== state.taskId
           || typeof message.request_id !== "string"
           || message.request_id !== pendingRequest.request_id) {
-        sendResponse({ ok: false, error: "La respuesta no está correlacionada con la solicitud activa del proveedor." });
-        return;
+        return { ok: false, error: "La respuesta no está correlacionada con la solicitud activa del proveedor." };
       }
       if (Number.isFinite(pendingRequest.expiresAt) && Date.now() > pendingRequest.expiresAt) {
         await stopSession("La respuesta del proveedor llegó después del vencimiento de la solicitud.");
-        return;
+        return { ok: false, error: "La solicitud del proveedor ha vencido." };
       }
       state.pendingModelRequest = null;
       state.status = "Respuesta de ChatGPT recibida; confirmando request_id con CYBER.";
@@ -280,19 +280,21 @@ async function processAssistantResponse(message, sender) {
           response: { protocol: "CYBER_MODEL_RESPONSE_V1", content: message.text.slice(0, 20000) }
         }, state.token);
         state = await readState();
-        if (state.active) {
-          state.completedProviderRequestIds = [
-            ...(Array.isArray(state.completedProviderRequestIds)
-              ? state.completedProviderRequestIds : []),
-            pendingRequest.request_id
-          ].slice(-24);
-          state.status = "Respuesta del proveedor aceptada por CYBER para la solicitud correlacionada.";
-          await writeState(state);
+        if (!state.active) {
+          return { ok: false, error: "La sesión se detuvo antes de confirmar la respuesta del proveedor." };
         }
+        state.completedProviderRequestIds = [
+          ...(Array.isArray(state.completedProviderRequestIds)
+            ? state.completedProviderRequestIds : []),
+          pendingRequest.request_id
+        ].slice(-24);
+        state.status = "Respuesta del proveedor aceptada por CYBER para la solicitud correlacionada.";
+        await writeState(state);
+        return { ok: true };
       } catch (error) {
         await stopSession("Respuesta del proveedor rechazada o expirada: " + error.message);
+        return { ok: false, error: error.message || "CYBER rechazó la respuesta del proveedor." };
       }
-      return;
     }
     state = await readState();
     if (state.active) {
@@ -304,7 +306,9 @@ async function processAssistantResponse(message, sender) {
       };
       state.status = "Respuesta de ChatGPT visible para el usuario; CYBER espera una nueva instrucción CYBER:.";
       await writeState(state);
+      return { ok: true };
     }
+    return { ok: false, error: "La sesión dejó de estar activa." };
   } finally {
     processingResponseIds.delete(responseId);
   }
@@ -340,8 +344,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     } else if (message.type === "CYBER_GET_STATE") {
       sendResponse({ ok: true, state: publicState(await readState()) });
     } else if (message.type === "CYBER_ASSISTANT_RESPONSE") {
-      await processAssistantResponse(message, sender);
-      sendResponse({ ok: true });
+      const result = await processAssistantResponse(message, sender);
+      sendResponse(result || { ok: false, error: "CYBER no confirmó la respuesta." });
     } else if (message.type === "CYBER_INPUT_DIAGNOSTIC") {
       const state = await readState();
       if (!state.active || !contentSender(sender, state) || message.task_id !== state.taskId
