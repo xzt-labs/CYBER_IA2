@@ -51,7 +51,7 @@ class StepApprovalRegistry:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pending: dict[str, dict[str, Any]] = {}
-        self._approved: dict[str, str] = {}
+        self._approved: dict[str, tuple[str, str]] = {}
 
     def request(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
         fingerprint = _step_fingerprint(task, step)
@@ -78,7 +78,7 @@ class StepApprovalRegistry:
             pending = self._pending.get(approval_id)
             if pending is None or pending["task_id"] != task_id:
                 raise ChromeTaskServiceError("Approval is unknown, expired, or bound to another task.")
-            self._approved[pending["fingerprint"]] = approval_id
+            self._approved[pending["fingerprint"]] = (task_id, approval_id)
             del self._pending[approval_id]
             return copy.deepcopy(pending)
 
@@ -109,9 +109,8 @@ class StepApprovalRegistry:
             for approval_id, pending in list(self._pending.items()):
                 if pending["task_id"] == task_id:
                     del self._pending[approval_id]
-            for fingerprint, approval_id in list(self._approved.items()):
-                if any(item["task_id"] == task_id and item["fingerprint"] == fingerprint
-                       for item in self._pending.values()):
+            for fingerprint, approved in list(self._approved.items()):
+                if approved[0] == task_id:
                     del self._approved[fingerprint]
 
 
