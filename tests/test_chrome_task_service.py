@@ -221,8 +221,14 @@ class ChromeTaskServiceTests(unittest.TestCase):
                     }
 
             executor = BlockingExecutor()
+            objective = "Inspect the configured repository and report its Git status."
+            plan = sample_plan(objective)
+            second_step = copy.deepcopy(plan["subtasks"][0])
+            second_step["id"] = "verify_git"
+            second_step["depends_on"] = ["inspect_git"]
+            plan["subtasks"].append(second_step)
             service, _, _, _, objective = self.make_service(
-                directory, mode="autonomous", executor=executor,
+                directory, mode="autonomous", executor=executor, plan=plan,
             )
             execution_id = "chrome-session-001.input-stop-running"
             submitted = {}
