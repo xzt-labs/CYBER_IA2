@@ -17,6 +17,7 @@ function makeHarness(initialState, fetchHandler) {
   let messageListener = null;
   const fetchCalls = [];
   const tabMessages = [];
+  let alarmListener = null;
   const chrome = {
     runtime: {
       id: EXTENSION_ID,
@@ -33,7 +34,7 @@ function makeHarness(initialState, fetchHandler) {
     alarms: {
       create() {},
       clear: async () => true,
-      onAlarm: { addListener() {} },
+      onAlarm: { addListener(listener) { alarmListener = listener; } },
     },
     tabs: {
       onRemoved: { addListener() {} },
@@ -93,6 +94,7 @@ function makeHarness(initialState, fetchHandler) {
     getState: () => structuredClone(storedState),
     fetchCalls,
     tabMessages,
+    fireAlarm: alarm => alarmListener?.(alarm),
   };
 }
 
@@ -258,6 +260,28 @@ async function testPanelRejectionCallsCoreAndLeavesTaskBlocked() {
   assert.equal(harness.getState().task.status, "cancelled");
 }
 
+async function testExpiredProviderRequestStopsSessionAndClearsPendingState() {
+  const harness = makeHarness({
+    active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
+    token: TOKEN, mode: "autonomous",
+    pendingModelRequest: {
+      task_id: TASK_ID, request_id: "d".repeat(32),
+      expiresAt: Date.now() - 1000,
+    },
+  }, async pathname => {
+    assert.equal(pathname, "/api/session/stop");
+    return { status: 200, body: { stopped: true } };
+  });
+  harness.fireAlarm({ name: "cyber-provider-poll" });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const state = harness.getState();
+  assert.equal(state.active, false);
+  assert.equal(state.pendingModelRequest, null);
+  assert.equal(Object.hasOwn(state, "token"), false);
+  assert.equal(harness.fetchCalls.length, 1);
+  assert.equal(harness.fetchCalls[0].path, "/api/session/stop");
+}
+
 async function testProviderResponseRequiresExactRequestCorrelation() {
   const requestId = "a".repeat(32);
   const harness = makeHarness({
@@ -351,8 +375,9 @@ async function testStopSessionClearsStoredToken() {
   await testPanelApprovalCallsCoreApprovalEndpointAndReturnsState();
   await testPanelRejectionCallsCoreAndLeavesTaskBlocked();
   await testProviderResponseRequiresExactRequestCorrelation();
+  await testExpiredProviderRequestStopsSessionAndClearsPendingState();
   await testApprovalMessageFromChatGPTTabIsRejected();
-  process.stdout.write("7 Chrome service-worker integration tests passed.\n");
+  process.stdout.write("8 Chrome service-worker integration tests passed.\n");
 })().catch(error => {
   process.stderr.write((error && error.stack) || String(error));
   process.exitCode = 1;
