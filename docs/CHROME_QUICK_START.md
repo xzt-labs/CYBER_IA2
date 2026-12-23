@@ -31,7 +31,7 @@ El ID y el token no se escriben en Git ni en el directorio del proyecto. No comp
 - Abre **Iniciar CYBER para Chrome** desde el menú de aplicaciones; o ejecuta `bash scripts/cyber-chrome.sh start`.
 - El iniciador levanta el backend, espera a que `/api/status` responda y abre `https://chatgpt.com/`.
 - Pulsa el icono de CYBER en Chrome para abrir el panel lateral. Si Chrome no muestra el icono, abre el menú de extensiones y fija CYBER.
-- Si el panel solicita el token (por ejemplo, después de reiniciar Chrome), pégalo desde tu gestor local seguro o vuelve a ejecutar `bash scripts/cyber-chrome.sh show-token` solo si esa operación está disponible en una futura versión. No se almacena el token de forma persistente dentro de la extensión.
+- Si el panel solicita el token (por ejemplo, después de reiniciar Chrome), recupéralo con `bash scripts/cyber-chrome.sh show-token` y pégalo en el panel. El comando lo muestra en el terminal bajo petición; no se almacena el token de forma persistente dentro de la extensión.
 - Completa el objetivo y pulsa **Iniciar sesión y enviar contrato a ChatGPT**.
 - Para activar el protocolo en la conversación, envía `NEXUS-7 ACTIVAR CYBER` como mensaje independiente. Después, las instrucciones para CYBER deben comenzar con `CYBER:`.
 
