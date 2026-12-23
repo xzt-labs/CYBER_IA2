@@ -260,6 +260,66 @@ async function testPanelRejectionCallsCoreAndLeavesTaskBlocked() {
   assert.equal(harness.getState().task.status, "cancelled");
 }
 
+async function testUserInputIsBlockedWhileAnotherTaskIsPlanning() {
+  const harness = makeHarness({
+    active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
+    token: TOKEN, mode: "autonomous", userInputs: [],
+    pendingModelRequest: null, pendingApproval: null,
+    planning: true, task: null,
+  }, async () => {
+    throw new Error("busy input must not call the backend");
+  });
+  const response = await harness.send({
+    type: "CYBER_USER_INPUT",
+    task_id: TASK_ID,
+    input_id: "input-while-busy",
+    text: "inspect the current Git status",
+  }, contentSender);
+  assert.equal(response.ok, false);
+  assert.equal(response.busy, true);
+  assert.equal(harness.fetchCalls.length, 0);
+  assert.equal(harness.getState().active, true);
+}
+
+async function testConcurrentUserInputsAreSerialized() {
+  let releaseRegistration;
+  const registrationGate = new Promise(resolve => { releaseRegistration = resolve; });
+  const harness = makeHarness({
+    active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
+    token: TOKEN, mode: "autonomous", userInputs: [],
+    pendingModelRequest: null, pendingApproval: null,
+    planning: false, task: null,
+  }, async pathname => {
+    if (pathname === "/api/session/input") {
+      await registrationGate;
+      return { status: 200, body: { accepted: true } };
+    }
+    if (pathname === "/api/task/submit") {
+      return { status: 503, body: { error: "runtime unavailable" } };
+    }
+    throw new Error("unexpected backend path " + pathname);
+  });
+
+  const firstPromise = harness.send({
+    type: "CYBER_USER_INPUT", task_id: TASK_ID,
+    input_id: "input-concurrent-1", text: "inspect the current Git status",
+  }, contentSender);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const second = await harness.send({
+    type: "CYBER_USER_INPUT", task_id: TASK_ID,
+    input_id: "input-concurrent-2", text: "inspect the current Git status again",
+  }, contentSender);
+  assert.equal(second.ok, false);
+  assert.equal(second.busy, true);
+  assert.equal(harness.fetchCalls.length, 1);
+
+  releaseRegistration();
+  const first = await firstPromise;
+  assert.equal(first.ok, false);
+  assert.equal(harness.getState().planning, false);
+  assert.equal(harness.fetchCalls.filter(call => call.path === "/api/task/submit").length, 1);
+}
+
 async function testExpiredProviderRequestStopsSessionAndClearsPendingState() {
   const harness = makeHarness({
     active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
@@ -376,8 +436,10 @@ async function testStopSessionClearsStoredToken() {
   await testPanelRejectionCallsCoreAndLeavesTaskBlocked();
   await testProviderResponseRequiresExactRequestCorrelation();
   await testExpiredProviderRequestStopsSessionAndClearsPendingState();
+  await testUserInputIsBlockedWhileAnotherTaskIsPlanning();
+  await testConcurrentUserInputsAreSerialized();
   await testApprovalMessageFromChatGPTTabIsRejected();
-  process.stdout.write("8 Chrome service-worker integration tests passed.\n");
+  process.stdout.write("10 Chrome service-worker integration tests passed.\n");
 })().catch(error => {
   process.stderr.write((error && error.stack) || String(error));
   process.exitCode = 1;
