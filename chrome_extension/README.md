@@ -1,6 +1,6 @@
 # Extensión Chrome: CYBER Bridge for ChatGPT
 
-Versión experimental 0.5.0. Usa un panel lateral persistente para mantener la escucha aunque el panel se cierre. No utiliza la API de OpenAI ni requiere una API key: trabaja sobre la conversación visible de ChatGPT Web.
+Versión experimental 0.6.0. Usa un panel lateral persistente para mantener la escucha aunque el panel se cierre. No utiliza la API de OpenAI ni requiere una API key: trabaja sobre la conversación visible de ChatGPT Web.
 
 ## Modos
 
@@ -76,9 +76,25 @@ El backend incorpora un canal autenticado de solicitud/respuesta para el contrat
 
 La composición local puede obtener un gateway ligado a una sesión con `server.chatgpt_web_transport.gateway_for_task(task_id)`. Este adaptador es de texto únicamente: rechaza herramientas nativas y opciones de muestreo que la interfaz web no puede garantizar. La respuesta vuelve como texto del proveedor y debe pasar por el núcleo y sus políticas.
 
-**Modo actual:** una entrada `CYBER:` se intercepta en el compositor antes de enviarse como mensaje normal a ChatGPT; solo se acepta cuando la generación anterior terminó y la interfaz está en estado inactivo reconocido. La extensión la envía a `/api/model/plan`, que construye `TaskPlanner` con el gateway de la sesión y un allowlist vacío. El plan debe pasar `validate_plan` y `to_task_steps`; se guardan el plan y sus pasos y se muestran en el panel, pero `execution_started` permanece en `false`. Se limita a 12 subtareas, un turno de planificación, cero llamadas a herramientas y un presupuesto máximo de 300 segundos por paso. Una petición de herramientas, investigación externa o un plan inválido queda bloqueado; no se activa ningún ejecutor.
+**Flujo de ejecución actual:** una entrada `CYBER:` se registra en la sesión y la extensión la envía a `POST /api/task/submit`. El backend no ejecuta un plan por su cuenta: crea un `ChromeTaskService` mediante la fábrica local configurada. Ese servicio usa:
 
-**Límite actual:** la integración alcanza `TaskPlanner` en modo exclusivamente de planificación. No conecta todavía `TaskOrchestrator`, ejecutores por rol, investigador ni verificador independiente. Por tanto, Chrome puede solicitar y recibir un plan validado, pero todavía no ejecuta tareas del núcleo CYBER. Esa integración requiere una etapa separada y pruebas propias.
+1. `ChatGPTWebGateway` como adaptador de planificación, solo texto y sin herramientas nativas.
+2. `TaskPlanner` para generar y validar el plan contra la allowlist de la sesión.
+3. `TaskOrchestrator` para crear la tarea, conservar checkpoints y ejecutar pasos secuenciales.
+4. `RoleBasedStepExecutor` para dirigir cada paso al ejecutor CYBER configurado.
+5. `SupervisedStepExecutor` y un verificador independiente para comprobar aceptación y evidencia.
+6. `ToolRuntime` de CYBER para ejecutar las herramientas autorizadas.
+
+En modo supervisado, cada paso que invoque herramientas queda bloqueado hasta recibir autorización humana mediante `POST /api/task/approve`. El modo autónomo omite esa aprobación humana, pero mantiene la allowlist, los presupuestos y la verificación. La extensión solo transporta solicitudes y respuestas del proveedor; no interpreta una respuesta del modelo como autorización ni ejecuta herramientas directamente.
+
+**Configuración obligatoria del runtime local:** la ejecución permanece desactivada si falta cualquiera de estos requisitos:
+
+- `CYBER_CHROME_TASKS_ENABLED=1`.
+- `CYBER_CHROME_TASK_RUNTIME_FACTORY=modulo:funcion`, apuntando a una fábrica Python local.
+- La fábrica debe devolver una instancia de `ChromeTaskService`, con ejecutores por rol y un verificador que implemente `verify(result)` y exija al menos dos fuentes independientes.
+- La allowlist entregada a la fábrica procede del contrato de sesión; la fábrica no puede ampliarla.
+
+La fábrica recibe los argumentos `planner_gateway`, `workspace`, `session_task_id`, `mode`, `allowed_tools`, `checkpoint_root` y `ledger_path`. Debe configurar los ejecutores locales y el verificador real, y construir `ChromeTaskService` con esos componentes. No se incluye un verificador de producción por defecto: si no existe uno confiable, el backend responde con error y no ejecuta la tarea. Las pruebas frías usan dobles de prueba explícitos; no sustituyen la configuración ni la validación del verificador real.
 
 ## Instalar o actualizar
 
@@ -95,7 +111,8 @@ Desde la raíz del repositorio:
 ```bash
 export CYBER_CHROME_EXTENSION_ID='ID_ACTUAL_DE_CHROME'
 export CYBER_CHROME_EXTENSION_TOKEN="$(openssl rand -hex 32)"
-export CYBER_CHROME_COMMANDS_ENABLED=1
+export CYBER_CHROME_TASKS_ENABLED=1
+export CYBER_CHROME_TASK_RUNTIME_FACTORY='mi_runtime:crear_servicio_chrome'
 python3 web_app.py --workspace "$PWD"
 ```
 
