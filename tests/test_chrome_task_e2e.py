@@ -196,6 +196,19 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
         self.assertEqual(pending["allowed_tools"], ["git.status"])
         execution_id = submitted["execution_id"]
 
+        os.environ["CYBER_CHROME_TASKS_ENABLED"] = "0"
+        status, disabled = self.request("/api/task/approve", {
+            "task_id": self.task_id,
+            "execution_id": execution_id,
+            "approval_id": pending["approval_id"],
+        })
+        self.assertEqual(status, 403, disabled)
+        checkpoint = json.loads(
+            (self.checkpoint_root / f"{execution_id}.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(checkpoint["status"], "blocked")
+        os.environ["CYBER_CHROME_TASKS_ENABLED"] = "1"
+
         status, completed = self.request("/api/task/approve", {
             "task_id": self.task_id,
             "execution_id": execution_id,
