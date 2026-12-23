@@ -541,7 +541,7 @@ class ChromeAdapterWebTests(unittest.TestCase):
             self.assertEqual(contract["protocol"], "CYBER_GPT_SESSION_V1")
             self.assertEqual(contract["mode"], mode)
             self.assertEqual(contract["policy"]["autonomous_execution"], autonomous)
-            self.assertEqual(contract["policy"]["human_approval_per_action"], approval)
+            self.assertEqual(contract["policy"]["human_approval_per_step"], approval)
             self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
             self.assertIn("CONTRATO ESTRUCTURADO", data["message"])
 
