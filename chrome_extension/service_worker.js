@@ -236,12 +236,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     "CYBER_ASSISTANT_RESPONSE",
     "CYBER_SESSION_CONTEXT_CHANGED", "CYBER_GENERATION_CANCELLED",
     "CYBER_ACTIVATION_DETECTED", "CYBER_USER_INPUT", "CYBER_UNRELATED_USER_INPUT",
+    "CYBER_APPROVE_TASK_STEP", "CYBER_REJECT_TASK_STEP",
     "CYBER_INPUT_DIAGNOSTIC"
   ];
   if (!message || !handledTypes.includes(message.type)) return false;
   (async () => {
     if (["CYBER_START_SESSION", "CYBER_STOP_SESSION", "CYBER_GET_STATE",
-        ].includes(message.type) && !panelSender(sender)) {
+        "CYBER_APPROVE_TASK_STEP", "CYBER_REJECT_TASK_STEP"].includes(message.type)
+        && !panelSender(sender)) {
       throw new Error("Origen de panel no autorizado.");
     }
     if (message.type === "CYBER_START_SESSION") {
