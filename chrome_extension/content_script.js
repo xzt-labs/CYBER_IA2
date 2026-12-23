@@ -5,7 +5,9 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     active: false, taskId: null, conversationPath: null, observer: null,
     debounce: null, lastProcessedNode: null, lastProcessedUserNode: null,
     cancelled: false, activated: false, providerSubmittedTexts: new Set(),
-    processedUserNodes: new WeakSet(), retryTimer: null, lastDiagnostic: ""
+    pendingProviderRequest: null, queuedInstruction: null,
+    processedUserNodes: new WeakSet(), retryTimer: null, responseRetryTimer: null,
+    lastDiagnostic: ""
   };
   globalThis.__CYBER_PROVIDER_RUNTIME__ = runtime;
 
@@ -147,6 +149,10 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     runtime.debounce = null;
     if (runtime.retryTimer) clearTimeout(runtime.retryTimer);
     runtime.retryTimer = null;
+    if (runtime.responseRetryTimer) clearTimeout(runtime.responseRetryTimer);
+    runtime.responseRetryTimer = null;
+    runtime.pendingProviderRequest = null;
+    runtime.queuedInstruction = null;
     runtime.active = false;
     runtime.taskId = null;
     runtime.conversationPath = null;
@@ -169,6 +175,13 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
       if (!rawText) continue;
       unprocessedCount += 1;
       const normalized = rawText.trim();
+      const providerPending = runtime.pendingProviderRequest;
+      if (providerPending && normalized.includes(providerPending.marker)) {
+        providerPending.userNode = node;
+        runtime.providerSubmittedTexts.delete(providerPending.promptText);
+        markUserNodeProcessed(node);
+        continue;
+      }
       if (runtime.providerSubmittedTexts.has(normalized)) {
         runtime.providerSubmittedTexts.delete(normalized);
         markUserNodeProcessed(node);
@@ -226,6 +239,37 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
       locallyActivated: runtime.activated
     });
   }
+  function nodeAppearsAfter(reference, candidate) {
+    if (!reference || !candidate || typeof reference.compareDocumentPosition !== "function") {
+      return false;
+    }
+    return Boolean(reference.compareDocumentPosition(candidate) & 4);
+  }
+  function scheduleResponseRetry() {
+    if (!runtime.active || runtime.responseRetryTimer) return;
+    runtime.responseRetryTimer = setTimeout(() => {
+      runtime.responseRetryTimer = null;
+      inspectLatestResponse().catch(error => {
+        reportDiagnostic("assistant_response_retry_error", {
+          error: String(error?.message || error).slice(0, 300)
+        });
+      });
+    }, 1000);
+  }
+  async function processQueuedInstruction() {
+    if (!runtime.queuedInstruction || runtime.processingInput
+        || globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) !== "completed") {
+      return;
+    }
+    const queued = runtime.queuedInstruction;
+    if (composerText(composerNode()) !== queued) {
+      runtime.queuedInstruction = null;
+      await reportDiagnostic("queued_instruction_changed_before_processing");
+      return;
+    }
+    runtime.queuedInstruction = null;
+    await submitInterceptedCyberInstruction(queued);
+  }
   async function inspectLatestResponse() {
     if (!runtime.active) return;
     if (runtime.conversationPath && location.pathname !== runtime.conversationPath) {
@@ -243,32 +287,62 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     if (!runtime.conversationPath && location.pathname.startsWith("/c/")) {
       runtime.conversationPath = location.pathname;
     }
-    if (!node || !text || text.length > 20000 || node === runtime.lastProcessedNode) return;
-    if (!globalThis.CYBER_RESPONSE_CAPTURE?.shouldCaptureResponse(
-      document, node, runtime.lastProcessedNode
-    )) return;
-    runtime.lastProcessedNode = node;
-    chrome.runtime.sendMessage({
-      type: "CYBER_ASSISTANT_RESPONSE", task_id: runtime.taskId,
-      response_id: crypto.randomUUID(), text
-    }).catch(() => {});
+    if (node && text && text.length <= 20000 && node !== runtime.lastProcessedNode
+        && globalThis.CYBER_RESPONSE_CAPTURE?.shouldCaptureResponse(
+          document, node, runtime.lastProcessedNode
+        )) {
+      const pending = runtime.pendingProviderRequest;
+      if (!pending || (
+        pending.userNode && node !== pending.baselineAssistantNode
+        && nodeAppearsAfter(pending.userNode, node)
+      )) {
+        const responseMessage = {
+          type: "CYBER_ASSISTANT_RESPONSE", task_id: runtime.taskId,
+          response_id: crypto.randomUUID(), text
+        };
+        if (pending) responseMessage.request_id = pending.requestId;
+        try {
+          const acknowledgement = await chrome.runtime.sendMessage(responseMessage);
+          if (!acknowledgement?.ok) {
+            throw new Error(acknowledgement?.error || "CYBER no confirmó la captura de respuesta.");
+          }
+          runtime.lastProcessedNode = node;
+          if (pending && runtime.pendingProviderRequest === pending) {
+            runtime.pendingProviderRequest = null;
+          }
+        } catch (error) {
+          await reportDiagnostic("assistant_response_delivery_error", {
+            error: String(error?.message || error).slice(0, 300)
+          });
+          scheduleResponseRetry();
+        }
+      }
+    }
+    await processQueuedInstruction();
   }
   function composerText(composer) {
     if (!composer) return "";
     return (composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement
       ? composer.value : composer.innerText || "").trim();
   }
-  async function submitInterceptedCyberInstruction() {
+  async function submitInterceptedCyberInstruction(queuedText = null) {
     if (!runtime.active || !runtime.activated || runtime.processingInput) return;
-    if (globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) !== "completed") {
-      await reportDiagnostic("instruction_waiting_for_chatgpt_idle");
+    const composer = composerNode();
+    const raw = queuedText || composerText(composer);
+    if (!raw || raw.length > 8000) return;
+    if (queuedText && composerText(composer) !== queuedText) {
+      runtime.queuedInstruction = null;
+      await reportDiagnostic("queued_instruction_changed_before_processing");
       return;
     }
-    const composer = composerNode();
-    const raw = composerText(composer);
-    if (!raw || raw.length > 8000) return;
+    if (globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) !== "completed") {
+      runtime.queuedInstruction = raw;
+      await reportDiagnostic("instruction_queued_until_chatgpt_idle");
+      return;
+    }
     const decision = globalThis.CYBER_INPUT_DETECTION.classifyUserMessage(raw, true);
     if (decision.type !== "instruction") return;
+    runtime.queuedInstruction = null;
     runtime.processingInput = true;
     runtime.cancelled = false;
     await reportDiagnostic("instruction_intercepted_before_chatgpt_submission");
@@ -406,10 +480,31 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
         sendResponse({ ok: false, error: "ChatGPT aún está generando otra respuesta; no se enviará una solicitud correlacionada." });
         return false;
       }
+      let providerPending = null;
+      if (message.autoSubmit === true && message.providerRequestId !== undefined) {
+        if (typeof message.providerRequestId !== "string"
+            || !/^[a-f0-9]{32}$/i.test(message.providerRequestId)
+            || !message.text.includes("CYBER_PROVIDER_REQUEST_ID:" + message.providerRequestId)
+            || runtime.pendingProviderRequest) {
+          sendResponse({ ok: false, error: "Solicitud de proveedor sin correlación válida o con otra solicitud pendiente." });
+          return false;
+        }
+        providerPending = {
+          requestId: message.providerRequestId,
+          marker: "CYBER_PROVIDER_REQUEST_ID:" + message.providerRequestId,
+          promptText: message.text.trim(),
+          baselineAssistantNode: assistantNodes().at(-1) || null,
+          userNode: null
+        };
+        runtime.pendingProviderRequest = providerPending;
+      }
       const action = message.autoSubmit === true
         ? submitText(message.text)
         : Promise.resolve().then(() => setComposerText(message.text));
       action.then(() => sendResponse({ ok: true })).catch(error => {
+        if (providerPending && runtime.pendingProviderRequest === providerPending) {
+          runtime.pendingProviderRequest = null;
+        }
         sendResponse({ ok: false, error: error.message });
       });
       return true;
