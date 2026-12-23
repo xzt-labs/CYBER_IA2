@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -44,6 +45,59 @@ class TaskOrchestratorTests(unittest.TestCase):
             plan=[{"id": "inspect", "title": "Inspect"}, {"id": "verify", "title": "Verify"}],
             context={"design": "provider neutral"},
         )
+
+    def test_cancellation_before_first_step_prevents_executor_invocation(self):
+        cancel_event = threading.Event()
+        cancel_event.set()
+        executor = FakeExecutor([])
+        result = run_task(
+            self.make_task(), executor, checkpoint_root=self.root,
+            ledger=self.ledger, cancel_event=cancel_event,
+        )
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["completed_steps"], [])
+        self.assertEqual(executor.calls, [])
+        from task_contract import load_task_checkpoint
+        saved = load_task_checkpoint("orchestrated-001", root=self.root)["task"]
+        self.assertEqual(saved["status"], "cancelled")
+
+    def test_cancellation_during_step_preserves_result_and_prevents_next_step(self):
+        cancel_event = threading.Event()
+        entered = threading.Event()
+        release = threading.Event()
+        class BlockingExecutor:
+            provider = "blocking-provider"
+            model = "blocking-model"
+            def __init__(self):
+                self.calls = []
+            def execute(inner, task, step):
+                inner.calls.append(step["id"])
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError("test executor release timed out")
+                return {"status": "completed", "output": "finished before cancellation boundary"}
+
+        executor = BlockingExecutor()
+        outcome = {}
+        worker = threading.Thread(target=lambda: outcome.setdefault(
+            "task", run_task(
+                self.make_task(), executor, checkpoint_root=self.root,
+                ledger=self.ledger, cancel_event=cancel_event,
+            )
+        ))
+        worker.start()
+        self.assertTrue(entered.wait(1))
+        cancel_event.set()
+        release.set()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        result = outcome["task"]
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["completed_steps"], ["inspect"])
+        self.assertEqual(result["pending_steps"], ["verify"])
+        self.assertEqual(result["results"]["inspect"]["output"],
+                         "finished before cancellation boundary")
+        self.assertEqual(executor.calls, ["inspect"])
 
     def test_runs_steps_checkpoints_each_and_completes(self):
         executor = FakeExecutor([
