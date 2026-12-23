@@ -78,6 +78,7 @@ jobs:
           node --check chrome_extension/panel.js
           node tests/test_chrome_response_capture.js
           node tests/test_chrome_input_detection.js
+          node tests/test_chrome_service_worker.js
       - name: ChatGPT Web gateway adapter tests
         run: python -m unittest discover -s tests -p 'test_chatgpt_web_gateway.py' -v
       - name: ChatGPT Web transport tests
