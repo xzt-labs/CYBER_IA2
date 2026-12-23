@@ -218,6 +218,36 @@ async function testPanelApprovalCallsCoreApprovalEndpointAndReturnsState() {
   assert.equal(harness.tabMessages.length, 1);
 }
 
+async function testPanelRejectionCallsCoreAndLeavesTaskBlocked() {
+  const harness = makeHarness({
+    active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
+    token: TOKEN, mode: "supervised", executionId: "chrome-execution-test",
+    pendingApproval: { approval_id: "c".repeat(32), step_id: "inspect_git" },
+    task: { status: "blocked" },
+  }, async pathname => {
+    assert.equal(pathname, "/api/task/reject");
+    return {
+      status: 200,
+      body: {
+        rejected: true,
+        execution_id: "chrome-execution-test",
+        rejected_approval: { approval_id: "c".repeat(32) },
+      },
+    };
+  });
+  const response = await harness.send({
+    type: "CYBER_REJECT_TASK_STEP",
+    task_id: TASK_ID,
+    execution_id: "chrome-execution-test",
+    approval_id: "c".repeat(32),
+  }, panelSender);
+  assert.equal(response.ok, true);
+  assert.equal(response.approved, false);
+  assert.equal(response.state.pendingApproval, null);
+  assert.match(response.state.status, /rechazada/i);
+  assert.equal(harness.getState().task.status, "blocked");
+}
+
 async function testApprovalMessageFromChatGPTTabIsRejected() {
   const harness = makeHarness({
     active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
@@ -240,8 +270,9 @@ async function testApprovalMessageFromChatGPTTabIsRejected() {
   await testActivationUpdatesState();
   await testUserInstructionSubmitsCoreTaskAndReturnsCompletedResult();
   await testPanelApprovalCallsCoreApprovalEndpointAndReturnsState();
+  await testPanelRejectionCallsCoreAndLeavesTaskBlocked();
   await testApprovalMessageFromChatGPTTabIsRejected();
-  process.stdout.write("4 Chrome service-worker integration tests passed.\n");
+  process.stdout.write("5 Chrome service-worker integration tests passed.\n");
 })().catch(error => {
   process.stderr.write((error && error.stack) || String(error));
   process.exitCode = 1;
