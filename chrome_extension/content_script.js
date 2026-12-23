@@ -360,6 +360,11 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
         input_id: crypto.randomUUID(),
         text: decision.text
       });
+      if (response?.busy) {
+        runtime.queuedInstruction = raw;
+        await reportDiagnostic("instruction_queued_while_task_busy");
+        return;
+      }
       if (!response?.ok) throw new Error(response?.error || "CYBER no aceptó la instrucción.");
       if (composerNode() === composer) setComposerText("");
       await reportDiagnostic("instruction_submitted_to_cyber_task_runtime");
@@ -434,7 +439,8 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || ![
       "CYBER_START_SESSION", "CYBER_STOP_LISTENING", "CYBER_RETURN_RESULT",
-      "CYBER_CANCEL_PROVIDER_REQUEST", "CYBER_CAPTURE_VISIBLE", "CYBER_INSERT_RESULT"
+      "CYBER_CANCEL_PROVIDER_REQUEST", "CYBER_TASK_STATE_CHANGED",
+      "CYBER_CAPTURE_VISIBLE", "CYBER_INSERT_RESULT"
     ].includes(message.type)) return false;
     if (location.origin !== "https://chatgpt.com") {
       sendResponse({ ok: false, error: "Esta pestaña no es chatgpt.com." });
@@ -481,6 +487,17 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
       if (runtime.pendingProviderRequest
           && runtime.pendingProviderRequest.requestId === message.request_id) {
         runtime.pendingProviderRequest = null;
+      }
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (message.type === "CYBER_TASK_STATE_CHANGED") {
+      if (runtime.active && message.task_id === runtime.taskId) {
+        processQueuedInstruction().catch(error => {
+          reportDiagnostic("queued_instruction_resume_error", {
+            error: String(error?.message || error).slice(0, 300)
+          });
+        });
       }
       sendResponse({ ok: true });
       return false;
