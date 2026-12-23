@@ -368,6 +368,36 @@ class ChromeBridgeWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 409)
 
+    def test_task_submission_fails_closed_when_runtime_factory_is_missing(self):
+        task_id = "task-missing-runtime"
+        self.start_extension_session("supervised", task_id)
+        self.register_session_input(task_id, "input-missing-runtime", "Inspect the configured repository.")
+        previous = os.environ.get("CYBER_CHROME_TASKS_ENABLED")
+        os.environ["CYBER_CHROME_TASKS_ENABLED"] = "1"
+        try:
+            status, body = self.request(
+                "POST", "/api/task/submit",
+                body=json.dumps({
+                    "task_id": task_id,
+                    "input_id": "input-missing-runtime",
+                    "objective": "Inspect the configured repository.",
+                    "extension_id": "test-extension-id",
+                    "token": "local-test-token",
+                }),
+                headers={
+                    "Origin": "chrome-extension://test-extension-id",
+                    "Content-Type": "text/plain",
+                },
+            )
+        finally:
+            if previous is None:
+                os.environ.pop("CYBER_CHROME_TASKS_ENABLED", None)
+            else:
+                os.environ["CYBER_CHROME_TASKS_ENABLED"] = previous
+        self.assertEqual(status, 503, body)
+        self.assertFalse(body["execution_started"])
+        self.assertEqual(body["error"], "task_runtime_not_configured")
+
     def test_correlated_model_transport_round_trip_requires_extension_auth(self):
         session_status, session_body = self.start_extension_session("autonomous", "task-model-http")
         self.assertEqual(session_status, 200, session_body.decode())
