@@ -92,8 +92,12 @@ def _supports_git_status_objective(objective: Any) -> bool:
     unsupported_capabilities = (
         "git diff", "git log", "git show", "workspace.read_text",
         "workspace.search_text", "workspace.list_files", "read file",
-        "read the file", "open file", "search files", "search the workspace",
-        "leer archivo", "leer el archivo", "abrir archivo", "buscar archivos",
+        "read the file", "read a file", "read readme", "read the readme",
+        "read source code", "read source files", "read documentation", "read docs",
+        "read code", "readme contents", "open file", "open readme",
+        "inspect readme", "review readme", "search files", "search the workspace",
+        "leer archivo", "leer el archivo", "leer readme", "leer codigo",
+        "leer documentacion", "abrir archivo", "abrir readme", "buscar archivos",
         "listar archivos", "revisar codigo", "inspeccionar archivos",
     )
     for marker in unsupported_capabilities:
