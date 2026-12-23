@@ -27,7 +27,6 @@ from chrome_gpt_session import (
     build_session_contract, render_session_message,
 )
 from chatgpt_web_transport import ChatGPTWebTransport, ChatGPTWebTransportError
-from task_planner import TaskPlanner, TaskPlanningError
 from task_orchestrator import OrchestrationError
 from chrome_task_service import ChromeTaskService, ChromeTaskServiceError
 
@@ -213,7 +212,7 @@ def create_server(
             if not self._local_request():
                 return
             route_path = urlsplit(self.path).path
-            if route_path not in {"/api/run", "/api/capture", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/input", "/api/task/submit", "/api/task/approve", "/api/task/reject", "/api/model/poll", "/api/model/respond", "/api/model/plan"}:
+            if route_path not in {"/api/run", "/api/capture", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/input", "/api/task/submit", "/api/task/approve", "/api/task/reject", "/api/model/poll", "/api/model/respond"}:
                 self._send_json(404, {"error": "Not found."})
                 return
 
@@ -692,115 +691,6 @@ def create_server(
                     "task_id": payload["task_id"],
                     "execution_id": payload["execution_id"],
                     "rejected_approval": result.get("rejected_approval"),
-                })
-                return
-
-            if route_path == "/api/model/plan":
-                required = {"task_id", "input_id", "objective", "extension_id", "token"}
-                if (not isinstance(payload, dict) or set(payload) != required
-                        or not all(isinstance(payload.get(key), str) for key in required)):
-                    self._send_json(400, {"error": "Expected task_id, input_id, objective and local authentication fields."})
-                    return
-                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
-                if (payload["extension_id"] != extension_id or not expected_token
-                        or not hmac.compare_digest(payload["token"].encode("utf-8"), expected_token.encode("utf-8"))):
-                    self._send_json(403, {"error": "Extension authentication failed."})
-                    return
-                objective = payload["objective"].strip()
-                input_id = payload["input_id"].strip()
-                if (not objective or len(objective) > 8_000
-                        or not input_id or len(input_id) > 128):
-                    self._send_json(400, {"error": "Planning objective or input_id is invalid."})
-                    return
-                with session_lock:
-                    session = active_sessions.get(payload["task_id"])
-                    if session is None or session["stopped"]:
-                        self._send_json(404, {"error": "Active session not found."})
-                        return
-                    if not session.get("activated"):
-                        self._send_json(403, {"error": "Session activation is required before planning."})
-                        return
-                    registered_input = next(
-                        (item for item in session.get("user_inputs", []) if item["input_id"] == input_id),
-                        None,
-                    )
-                    if registered_input is None or registered_input["text"] != objective:
-                        self._send_json(409, {"error": "Planning request does not match a registered CYBER input."})
-                        return
-                    if session.get("last_plan_input_id") == input_id and isinstance(session.get("last_plan"), dict):
-                        self._send_json(200, {
-                            "planning_only": True, "duplicate": True,
-                            "plan": session["last_plan"], "task_steps": session["last_plan_steps"],
-                        })
-                        return
-                    if session.get("planning_input_id") is not None:
-                        if session["planning_input_id"] == input_id:
-                            self._send_json(409, {"error": "This planning request is already in progress."})
-                        else:
-                            self._send_json(409, {"error": "Another planning request is active for this task."})
-                        return
-                    session["planning_input_id"] = input_id
-                try:
-                    # Deliberately no executor, role router, research adapter, or tools:
-                    # this endpoint produces a validated proposal only.
-                    planner = TaskPlanner(
-                        model_transport.gateway_for_task(payload["task_id"], timeout=120),
-                        available_tools=(),
-                        research_tools=(),
-                        max_subtasks=12,
-                        max_model_turns=1,
-                        max_execution_attempts=1,
-                        max_execution_model_turns=1,
-                        max_execution_tool_calls=0,
-                        max_execution_seconds=300,
-                    )
-                    plan = planner.create_plan(
-                        objective,
-                        context={
-                            "chrome_task_id": payload["task_id"],
-                            "input_id": input_id,
-                            "provider_mode": "planning_only",
-                            "tool_execution_enabled": False,
-                            "execution_enabled": False,
-                        },
-                        timeout_seconds=125,
-                    )
-                    task_steps = planner.to_task_steps(plan)
-                except (TaskPlanningError, ChatGPTWebTransportError, ValueError) as error:
-                    with session_lock:
-                        current = active_sessions.get(payload["task_id"])
-                        if current is not None and current.get("planning_input_id") == input_id:
-                            current["planning_input_id"] = None
-                    self._send_json(422, {
-                        "planning_only": True,
-                        "blocked": True,
-                        "error": str(error)[:500],
-                    })
-                    return
-                except Exception:
-                    with session_lock:
-                        current = active_sessions.get(payload["task_id"])
-                        if current is not None and current.get("planning_input_id") == input_id:
-                            current["planning_input_id"] = None
-                    self._send_json(500, {"planning_only": True, "blocked": True, "error": "Planner failed closed."})
-                    return
-                with session_lock:
-                    current = active_sessions.get(payload["task_id"])
-                    if current is None or current["stopped"]:
-                        self._send_json(409, {"planning_only": True, "blocked": True, "error": "Session stopped before plan commit."})
-                        return
-                    if current.get("planning_input_id") != input_id:
-                        self._send_json(409, {"planning_only": True, "blocked": True, "error": "Planning request correlation changed."})
-                        return
-                    current["last_plan_input_id"] = input_id
-                    current["last_plan"] = plan
-                    current["last_plan_steps"] = task_steps
-                    current["planning_input_id"] = None
-                self._send_json(200, {
-                    "planning_only": True,
-                    "execution_started": False,
-                    "plan": plan,
-                    "task_steps": task_steps,
                 })
                 return
 
