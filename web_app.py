@@ -28,6 +28,7 @@ from chrome_gpt_session import (
 )
 from chatgpt_web_transport import ChatGPTWebTransport, ChatGPTWebTransportError
 from task_orchestrator import OrchestrationError
+from task_planner import TaskPlanningError
 from chrome_task_service import ChromeTaskService, ChromeTaskServiceError
 
 
@@ -216,7 +217,7 @@ def create_server(
                 self._send_json(404, {"error": "Not found."})
                 return
 
-            if route_path in {"/api/capture", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/input", "/api/task/submit", "/api/task/approve", "/api/task/reject", "/api/model/poll", "/api/model/respond", "/api/model/plan"}:
+            if route_path in {"/api/capture", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/input", "/api/task/submit", "/api/task/approve", "/api/task/reject", "/api/model/poll", "/api/model/respond"}:
                 extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID", "").strip()
                 expected_origin = f"chrome-extension://{extension_id}" if extension_id else ""
                 if (not extension_id or self.headers.get("Origin") != expected_origin):
