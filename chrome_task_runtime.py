@@ -50,13 +50,13 @@ def _supports_git_status_objective(objective: Any) -> bool:
         return False
 
     negative_inspection = re.compile(
-        r"(?:\\bno\\b|\\bsin\\b|\\bnot\\b|\\bdon't\\b|\\bdont\\b|"
-        r"\\bnever\\b|\\bnunca\\b|\\bavoid\\b|\\bevitar\\b)"
-        r"(?:\\s+[a-z]+){0,3}\\s+"
+        r"(?:\bno\b|\bsin\b|\bnot\b|\bdon't\b|\bdont\b|"
+        r"\bnever\b|\bnunca\b|\bavoid\b|\bevitar\b)"
+        r"(?:\s+[a-z]+){0,3}\s+"
         r"(?:check|checking|inspect|inspecting|review|reviewing|show|showing|"
         r"report|reporting|verify|verifying|list|listing|revises|revisar|"
-        r"revises|compruebes|comprobar|inspecciones|inspeccionar|verifiques|"
-        r"verificar|mostrar|informar|listar)\\b"
+        r"compruebes|comprobar|inspecciones|inspeccionar|verifiques|"
+        r"verificar|mostrar|informar|listar)\b"
     )
     if negative_inspection.search(normalized):
         return False
@@ -71,7 +71,7 @@ def _supports_git_status_objective(objective: Any) -> bool:
         r"pull|pulls|pulling|install|installs|installing|installed|"
         r"upload|uploads|uploading|download|downloads|downloading|"
         r"update|updates|updating|updated|rename|renames|renaming|"
-        r"move|moves|moving|send|sends|sending|connect|connects|connecting|"
+        r"move|moves|moving|connect|connects|connecting|"
         r"modificar|modifica|modifiques|modificando|editar|edita|editar|"
         r"escribir|escribe|borrar|eliminar|elimina|crear|crea|"
         r"instalar|instala|subir|descargar|actualizar|renombrar|mover)\b"
