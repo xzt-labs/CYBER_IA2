@@ -162,5 +162,9 @@ case "${1:-}" in
   start) start ;;
   stop) stop ;;
   status) status ;;
-  *) printf 'Uso: bash scripts/cyber-chrome.sh {setup|start|stop|status}\n' >&2; exit 2 ;;
+  show-token)
+    load_config
+    printf '%s\n' "$CYBER_CHROME_EXTENSION_TOKEN"
+    ;;
+  *) printf 'Uso: bash scripts/cyber-chrome.sh {setup|start|stop|status|show-token}\n' >&2; exit 2 ;;
 esac
