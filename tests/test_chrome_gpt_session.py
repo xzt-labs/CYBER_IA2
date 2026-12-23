@@ -56,7 +56,7 @@ class ChromeGPTSessionContractTests(unittest.TestCase):
         self.assertEqual(contract["live_user_input"]["instruction_prefix"], "CYBER:")
         self.assertTrue(contract["live_user_input"]["normal_messages_ignored"])
         self.assertEqual(contract["policy"]["allowed_tools"], ["git.status"])
-        self.assertEqual(contract["limits"]["max_actions_per_task"], 12)
+        self.assertEqual(contract["limits"]["max_actions_per_task"], 1)
         self.assertEqual(contract["limits"]["max_tasks_per_session"], 12)
 
     def test_rendered_message_contains_full_contract_and_no_implicit_send(self):
