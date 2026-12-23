@@ -68,8 +68,11 @@ def _supports_git_status_objective(objective: Any) -> bool:
         r"\bwithout\b|\bavoid\b|\bevitar\b|\bevites\b)"
         r"(?:\s+[a-z]+){0,3}\s*$"
     )
+    def is_negated(position: int) -> bool:
+        return bool(negation.search(normalized[max(0, position - 48):position]))
+
     for match in re.finditer(side_effect, normalized):
-        if not negation.search(normalized[max(0, match.start() - 48):match.start()]):
+        if not is_negated(match.start()):
             return False
 
     unsupported_capabilities = (
@@ -79,12 +82,16 @@ def _supports_git_status_objective(objective: Any) -> bool:
         "leer archivo", "leer el archivo", "abrir archivo", "buscar archivos",
         "listar archivos", "revisar codigo", "inspeccionar archivos",
     )
-    if any(marker in normalized for marker in unsupported_capabilities):
-        return False
+    for marker in unsupported_capabilities:
+        for match in re.finditer(re.escape(marker), normalized):
+            if not is_negated(match.start()):
+                return False
 
     explanatory_only = (
         "what is", "what does", "how to", "how does", "meaning of", "define",
-        "que es", "como funciona", "como usar", "para que sirve",
+        "explain what", "explain how", "explain git status", "que es",
+        "que significa", "explica que es", "explica como", "como funciona",
+        "como usar", "para que sirve",
     )
     inspection_intent = (
         "check", "inspect", "review", "show", "report", "verify", "list",
