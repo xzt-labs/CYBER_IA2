@@ -440,11 +440,12 @@ def create_server(
                         self._send_json(409, {"error": "Resolve the pending task-step approval before submitting another instruction."})
                         return
                     current_status = session.get("current_task_status")
-                    read_only_session = all(
-                        capability.get("effect") == "read_only"
-                        for capability in session["contract"].get("capabilities", [])
-                        if isinstance(capability, dict)
-                    ) and bool(session["contract"].get("capabilities"))
+                    capabilities = session["contract"].get("capabilities", [])
+                    read_only_session = bool(capabilities) and all(
+                        isinstance(capability, dict)
+                        and capability.get("effect") == "read_only"
+                        for capability in capabilities
+                    )
                     blocked_read_only_can_replan = (
                         current_status == "blocked"
                         and session.get("pending_approval") is None
