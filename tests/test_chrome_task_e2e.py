@@ -9,11 +9,8 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from chrome_task_service import ChromeTaskService
-from execution_ledger import ExecutionLedger
-from tool_runtime import ToolRegistry, ToolRuntime
+from chrome_task_runtime import build_chrome_task_service
 from web_app import create_server
-from workspace_tools import register_workspace_tools
 
 
 EXTENSION_ID = "chrome-e2e-extension"
@@ -54,45 +51,6 @@ def _plan(objective):
     }
 
 
-class GitStatusExecutor:
-    provider = "test-local-runtime"
-    model = "deterministic-git-status"
-
-    def __init__(self, runtime, agent_id):
-        self.runtime = runtime
-        self.agent_id = agent_id
-        self.calls = 0
-
-    def execute(self, task, step):
-        self.calls += 1
-        allowed = step.get("allowed_tools", [])
-        if allowed != ["git.status"]:
-            return {"status": "blocked", "reason": "unexpected_tool_allowlist", "evidence_refs": []}
-        observed = self.runtime.invoke(self.agent_id, "git.status", {})
-        return {
-            "status": "completed",
-            "output": json.dumps(observed, sort_keys=True),
-            "claims": [{
-                "id": "git-status-observed",
-                "statement": "The authorized git.status capability returned the recorded repository status.",
-                "evidence": [],
-            }],
-            "evidence_refs": [{"tool": "git.status", "observation": observed}],
-        }
-
-
-class TestOnlyEvidenceVerifier:
-    verifier_id = "test-only-verifier"
-    min_independent_sources = 2
-
-    def verify(self, result):
-        return {
-            "status": "verified",
-            "verifier_id": self.verifier_id,
-            "min_independent_sources": self.min_independent_sources,
-        }
-
-
 class ChromeTaskEndToEndTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -117,28 +75,8 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
         os.environ["CYBER_CHROME_COMMANDS_ENABLED"] = "0"
         os.environ["CYBER_CHROME_TASKS_ENABLED"] = "1"
 
-        self.agent_id = "git_inspector"
-        self.registry = ToolRegistry()
-        register_workspace_tools(self.registry, self.workspace, {self.agent_id})
-        self.tool_runtime = ToolRuntime(self.registry)
-        self.executor = GitStatusExecutor(self.tool_runtime, self.agent_id)
-        self.verifier = TestOnlyEvidenceVerifier()
         self.objective = "Inspect the configured repository and report its Git status."
-
-        def runtime_factory(*, planner_gateway, workspace, session_task_id, mode,
-                            allowed_tools, checkpoint_root, ledger_path):
-            return ChromeTaskService(
-                session_task_id=session_task_id,
-                mode=mode,
-                planner_gateway=planner_gateway,
-                executors_by_role={self.agent_id: self.executor},
-                evidence_verifier=self.verifier,
-                available_tools=allowed_tools,
-                allowed_tools_by_role={self.agent_id: {"git.status"}},
-                checkpoint_root=checkpoint_root,
-                ledger=ExecutionLedger(ledger_path),
-                max_total_tool_calls=12,
-            )
+        runtime_factory = build_chrome_task_service
 
         self.checkpoint_root = self.root / "checkpoints"
         self.ledger_path = self.root / "execution-ledger.sqlite3"
@@ -268,12 +206,20 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
         self.assertEqual(status, 200, completed)
         self.assertEqual(completed["task_status"], "completed")
         self.assertEqual(completed["task"]["completed_steps"], ["inspect_git"])
-        self.assertEqual(self.executor.calls, 1)
-        self.assertEqual(completed["task"]["execution"]["provider"], self.executor.provider)
-        self.assertEqual(completed["task"]["execution"]["model"], self.executor.model)
+        self.assertEqual(completed["task"]["execution"]["provider"], "cyber-local-deterministic")
+        self.assertEqual(completed["task"]["execution"]["model"], "git-status-readonly-v1")
         self.assertEqual(completed["task"]["context"]["session_task_id"], self.task_id)
-        observed_output = completed["task"]["results"]["inspect_git"]["output"]
-        self.assertIn('"status"', observed_output.lower())
+        step_result = completed["task"]["results"]["inspect_git"]
+        observed_output = step_result["output"]
+        self.assertIn('"git_status"', observed_output.lower())
+        verification = step_result["supervision"]["verification"]
+        self.assertEqual(verification["status"], "verified")
+        self.assertEqual(verification["min_independent_sources"], 2)
+        self.assertEqual(verification["claims"][0]["support_source_count"], 2)
+        self.assertEqual(
+            set(verification["claims"][0]["authenticated_support_groups"]),
+            {"cyber-tool-runtime", "git-cli-working-tree"},
+        )
         self.assertTrue((self.checkpoint_root / f"{execution_id}.json").is_file())
         self.assertTrue(self.ledger_path.is_file())
 
