@@ -6,6 +6,7 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     debounce: null, lastProcessedNode: null, lastProcessedUserNode: null,
     cancelled: false, activated: false, providerSubmittedTexts: new Set(),
     pendingProviderRequest: null, queuedInstruction: null,
+    responseIdsByNode: new WeakMap(),
     processedUserNodes: new WeakSet(), retryTimer: null, responseRetryTimer: null,
     lastDiagnostic: ""
   };
@@ -296,9 +297,14 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
         pending.userNode && node !== pending.baselineAssistantNode
         && nodeAppearsAfter(pending.userNode, node)
       )) {
+        let responseId = runtime.responseIdsByNode.get(node);
+        if (!responseId) {
+          responseId = crypto.randomUUID();
+          runtime.responseIdsByNode.set(node, responseId);
+        }
         const responseMessage = {
           type: "CYBER_ASSISTANT_RESPONSE", task_id: runtime.taskId,
-          response_id: crypto.randomUUID(), text
+          response_id: responseId, text
         };
         if (pending) responseMessage.request_id = pending.requestId;
         try {
@@ -307,6 +313,7 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
             throw new Error(acknowledgement?.error || "CYBER no confirmó la captura de respuesta.");
           }
           runtime.lastProcessedNode = node;
+          runtime.responseIdsByNode.delete(node);
           if (pending && runtime.pendingProviderRequest === pending) {
             runtime.pendingProviderRequest = null;
           }
