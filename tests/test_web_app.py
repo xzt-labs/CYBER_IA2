@@ -42,7 +42,7 @@ class FakeGateway:
             raise AssertionError("The workspace tool result was not returned to the model.")
 
 
-class ChromeBridgeWebTests(unittest.TestCase):
+class ChromeAdapterWebTests(unittest.TestCase):
     def setUp(self):
         self.previous_key = os.environ.get("OPENAI_API_KEY")
         self.previous_model = os.environ.get("OPENAI_MODEL")
