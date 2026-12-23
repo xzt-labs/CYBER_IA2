@@ -176,7 +176,6 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
             response = {
                 "protocol": "CYBER_MODEL_RESPONSE_V1",
                 "content": json.dumps(_plan("inspect the current Git status")),
-                "tool_calls": [],
             }
             status, accepted_response = self.request("/api/model/respond", {
                 "task_id": self.task_id,
