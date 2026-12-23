@@ -589,6 +589,9 @@ def create_server(
                 return
 
             if route_path == "/api/task/approve":
+                if os.environ.get("CYBER_CHROME_TASKS_ENABLED", "").strip() != "1":
+                    self._send_json(403, {"error": "CYBER task execution was disabled by local policy before approval."})
+                    return
                 required = {"task_id", "execution_id", "approval_id", "extension_id", "token"}
                 if (not isinstance(payload, dict) or set(payload) != required
                         or not all(isinstance(payload.get(key), str) for key in required)):
