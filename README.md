@@ -69,6 +69,10 @@ No forma parte de la suite rápida de CI porque requiere Ollama y un modelo inst
 
 Esta prueba no demuestra la interrupción física de una inferencia que ya ha comenzado en Ollama.
 
+### Inicio rápido de CYBER para Chrome
+
+Se añadió un iniciador local con acceso directo de escritorio, comprobación de salud, arranque y parada del backend. La instalación inicial de la extensión sigue siendo manual por las restricciones de Chrome. Consulta [Inicio rápido](docs/CHROME_QUICK_START.md) y ejecuta `bash scripts/cyber-chrome.sh setup` una sola vez.
+
 ### Experimento GPT mediante Chrome
 
 La rama experimental `codex/chrome-gpt-bridge-experiment-2026-12-21` añade un gateway OpenAI Responses API y una interfaz local para Chrome. La interfaz se enlaza solo a loopback y expone únicamente herramientas de workspace/Git de solo lectura. No reemplaza el gateway Ollama ni amplía sus permisos.
