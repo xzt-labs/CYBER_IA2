@@ -520,7 +520,7 @@ def create_server(
                     }
                     result = service.submit(
                         execution_id,
-                        contract["objective"],
+                        objective,
                         context=context,
                         scope={"workspace": str(root), "access": "read-only"},
                         constraints=[
