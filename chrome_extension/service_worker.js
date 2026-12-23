@@ -418,9 +418,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       if (!state.activated) {
-        state.activated = true;
-        state.status = "CYBER activado. Esperando instrucciones que comiencen con CYBER:.";
-        await writeState(state);
+        try {
+          const activation = await backend("/api/session/activate", {
+            task_id: state.taskId,
+            phrase: globalThis.CYBER_INPUT_DETECTION.ACTIVATION_PHRASE
+          }, state.token);
+          if (activation.activated !== true) {
+            throw new Error("El backend no confirmó la activación de CYBER.");
+          }
+          state = await readState();
+          state.activated = true;
+          state.status = "CYBER activado por el backend. Esperando instrucciones CYBER:.";
+          await writeState(state);
+        } catch (error) {
+          sendResponse({ ok: false, error: error.message || "El backend rechazó la activación." });
+          return;
+        }
       }
       sendResponse({ ok: true, activated: true });
     } else if (message.type === "CYBER_UNRELATED_USER_INPUT") {
@@ -460,7 +473,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       const normalizedInput = message.text.trim();
       await backend("/api/session/input", {
-        task_id: state.taskId, input_id: message.input_id, text: normalizedInput
+        task_id: state.taskId, input_id: message.input_id,
+        text: "CYBER: " + normalizedInput
       }, state.token);
       state.userInputs = [...inputs.slice(-23), {
         id: message.input_id, text: normalizedInput, receivedAt: new Date().toISOString()
