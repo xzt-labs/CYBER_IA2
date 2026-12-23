@@ -80,7 +80,9 @@ async function startSession(message) {
   } catch (error) {
     await backend("/api/session/stop", { task_id: taskId }, message.token).catch(() => {});
     await chrome.alarms.clear("cyber-provider-poll");
-    await writeState({ ...state, active: false, status: error.message });
+    const failedState = { ...state, active: false, activated: false, status: error.message };
+    delete failedState.token;
+    await writeState(failedState);
     throw error;
   }
   state.status = "Sesión " + message.mode + " activa. Contrato enviado a ChatGPT.";
@@ -90,15 +92,17 @@ async function startSession(message) {
 async function stopSession(reason = "Sesión detenida por el usuario.") {
   const state = await readState();
   if (!state.active) return state;
+  const token = state.token;
   const next = {
     ...state, active: false, activated: false,
     pendingApproval: null, pendingModelRequest: null,
     planning: false, status: reason
   };
+  delete next.token;
   await chrome.alarms.clear("cyber-provider-poll");
   await writeState(next);
-  if (state.token && state.taskId) {
-    await backend("/api/session/stop", { task_id: state.taskId }, state.token).catch(() => {});
+  if (token && state.taskId) {
+    await backend("/api/session/stop", { task_id: state.taskId }, token).catch(() => {});
   }
   if (Number.isInteger(state.tabId)) {
     chrome.tabs.sendMessage(state.tabId, { type: "CYBER_STOP_LISTENING" }).catch(() => {});
