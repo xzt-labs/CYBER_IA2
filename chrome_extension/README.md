@@ -14,8 +14,8 @@ Versión experimental 0.6.0. Usa un panel lateral persistente para mantener la e
 - ChatGPT ve los mensajes en la conversación normal y produce la respuesta visible. El endpoint de entrada del backend registra el texto y su identificador; no debe confundirse ese registro con la ejecución de una tarea autónoma de CYBER.
 - ChatGPT reevalúa la tarea con el nuevo contexto y CYBER sigue validando cualquier acción contra la política vigente.
 - Si el estado de ChatGPT no puede identificarse, el lector falla de forma cerrada y no procesa el texto.
-- Las respuestas capturadas llevan un identificador único para impedir que una misma respuesta active dos veces el ciclo.
-- - Los pasos que invoquen herramientas aparecen en el panel lateral y quedan bloqueados hasta que el usuario los autoriza.
+- Las respuestas capturadas se vinculan al `request_id` del proveedor y al mensaje de usuario que contiene ese identificador; respuestas anteriores, ajenas o vencidas se rechazan. Los identificadores de respuesta se conservan durante reintentos para evitar duplicados.
+- Los pasos que invoquen herramientas aparecen en el panel lateral y quedan bloqueados hasta que el usuario los autoriza.
 - Tras la autorización, CYBER ejecuta el paso mediante su orquestador, ejecutor por rol y ToolRuntime; el resultado verificado vuelve a ChatGPT.
 
 ### Autónomo
@@ -34,7 +34,7 @@ El endpoint local `POST /api/session` crea un contrato versionado `CYBER_GPT_SES
 - Política del modo, límites y formato de respuesta.
 - Estado y requisito de evidencia.
 
-**Política inicial estricta:** solo `git.status` sin argumentos, lectura, máximo 12 acciones y 12 turnos de ChatGPT por sesión. No están habilitados shell, escritura de archivos, red, instalación de paquetes ni control general del navegador. La lista permitida está fijada en el backend; el contrato que recibe GPT no puede ampliarla.
+**Política inicial estricta:** solo `git.status` sin argumentos y de lectura; una acción por tarea, una planificación por tarea y un máximo de 12 tareas por sesión. No están habilitados shell, escritura de archivos, red, instalación de paquetes ni control general del navegador. La lista permitida está fijada en el backend; el contrato que recibe GPT no puede ampliarla.
 
 En modo supervisado, el backend exige aprobación humana antes de ejecutar cada paso que invoque herramientas, mediante `POST /api/task/approve`. Rechazar un paso cancela el checkpoint de esa tarea y permite iniciar otra. Si la verificación bloquea una tarea sin dejar una aprobación pendiente, se puede enviar una nueva instrucción únicamente porque la allowlist actual es de solo lectura. En modo autónomo, el núcleo puede ejecutar esos pasos sin aprobación humana, pero mantiene exactamente la misma allowlist, presupuestos, checkpoints y verificación. Ambos modos requieren `CYBER_CHROME_TASKS_ENABLED=1` y una fábrica runtime local válida.
 
@@ -48,7 +48,7 @@ El backend incorpora un canal autenticado de solicitud/respuesta para el contrat
 - La extensión consulta las solicitudes pendientes mediante `/api/model/poll`, envía el sobre al compositor de ChatGPT y captura la respuesta terminada.
 - La extensión devuelve la respuesta a `/api/model/respond` con ambos identificadores. El backend rechaza respuestas duplicadas, no solicitadas, de otra tarea o recibidas después de detener la sesión.
 - Detener la sesión cancela y despierta las peticiones que estén esperando. El intercambio tiene timeout y presupuesto por tarea.
-- El sondeo usa Chrome Alarms (intervalo mínimo de 30 segundos en las versiones compatibles); no requiere permisos de host adicionales.
+- El sondeo usa Chrome Alarms (intervalo mínimo de 30 segundos en las versiones compatibles); no requiere permisos de host adicionales. Cada solicitud tiene un vencimiento local; si no llega una respuesta correlacionada, la sesión se detiene para evitar reutilizar una respuesta tardía.
 
 La composición local puede obtener un gateway ligado a una sesión con `server.chatgpt_web_transport.gateway_for_task(task_id)`. Este adaptador es de texto únicamente: rechaza herramientas nativas y opciones de muestreo que la interfaz web no puede garantizar. La respuesta vuelve como texto del proveedor y debe pasar por el núcleo y sus políticas.
 
@@ -70,7 +70,7 @@ En modo supervisado, cada paso que invoque herramientas queda bloqueado hasta re
 - La fábrica debe devolver una instancia de `ChromeTaskService`, con ejecutores por rol y un verificador que implemente `verify(result)` y exija al menos dos fuentes independientes.
 - La allowlist entregada a la fábrica procede del contrato de sesión; la fábrica no puede ampliarla.
 
-La fábrica integrada por defecto es `chrome_task_runtime:build_chrome_task_service`. Solo admite objetivos de inspección del estado Git y la herramienta `git.status`: ejecuta una observación mediante ToolRuntime y la contrasta con una segunda inspección Git CLI de solo lectura; `IndependentEvidenceVerifier` autentica ambas rutas antes de aceptar el paso. Cada tarea admite como máximo una subtarea y una llamada a herramienta. Los objetivos que requieran modificar archivos, ejecutar comandos generales, red u otras capacidades se bloquean, no se declaran completados. La fábrica recibe `planner_gateway`, `workspace`, `session_task_id`, `mode`, `allowed_tools`, `checkpoint_root` y `ledger_path`. Puedes sustituirla mediante `CYBER_CHROME_TASK_RUNTIME_FACTORY=modulo:funcion`, pero la nueva fábrica debe devolver `ChromeTaskService` y aportar un autenticador real con al menos dos grupos de evidencia. No se permite ampliar la allowlist sin un autenticador específico y pruebas frías nuevas.
+La fábrica integrada por defecto es `chrome_task_runtime:build_chrome_task_service`. Solo admite objetivos de inspección del estado Git y la herramienta `git.status`: ejecuta una observación mediante ToolRuntime y la contrasta con una segunda inspección Git CLI de solo lectura; `IndependentEvidenceVerifier` autentica ambas rutas antes de aceptar el paso. Son dos métodos de observación del mismo workspace local, no dos fuentes externas independientes; no se debe presentar esta prueba como corroboración externa. Cada tarea admite como máximo una subtarea y una llamada a herramienta. Los objetivos que requieran modificar archivos, ejecutar comandos generales, red u otras capacidades se bloquean, no se declaran completados. La fábrica recibe `planner_gateway`, `workspace`, `session_task_id`, `mode`, `allowed_tools`, `checkpoint_root` y `ledger_path`. Puedes sustituirla mediante `CYBER_CHROME_TASK_RUNTIME_FACTORY=modulo:funcion`, pero la nueva fábrica debe devolver `ChromeTaskService` y aportar un autenticador real con al menos dos grupos de evidencia autenticados. No se permite ampliar la allowlist sin un autenticador específico y pruebas frías nuevas.
 
 ## Pruebas en frío antes de instalar
 
