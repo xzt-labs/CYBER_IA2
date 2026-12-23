@@ -6,6 +6,8 @@ const STATE_KEY = "cyberSession";
 const processingResponseIds = new Set();
 const processingUserInputTasks = new Set();
 let pollingModelRequest = false;
+let startingSession = false;
+let cancelStartingSession = false;
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -51,49 +53,84 @@ async function injectAndStart(tabId, message) {
   if (!response?.ok) throw new Error(response?.error || "No se pudo iniciar el lector de ChatGPT.");
 }
 async function startSession(message) {
-  const existing = await readState();
-  if (existing.active) throw new Error("Ya existe una sesión activa. Deténla antes de iniciar otra.");
-  if (typeof message.objective !== "string" || !message.objective.trim()
-      || message.objective.length > 8000 || !["supervised", "autonomous"].includes(message.mode)
-      || typeof message.token !== "string" || message.token.length < 20 || message.token.length > 256) {
-    throw new Error("Objetivo, modo o token no válido.");
-  }
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tab || !Number.isInteger(tab.id) || !tab.url || new URL(tab.url).origin !== "https://chatgpt.com") {
-    throw new Error("Abre ChatGPT en la pestaña activa antes de iniciar.");
-  }
-  const taskId = "chrome-" + Date.now().toString(36) + "-" + crypto.randomUUID();
-  const created = await backend("/api/session", {
-    mode: message.mode, objective: message.objective.trim(), task_id: taskId
-  }, message.token);
-  const state = {
-    active: true, activated: false, pendingModelRequest: null,
-    status: "Contrato creado; enviando estructura inicial a ChatGPT.",
-    mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
-    token: message.token, pendingApproval: null,
-    task: null, executionId: null, plan: null, planSteps: [], planning: false,
-    completedProviderRequestIds: [],
-    taskRuntimeConfigured: created.task_runtime_configured === true,
-    tasksEnabled: created.tasks_enabled === true,
-    processedResponseIds: [], userInputs: [], generationCancelled: false
-  };
-  await writeState(state);
-  chrome.alarms.create("cyber-provider-poll", { periodInMinutes: 0.5 });
+  if (startingSession) throw new Error("Ya hay un inicio de sesión en curso.");
+  startingSession = true;
+  cancelStartingSession = false;
+  let taskId = null;
+  let tabId = null;
+  let token = null;
   try {
-    await injectAndStart(tab.id, { type: "CYBER_START_SESSION", message: created.message, task_id: taskId });
+    const existing = await readState();
+    if (existing.active) throw new Error("Ya existe una sesión activa. Deténla antes de iniciar otra.");
+    if (typeof message.objective !== "string" || !message.objective.trim()
+        || message.objective.length > 8000 || !["supervised", "autonomous"].includes(message.mode)
+        || typeof message.token !== "string" || message.token.length < 20 || message.token.length > 256) {
+      throw new Error("Objetivo, modo o token no válido.");
+    }
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab || !Number.isInteger(tab.id) || !tab.url || new URL(tab.url).origin !== "https://chatgpt.com") {
+      throw new Error("Abre ChatGPT en la pestaña activa antes de iniciar.");
+    }
+    taskId = "chrome-" + Date.now().toString(36) + "-" + crypto.randomUUID();
+    tabId = tab.id;
+    token = message.token;
+    const created = await backend("/api/session", {
+      mode: message.mode, objective: message.objective.trim(), task_id: taskId
+    }, token);
+    if (cancelStartingSession) {
+      await backend("/api/session/stop", { task_id: taskId }, token).catch(() => {});
+      throw new Error("El inicio de sesión fue cancelado.");
+    }
+    const state = {
+      active: true, activated: false, pendingModelRequest: null,
+      status: "Contrato creado; enviando estructura inicial a ChatGPT.",
+      mode: message.mode, objective: message.objective.trim(), taskId, tabId,
+      token, pendingApproval: null,
+      task: null, executionId: null, plan: null, planSteps: [], planning: false,
+      completedProviderRequestIds: [],
+      taskRuntimeConfigured: created.task_runtime_configured === true,
+      tasksEnabled: created.tasks_enabled === true,
+      processedResponseIds: [], userInputs: [], generationCancelled: false
+    };
+    await writeState(state);
+    chrome.alarms.create("cyber-provider-poll", { periodInMinutes: 0.5 });
+    await injectAndStart(tabId, {
+      type: "CYBER_START_SESSION", message: created.message, task_id: taskId
+    });
+    const latest = await readState();
+    if (cancelStartingSession || !latest.active || latest.taskId !== taskId
+        || latest.token !== token) {
+      throw new Error("La sesión cambió o fue detenida durante el inicio.");
+    }
+    const activeState = {
+      ...latest,
+      status: "Sesión " + message.mode + " activa. Contrato enviado a ChatGPT."
+    };
+    await writeState(activeState);
+    return activeState;
   } catch (error) {
-    await backend("/api/session/stop", { task_id: taskId }, message.token).catch(() => {});
-    await chrome.alarms.clear("cyber-provider-poll");
-    const failedState = { ...state, active: false, activated: false, status: error.message };
-    delete failedState.token;
-    await writeState(failedState);
+    if (taskId && token) {
+      await backend("/api/session/stop", { task_id: taskId }, token).catch(() => {});
+      const latest = await readState();
+      if (latest.taskId === taskId && latest.token === token) {
+        await chrome.alarms.clear("cyber-provider-poll");
+        const failedState = {
+          ...latest, active: false, activated: false,
+          planning: false, pendingApproval: null, pendingModelRequest: null,
+          status: error.message
+        };
+        delete failedState.token;
+        await writeState(failedState);
+      }
+    }
     throw error;
+  } finally {
+    startingSession = false;
+    cancelStartingSession = false;
   }
-  state.status = "Sesión " + message.mode + " activa. Contrato enviado a ChatGPT.";
-  await writeState(state);
-  return state;
 }
 async function stopSession(reason = "Sesión detenida por el usuario.") {
+  if (startingSession) cancelStartingSession = true;
   const state = await readState();
   if (!state.active) return state;
   const token = state.token;
@@ -108,10 +145,12 @@ async function stopSession(reason = "Sesión detenida por el usuario.") {
   if (token && state.taskId) {
     await backend("/api/session/stop", { task_id: state.taskId }, token).catch(() => {});
   }
-  if (Number.isInteger(state.tabId)) {
+  const latest = await readState();
+  if (latest.taskId === state.taskId && !latest.active
+      && latest.tabId === state.tabId && Number.isInteger(state.tabId)) {
     chrome.tabs.sendMessage(state.tabId, { type: "CYBER_STOP_LISTENING" }).catch(() => {});
   }
-  return next;
+  return latest;
 }
 async function notifyContentTaskState(state) {
   if (!state?.active || !Number.isInteger(state.tabId)) return;
