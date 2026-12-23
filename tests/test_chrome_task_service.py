@@ -261,6 +261,55 @@ class ChromeTaskServiceTests(unittest.TestCase):
             self.assertEqual(executor.calls, 1)
             self.assertEqual(cancelled["task"]["status"], "cancelled")
 
+    def test_cancellation_does_not_hide_uncertain_inflight_executor_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            entered = threading.Event()
+            release = threading.Event()
+            class UncertainExecutor:
+                provider = "uncertain-executor"
+                model = "uncertain-model"
+                def execute(self, task, step):
+                    entered.set()
+                    if not release.wait(2):
+                        raise RuntimeError("test executor release timed out")
+                    raise RuntimeError("connection lost after dispatch")
+
+            service, _, _, _, objective = self.make_service(
+                directory, mode="autonomous", executor=UncertainExecutor(),
+            )
+            execution_id = "chrome-session-001.input-stop-uncertain"
+            errors = {}
+            def submit():
+                try:
+                    service.submit(execution_id, objective)
+                except Exception as error:
+                    errors["error"] = error
+            submitter = threading.Thread(target=submit)
+            submitter.start()
+            self.assertTrue(entered.wait(1))
+
+            cancelled = {}
+            stopper = threading.Thread(target=lambda: cancelled.setdefault(
+                "task", service.cancel(execution_id)
+            ))
+            stopper.start()
+            deadline = __import__("time").monotonic() + 1
+            while not service._cancellation_event(execution_id).is_set() and __import__("time").monotonic() < deadline:
+                __import__("time").sleep(0.005)
+            self.assertTrue(service._cancellation_event(execution_id).is_set())
+            release.set()
+            submitter.join(2)
+            stopper.join(2)
+            self.assertFalse(submitter.is_alive())
+            self.assertFalse(stopper.is_alive())
+            self.assertIn("error", errors)
+
+            from task_contract import load_task_checkpoint
+            saved = load_task_checkpoint(execution_id, root=directory)["task"]
+            self.assertEqual(saved["status"], "blocked")
+            self.assertEqual(saved["inflight_step"], "inspect_git")
+            self.assertEqual(cancelled["task"]["status"], "blocked")
+
     def test_autonomous_mode_executes_without_human_step_approval_but_keeps_verification(self):
         with tempfile.TemporaryDirectory() as directory:
             service, executor, verifier, _, objective = self.make_service(
