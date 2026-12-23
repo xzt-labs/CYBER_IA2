@@ -1052,7 +1052,10 @@ def main() -> None:
     parser.add_argument("--workspace", required=True, help="Existing workspace path exposed read-only.")
     args = parser.parse_args()
     task_runtime_factory = _load_task_runtime_factory(
-        os.environ.get("CYBER_CHROME_TASK_RUNTIME_FACTORY")
+        os.environ.get(
+            "CYBER_CHROME_TASK_RUNTIME_FACTORY",
+            "chrome_task_runtime:build_chrome_task_service",
+        )
     )
     server = create_server(
         args.workspace, task_runtime_factory=task_runtime_factory,
