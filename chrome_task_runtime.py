@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,19 @@ TOOL_METHOD = "ToolRuntime.invoke(git.status)"
 CLI_SOURCE_ID = "git-cli:working-tree"
 CLI_GROUP = "git-cli-working-tree"
 CLI_METHOD = "git diff and git ls-files read-only snapshot"
+
+
+def _supports_git_status_objective(objective: Any) -> bool:
+    if not isinstance(objective, str) or not objective.strip():
+        return False
+    normalized = unicodedata.normalize("NFKD", objective).encode("ascii", "ignore").decode().casefold()
+    supported_markers = (
+        "git status", "git.status", "estado git", "estado del repositorio",
+        "estado del repo", "estado del workspace", "working tree status",
+        "repository status", "repo status", "uncommitted changes",
+        "cambios sin commit", "cambios pendientes",
+    )
+    return any(marker in normalized for marker in supported_markers)
 
 
 def _run_git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -67,6 +81,13 @@ class GitStatusStepExecutor:
         self.workspace = Path(workspace).resolve(strict=True)
 
     def execute(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
+        if not _supports_git_status_objective(task.get("objective")):
+            return {
+                "status": "blocked",
+                "reason": "unsupported_objective_for_git_status_runtime",
+                "output": "The built-in Chrome runtime supports Git status inspection only.",
+                "evidence_refs": [],
+            }
         if step.get("allowed_tools") != ["git.status"]:
             return {
                 "status": "blocked", "reason": "git_status_executor_allowlist_mismatch",
