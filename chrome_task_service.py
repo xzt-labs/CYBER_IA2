@@ -104,6 +104,16 @@ class StepApprovalRegistry:
                     return copy.deepcopy(pending)
         return None
 
+    def cancel_task(self, task_id: str) -> None:
+        with self._lock:
+            for approval_id, pending in list(self._pending.items()):
+                if pending["task_id"] == task_id:
+                    del self._pending[approval_id]
+            for fingerprint, approval_id in list(self._approved.items()):
+                if any(item["task_id"] == task_id and item["fingerprint"] == fingerprint
+                       for item in self._pending.values()):
+                    del self._approved[fingerprint]
+
 
 class _StepApprovalGate:
     """Require human approval before supervised steps that invoke tools."""
@@ -259,10 +269,33 @@ class ChromeTaskService:
         self.max_total_tool_calls = max_total_tool_calls
         self._execution_locks: dict[str, threading.RLock] = {}
         self._execution_locks_lock = threading.Lock()
+        self._cancellation_events: dict[str, threading.Event] = {}
+        self._cancellation_events_lock = threading.Lock()
 
     def _execution_lock(self, execution_id: str) -> threading.RLock:
         with self._execution_locks_lock:
             return self._execution_locks.setdefault(execution_id, threading.RLock())
+
+    def _cancellation_event(self, execution_id: str) -> threading.Event:
+        with self._cancellation_events_lock:
+            return self._cancellation_events.setdefault(execution_id, threading.Event())
+
+    def cancel(self, execution_id: str) -> dict[str, Any] | None:
+        if not isinstance(execution_id, str) or not TASK_ID.fullmatch(execution_id):
+            raise ChromeTaskServiceError("execution_id does not satisfy the CYBER task ID contract.")
+        self._cancellation_event(execution_id).set()
+        with self._execution_lock(execution_id):
+            checkpoint_path = self.checkpoint_root / f"{execution_id}.json"
+            if not checkpoint_path.exists() and not checkpoint_path.is_symlink():
+                self.approvals.cancel_task(execution_id)
+                return None
+            restored = load_task_checkpoint(execution_id, root=self.checkpoint_root)
+            task = restored["task"]
+            if task.get("status") in {"pending", "blocked"}:
+                task = transition_task(task, "cancelled", reason="session_stopped")
+                save_task_checkpoint(task, root=self.checkpoint_root, ledger=self.ledger)
+            self.approvals.cancel_task(execution_id)
+            return task
 
     def submit(
         self,
@@ -315,10 +348,12 @@ class ChromeTaskService:
             provider=self.executor.provider,
             model=self.executor.model,
         )
-        result = run_task(
-            task, self.executor,
-            checkpoint_root=self.checkpoint_root, ledger=self.ledger,
-        )
+        with self._execution_lock(execution_id):
+            result = run_task(
+                task, self.executor,
+                checkpoint_root=self.checkpoint_root, ledger=self.ledger,
+                cancel_event=self._cancellation_event(execution_id),
+            )
         return {
             "execution_id": execution_id,
             "plan": plan,
@@ -334,6 +369,7 @@ class ChromeTaskService:
         result = resume_task(
             execution_id, self.executor,
             checkpoint_root=self.checkpoint_root, ledger=self.ledger,
+            cancel_event=self._cancellation_event(execution_id),
         )
         return {
             "execution_id": execution_id,
