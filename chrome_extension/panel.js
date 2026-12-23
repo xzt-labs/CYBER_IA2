@@ -121,7 +121,7 @@ approve.addEventListener("click", async () => {
     if (!response?.ok) throw new Error(response?.error || "CYBER rechazó la autorización.");
     updateState(response.state);
   } catch (error) {
-    status.textContent = error.message || "No se pudo aprobar la orden.";
+    status.textContent = error.message || "No se pudo autorizar el paso.";
   } finally {
     approve.disabled = false;
   }
