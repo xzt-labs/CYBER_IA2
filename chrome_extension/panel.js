@@ -18,8 +18,10 @@ const plan = document.getElementById("plan");
 
 let pendingAction = null;
 let active = false;
+let currentState = null;
 
 function updateState(state) {
+  currentState = state || null;
   active = Boolean(state?.active);
   start.disabled = active;
   stop.disabled = !active;
@@ -27,9 +29,14 @@ function updateState(state) {
   objective.disabled = active;
   token.disabled = active;
   status.textContent = state?.status || (active ? "Sesión activa." : "Sesión inactiva.");
+  const runtimeStatus = !state?.tasksEnabled
+    ? "Ejecución desactivada por política local."
+    : (state?.taskRuntimeConfigured
+      ? "Runtime CYBER configurado."
+      : "Falta configurar el runtime CYBER y el verificador independiente.");
   activation.textContent = state?.activated
-    ? "Activación: detectada; acepta mensajes CYBER:."
-    : (active ? "Activación: pendiente de NEXUS-7 ACTIVAR CYBER." : "Activación: sesión inactiva.");
+    ? "Activación: confirmada por el backend. " + runtimeStatus
+    : (active ? "Activación: pendiente de NEXUS-7 ACTIVAR CYBER. " + runtimeStatus : "Activación: sesión inactiva.");
   if (state?.lastAssistantResponse) {
     assistantResponse.textContent = state.lastAssistantResponse.text;
   }
@@ -38,13 +45,29 @@ function updateState(state) {
       ? state.inputDiagnostics.map(item => JSON.stringify(item)).join("\n")
       : "Sin eventos del detector todavía. Inicia una sesión y envía la frase de activación en la pestaña vinculada.";
   }
-  if (state?.result) result.textContent = JSON.stringify(state.result, null, 2);
-  if (plan && state?.plan) {
-    plan.textContent = JSON.stringify({ planning_only: true, execution_started: false,
-      plan: state.plan, task_steps: state.planSteps || [] }, null, 2);
+  if (state?.task) {
+    result.textContent = JSON.stringify({
+      status: state.task.status,
+      completed_steps: state.task.completed_steps || [],
+      pending_steps: state.task.pending_steps || [],
+      results: state.task.results || {},
+      execution: state.task.execution || {}
+    }, null, 2);
+  } else if (state?.result) {
+    result.textContent = JSON.stringify(state.result, null, 2);
   }
-  if (state?.pending) {
-    pendingAction = state.pending;
+  if (plan && state?.plan) {
+    plan.textContent = JSON.stringify({
+      plan: state.plan,
+      task_status: state.task?.status || "pending",
+      execution_id: state.executionId || null,
+      steps: state.task?.plan || state.planSteps || []
+    }, null, 2);
+  } else if (plan && !state?.plan) {
+    plan.textContent = "Todavía no hay un plan validado.";
+  }
+  if (state?.pendingApproval) {
+    pendingAction = state.pendingApproval;
     command.textContent = JSON.stringify(pendingAction, null, 2);
     approval.classList.remove("hidden");
   } else {
@@ -90,8 +113,10 @@ approve.addEventListener("click", async () => {
   approve.disabled = true;
   try {
     const response = await chrome.runtime.sendMessage({
-      type: "CYBER_APPROVE_ACTION",
-      action_id: pendingAction.action_id
+      type: "CYBER_APPROVE_TASK_STEP",
+      task_id: currentState?.taskId,
+      execution_id: currentState?.executionId,
+      approval_id: pendingAction.approval_id
     });
     if (!response?.ok) throw new Error(response?.error || "CYBER rechazó la autorización.");
     updateState(response.state);
@@ -107,8 +132,10 @@ reject.addEventListener("click", async () => {
   reject.disabled = true;
   try {
     const response = await chrome.runtime.sendMessage({
-      type: "CYBER_REJECT_ACTION",
-      action_id: pendingAction.action_id
+      type: "CYBER_REJECT_TASK_STEP",
+      task_id: currentState?.taskId,
+      execution_id: currentState?.executionId,
+      approval_id: pendingAction.approval_id
     });
     if (!response?.ok) throw new Error(response?.error || "No se pudo rechazar.");
     updateState(response.state);
@@ -126,5 +153,5 @@ chrome.runtime.onMessage.addListener((message) => {
 chrome.runtime.sendMessage({ type: "CYBER_GET_STATE" }).then((response) => {
   if (response?.ok) updateState(response.state);
 }).catch(() => {
-  status.textContent = "No se pudo consultar el estado de CYBER Bridge.";
+  status.textContent = "No se pudo consultar el estado de CYBER.";
 });
