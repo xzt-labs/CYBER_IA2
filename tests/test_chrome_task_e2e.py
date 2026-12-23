@@ -67,12 +67,10 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
         self.old_env = {
             "CYBER_CHROME_EXTENSION_ID": os.environ.get("CYBER_CHROME_EXTENSION_ID"),
             "CYBER_CHROME_EXTENSION_TOKEN": os.environ.get("CYBER_CHROME_EXTENSION_TOKEN"),
-            "CYBER_CHROME_COMMANDS_ENABLED": os.environ.get("CYBER_CHROME_COMMANDS_ENABLED"),
             "CYBER_CHROME_TASKS_ENABLED": os.environ.get("CYBER_CHROME_TASKS_ENABLED"),
         }
         os.environ["CYBER_CHROME_EXTENSION_ID"] = EXTENSION_ID
         os.environ["CYBER_CHROME_EXTENSION_TOKEN"] = EXTENSION_TOKEN
-        os.environ["CYBER_CHROME_COMMANDS_ENABLED"] = "0"
         os.environ["CYBER_CHROME_TASKS_ENABLED"] = "1"
 
         self.objective = "Inspect the configured repository and report its Git status."
@@ -87,7 +85,6 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
             task_runtime_factory=runtime_factory,
             task_checkpoint_root=self.checkpoint_root,
             ledger_path=self.ledger_path,
-            command_db_path=self.root / "commands.sqlite3",
         )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
