@@ -160,7 +160,14 @@ async function deliverToChatGPT(state, payload) {
 }
 async function pollModelRequest() {
   let state = await readState();
-  if (!state.active || !state.token || state.pendingModelRequest) return;
+  if (!state.active || !state.token) return;
+  if (state.pendingModelRequest) {
+    if (Number.isFinite(state.pendingModelRequest.expiresAt)
+        && Date.now() > state.pendingModelRequest.expiresAt) {
+      await stopSession("La solicitud del proveedor venció sin una respuesta correlacionada.");
+    }
+    return;
+  }
   let data;
   try {
     data = await backend("/api/model/poll", { task_id: state.taskId }, state.token);
@@ -485,6 +492,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       } catch (error) {
         state = await readState();
         if (state.active) {
+          const expiredProviderRequest = state.pendingModelRequest;
+          state.pendingModelRequest = null;
           state.planning = false;
           state.task = null;
           state.pendingApproval = null;
@@ -493,6 +502,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           state.executionId = null;
           state.status = "Ejecución bloqueada; CYBER no confirmó ninguna acción: " + error.message;
           await writeState(state);
+          if (expiredProviderRequest && Number.isInteger(state.tabId)) {
+            chrome.tabs.sendMessage(state.tabId, {
+              type: "CYBER_CANCEL_PROVIDER_REQUEST",
+              request_id: expiredProviderRequest.request_id
+            }).catch(() => {});
+          }
         }
         sendResponse({ ok: false, blocked: true, error: error.message });
       }
