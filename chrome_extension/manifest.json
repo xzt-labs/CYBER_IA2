@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CYBER para ChatGPT",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Proveedor ChatGPT Web conectado al planificador y orquestador local de CYBER_IA2.",
   "minimum_chrome_version": "116",
   "permissions": [
