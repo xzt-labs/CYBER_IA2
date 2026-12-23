@@ -118,7 +118,8 @@ def _executor_identity(executor, task):
 
 
 def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=None,
-             ledger: ExecutionLedger | None = None, max_steps: int | None = None) -> dict[str, Any]:
+             ledger: ExecutionLedger | None = None, max_steps: int | None = None,
+             cancel_event=None) -> dict[str, Any]:
     """Run pending steps sequentially, checkpointing before and after each call.
 
     Executor results must contain status=completed|blocked|failed. Optional keys:
@@ -134,6 +135,12 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
     current = _normalize_plan(copy.deepcopy(task))
     if current["status"] in {"completed", "failed", "cancelled"}:
         raise OrchestrationError("Una tarea terminal no se puede ejecutar de nuevo.")
+    if cancel_event is not None and cancel_event.is_set():
+        current = transition_task(current, "cancelled", reason="cancellation_requested")
+        _persist(current, checkpoint_root, ledger)
+        _record(ledger, current, status="cancelled", tool="task_orchestrator.run",
+                evidence={"event": "task_cancelled_before_execution"})
+        return current
     if current["status"] == "blocked":
         current = transition_task(current, "running", reason="resume_requested")
     elif current["status"] == "pending":
@@ -147,6 +154,13 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
 
     completed_this_run = 0
     while current["pending_steps"] and (max_steps is None or completed_this_run < max_steps):
+        if cancel_event is not None and cancel_event.is_set():
+            current = transition_task(current, "cancelled", reason="cancellation_requested")
+            _persist(current, checkpoint_root, ledger)
+            _record(ledger, current, status="cancelled", tool="task_orchestrator.run",
+                    evidence={"event": "task_cancelled_before_next_step",
+                              "completed_steps": current["completed_steps"]})
+            return current
         step_id = current["pending_steps"][0]
         index = next(i for i, item in enumerate(current["plan"]) if _step_id(item, i) == step_id)
         step = copy.deepcopy(current["plan"][index])
@@ -236,6 +250,29 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
             raise OrchestrationError(
                 "El ejecutor debe devolver un objeto con status completed, blocked o failed."
             )
+        if cancel_event is not None and cancel_event.is_set():
+            # The executor returned a definitive result. Preserve it, but never
+            # continue to another step or overwrite the requested cancellation.
+            results = copy.deepcopy(current["results"])
+            results[step_id] = copy.deepcopy(result)
+            changes = {"results": results, "inflight_step": None}
+            if result["status"] == "completed":
+                changes["completed_steps"] = current["completed_steps"] + [step_id]
+                changes["pending_steps"] = current["pending_steps"][1:]
+            elif result["status"] == "failed":
+                changes["failures"] = current["failures"] + [{
+                    "step_id": step_id,
+                    "error_type": result.get("error_type", "ExecutorFailure"),
+                    "message": str(result.get("error", "step_failed")),
+                }]
+            current = update_task(current, **changes)
+            current = transition_task(current, "cancelled", reason="cancellation_requested")
+            _persist(current, checkpoint_root, ledger)
+            _record(ledger, current, status="cancelled", tool="task_orchestrator.run",
+                    evidence={"event": "task_cancelled_after_step",
+                              "step_id": step_id, "executor_status": result["status"]})
+            return current
+
         result_provider = result.get("provider", provider)
         result_model = result.get("model", model)
         if result_provider != provider or result_model != model:
@@ -300,7 +337,8 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
 
 
 def resume_task(task_id: str, executor: StepExecutor, *, checkpoint_root=None,
-                ledger: ExecutionLedger | None = None, max_steps: int | None = None) -> dict[str, Any]:
+                ledger: ExecutionLedger | None = None, max_steps: int | None = None,
+                cancel_event=None) -> dict[str, Any]:
     """Restore a verified task checkpoint and continue its pending steps."""
     try:
         restored = load_task_checkpoint(task_id, root=checkpoint_root)
