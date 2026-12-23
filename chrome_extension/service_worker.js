@@ -67,11 +67,10 @@ async function startSession(message) {
     active: true, activated: false, pendingModelRequest: null,
     status: "Contrato creado; enviando estructura inicial a ChatGPT.",
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
-    token: message.token, pending: null, pendingApproval: null, result: null,
+    token: message.token, pendingApproval: null,
     task: null, executionId: null, plan: null, planSteps: [], planning: false,
     taskRuntimeConfigured: created.task_runtime_configured === true,
     tasksEnabled: created.tasks_enabled === true,
-    actionCount: 0, turnCount: 0,
     processedResponseIds: [], userInputs: [], generationCancelled: false
   };
   await writeState(state);
@@ -93,7 +92,7 @@ async function stopSession(reason = "Sesión detenida por el usuario.") {
   if (!state.active) return state;
   const next = {
     ...state, active: false, activated: false,
-    pending: null, pendingApproval: null, pendingModelRequest: null,
+    pendingApproval: null, pendingModelRequest: null,
     planning: false, status: reason
   };
   await chrome.alarms.clear("cyber-provider-poll");
