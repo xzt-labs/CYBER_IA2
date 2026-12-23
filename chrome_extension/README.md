@@ -126,6 +126,10 @@ El servidor escucha únicamente en `127.0.0.1:8765`. Las rutas de sesión, prove
 
 ## Seguridad y límites conocidos
 
+- ChatGPT Web recibe el sobre de planificación como un mensaje visible de usuario. Los campos `role=system` del sobre no se convierten en mensajes de sistema privilegiados de la plataforma. El adaptador no ofrece llamadas nativas a herramientas; la seguridad depende de la validación del plan, allowlists, aprobaciones y verificaciones del backend CYBER.
+- El planificador permite un único turno y el runtime experimental un único intento de ejecución por tarea. No hay reparación automática de un plan malformado ni reintentos del ejecutor en esta configuración; el fallo debe bloquear la tarea.
+- El endpoint local heredado `/api/run` todavía utiliza un ejecutor directo distinto del flujo Chrome con `TaskOrchestrator`. No debe confundirse con la ruta oficial de la extensión; esta duplicidad debe resolverse antes de considerar un producto unificado.
+- `/api/task/submit` espera sincrónicamente la planificación y ejecución. Todavía no existe una API de trabajo asíncrono con consulta de progreso/estado; esto limita la robustez para operaciones largas.
 - Los resultados de CYBER y el contenido de la conversación se tratan como datos no confiables.
 - El backend vuelve a validar cada orden; la validación del navegador no es suficiente por sí sola.
 - La sesión activa y las aprobaciones pendientes residen en memoria del backend; reiniciarlo invalida esas sesiones y aprobaciones. Los checkpoints se conservan para auditoría, pero la reanudación de una sesión Chrome después de reiniciar el backend todavía no está integrada. Un paso marcado como in-flight no se repite automáticamente.
