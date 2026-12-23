@@ -3,7 +3,8 @@
 Fecha: 2026-12-23  
 Rama auditada: `codex/repair-chrome-cyber-task-integration-2026-12-22`  
 Commit de referencia de las primeras correcciones: `acd45ed0c81cb0a26309d75c4c0232f442303781`  
-Seguimiento de correcciones de sesión: `68e3ab699bf5e75e221d49769bcbad5a6f14e6c5`
+Seguimiento de correcciones de sesión: `68e3ab699bf5e75e221d49769bcbad5a6f14e6c5`  
+Última corrección del transporte/deduplicación: `7df94f640471f58cc6bb8e28d896b3a61d5c0ee9`
 
 ## Alcance y criterio
 
@@ -15,7 +16,7 @@ Criterio: no considerar una tarea completada si no existe una cadena verificable
 
 | ID | Severidad | Hallazgo | Estado |
 |---|---|---|---|
-| F-01 | Crítica | La respuesta del navegador no estaba vinculada a un `request_id` concreto. Una respuesta antigua o ajena podía confundirse con la respuesta esperada. | Reparado: el proveedor recibe un marcador correlacionado; el content script exige que la respuesta aparezca después del mensaje que contiene ese marcador y el service worker exige el mismo `request_id`. |
+| F-01 | Crítica | La respuesta del navegador no estaba vinculada a un `request_id` concreto. Una respuesta antigua o ajena podía confundirse con la respuesta esperada. | Reparado: el proveedor recibe un marcador correlacionado; el content script exige que la respuesta aparezca después del mensaje que contiene ese marcador y el service worker exige el mismo `request_id`; el identificador procesado se persiste antes de liberar al planificador para evitar que la escritura concurrente del resultado lo borre. |
 | F-02 | Crítica | No había un vencimiento operativo en la extensión para una solicitud que nunca recibía respuesta. El estado podía quedar pendiente indefinidamente. | Reparado: vencimiento local, cancelación de la correlación, detención segura y limpieza de credenciales. |
 | F-03 | Alta | El transporte dejaba solicitudes vencidas en `_requests` y potencialmente en la cola de la sesión. | Reparado: se elimina la solicitud y su entrada de cola al vencer; se amplió el test de timeout. |
 | F-04 | Alta | El sondeo dependía del intervalo de Chrome Alarms, con una latencia potencial cercana a 30 segundos antes de entregar una solicitud recién creada. | Reparado: sondeo corto mientras una tarea está planificando, con exclusión mutua; Chrome Alarms queda como respaldo. |
@@ -62,6 +63,7 @@ Criterio: no considerar una tarea completada si no existe una cadena verificable
 - Sintaxis JavaScript de `content_script.js`: OK.
 - Sintaxis JavaScript de `service_worker.js`: OK.
 - Sintaxis JavaScript de `tests/test_chrome_service_worker.js`: OK.
+- Ejecución de los 13 tests de integración del service worker en un harness V8 aislado con shims mínimos de las APIs Node usadas por el test: 13/13 pasaron. Es una comprobación adicional, no equivale a ejecutar el test bajo Node ni sustituye CI.
 - Parseo JSON de `chrome_extension/manifest.json`: OK.
 - Pruebas manuales de la función de alcance del objetivo Git para casos permitidos, negados, compuestos y fuera de alcance: OK.
 
