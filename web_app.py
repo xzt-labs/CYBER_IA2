@@ -439,8 +439,19 @@ def create_server(
                     if session.get("pending_approval") is not None:
                         self._send_json(409, {"error": "Resolve the pending task-step approval before submitting another instruction."})
                         return
-                    if session.get("current_task_status") not in {None, "completed", "failed", "cancelled"}:
-                        self._send_json(409, {"error": "The current task is not in a terminal state."})
+                    current_status = session.get("current_task_status")
+                    read_only_session = all(
+                        capability.get("effect") == "read_only"
+                        for capability in session["contract"].get("capabilities", [])
+                        if isinstance(capability, dict)
+                    ) and bool(session["contract"].get("capabilities"))
+                    blocked_read_only_can_replan = (
+                        current_status == "blocked"
+                        and session.get("pending_approval") is None
+                        and read_only_session
+                    )
+                    if current_status not in {None, "completed", "failed", "cancelled"} and not blocked_read_only_can_replan:
+                        self._send_json(409, {"error": "The current task is not in a terminal state or requires an unresolved approval."})
                         return
                     if len(session.get("executions", {})) >= MAX_TASKS_PER_SESSION:
                         self._send_json(429, {"error": "The session task budget is exhausted."})
