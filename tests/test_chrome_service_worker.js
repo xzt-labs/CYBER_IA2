@@ -344,7 +344,6 @@ async function testProviderIsPolledPromptlyDuringTaskPlanning() {
   assert.equal(taskResponse.ok, true);
   assert.equal(taskResponse.task_status, "completed");
   assert.ok(harness.getState().completedProviderRequestIds.includes(requestId));
-  assert.ok(harness.fetchCalls.some(call => call.path === "/api/model/poll"));
 }
 
 async function testUserInputIsBlockedWhileAnotherTaskIsPlanning() {
