@@ -1,6 +1,7 @@
 import copy
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -105,10 +106,10 @@ class WeakEvidenceVerifier(FakeEvidenceVerifier):
 
 class ChromeTaskServiceTests(unittest.TestCase):
     def make_service(self, root, *, mode="supervised", plan=None, max_total_tool_calls=12,
-                     verifier="default"):
+                     verifier="default", executor=None):
         objective = "Inspect the configured repository and report its Git status."
         gateway = FakePlannerGateway(plan or sample_plan(objective))
-        executor = FakeExecutor()
+        executor = executor or FakeExecutor()
         evidence_verifier = FakeEvidenceVerifier() if verifier == "default" else verifier
         service = ChromeTaskService(
             session_task_id="chrome-session-001",
@@ -177,6 +178,82 @@ class ChromeTaskServiceTests(unittest.TestCase):
             next_task = service.submit("chrome-session-001.input-next", objective)
             self.assertEqual(next_task["task"]["status"], "blocked")
             self.assertIsNotNone(next_task["pending_approval"])
+
+    def test_session_cancellation_revokes_pending_approval_and_cancels_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service, executor, _, _, objective = self.make_service(directory)
+            execution_id = "chrome-session-001.input-stop-pending"
+            submitted = service.submit(execution_id, objective)
+            self.assertEqual(submitted["task"]["status"], "blocked")
+            self.assertIsNotNone(submitted["pending_approval"])
+
+            cancelled = service.cancel(execution_id)
+            self.assertEqual(cancelled["status"], "cancelled")
+            self.assertIsNone(service.approvals.pending_for_task(execution_id))
+            self.assertEqual(executor.calls, 0)
+
+            from task_contract import load_task_checkpoint
+            saved = load_task_checkpoint(execution_id, root=directory)["task"]
+            self.assertEqual(saved["status"], "cancelled")
+
+    def test_session_cancellation_during_executor_preserves_result_without_next_step(self):
+        with tempfile.TemporaryDirectory() as directory:
+            entered = threading.Event()
+            release = threading.Event()
+            class BlockingExecutor:
+                provider = "blocking-executor"
+                model = "blocking-model"
+                def __init__(self):
+                    self.calls = 0
+                def execute(self, task, step):
+                    self.calls += 1
+                    entered.set()
+                    if not release.wait(2):
+                        raise RuntimeError("test executor release timed out")
+                    return {
+                        "status": "completed",
+                        "output": "executor returned before cancellation was committed",
+                        "claims": [{
+                            "id": "git-status-observed",
+                            "statement": "The result was observed.",
+                            "evidence": [],
+                        }],
+                    }
+
+            executor = BlockingExecutor()
+            service, _, _, _, objective = self.make_service(
+                directory, mode="autonomous", executor=executor,
+            )
+            execution_id = "chrome-session-001.input-stop-running"
+            submitted = {}
+            submitter = threading.Thread(target=lambda: submitted.setdefault(
+                "result", service.submit(execution_id, objective)
+            ))
+            submitter.start()
+            self.assertTrue(entered.wait(1))
+
+            cancelled = {}
+            stopper = threading.Thread(target=lambda: cancelled.setdefault(
+                "task", service.cancel(execution_id)
+            ))
+            stopper.start()
+            deadline = __import__("time").monotonic() + 1
+            while not service._cancellation_event(execution_id).is_set() and __import__("time").monotonic() < deadline:
+                __import__("time").sleep(0.005)
+            self.assertTrue(service._cancellation_event(execution_id).is_set())
+            release.set()
+            submitter.join(2)
+            stopper.join(2)
+            self.assertFalse(submitter.is_alive())
+            self.assertFalse(stopper.is_alive())
+
+            result = submitted["result"]["task"]
+            self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(result["completed_steps"], ["inspect_git"])
+            self.assertEqual(result["results"]["inspect_git"]["output"],
+                             "executor returned before cancellation was committed")
+            self.assertEqual(executor.calls, 1)
+            self.assertEqual(cancelled["task"]["status"], "cancelled")
 
     def test_autonomous_mode_executes_without_human_step_approval_but_keeps_verification(self):
         with tempfile.TemporaryDirectory() as directory:
