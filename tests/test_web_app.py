@@ -462,209 +462,23 @@ class ChromeBridgeWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 409)
 
-    def test_chatgpt_web_provider_generates_validated_plan_without_execution(self):
-        session_status, session_body = self.start_extension_session("autonomous", "task-model-plan")
-        self.assertEqual(session_status, 200, session_body.decode())
-        objective = "Inspect a local source file and report its structure"
-        plan = {
-            "schema": "cyber-ia2-plan-v1",
-            "schema_version": 1,
-            "plan_id": "chatgpt-web-plan-001",
-            "objective": objective,
-            "assumptions": [],
-            "knowledge_assessment": {"available_skills": ["IMPLEMENTATION"], "gaps": []},
-            "research": {"required": False, "questions": []},
-            "subtasks": [{
-                "id": "inspect",
-                "objective": "Inspect the source file",
-                "description": "Describe the file structure without changing it.",
-                "depends_on": [],
-                "skill_ids": ["IMPLEMENTATION"],
-                "agent_role": "read_only_inspector",
-                "required_capabilities": [],
-                "allowed_tools": [],
-                "expected_evidence": ["A structured description of the source file."],
-                "acceptance": {"checks": [
-                    {"path": "status", "operator": "equals", "value": "completed"},
-                    {"path": "output", "operator": "non_empty"},
-                ]},
-                "budget": {
-                    "max_attempts": 1,
-                    "max_model_turns": 1,
-                    "max_tool_calls": 0,
-                    "time_limit_seconds": 30,
-                },
-                "stop_conditions": ["The requested source is unavailable."],
-            }],
-        }
-        self.register_session_input("task-model-plan", "input-plan-001", objective)
-        request_result = {}
-        finished = threading.Event()
-        headers = {
-            "Origin": "chrome-extension://test-extension-id",
-            "Content-Type": "text/plain",
-        }
-        payload = {
-            "task_id": "task-model-plan",
-            "input_id": "input-plan-001",
-            "objective": objective,
-            "extension_id": "test-extension-id",
-            "token": "local-test-token",
-        }
-
-        def invoke_planner():
-            try:
-                request_result["http"] = self.request(
-                    "POST", "/api/model/plan", body=json.dumps(payload), headers=headers,
-                )
-            except Exception as error:
-                request_result["error"] = error
-            finally:
-                finished.set()
-
-        worker = threading.Thread(target=invoke_planner, daemon=True)
-        worker.start()
-        deadline = time.monotonic() + 3
-        provider_request = None
-        while time.monotonic() < deadline and provider_request is None:
-            status, body = self.request(
-                "POST", "/api/model/poll",
-                body=json.dumps({
-                    "task_id": "task-model-plan",
-                    "extension_id": "test-extension-id",
-                    "token": "local-test-token",
-                }),
-                headers=headers,
-            )
-            self.assertEqual(status, 200, body.decode())
-            provider_request = json.loads(body)["request"]
-            if provider_request is None:
-                time.sleep(0.01)
-        self.assertIsNotNone(provider_request, "TaskPlanner did not enqueue a provider request.")
-        self.assertEqual(provider_request["envelope"]["protocol"], "CYBER_MODEL_EXCHANGE_V1")
-        self.assertIn("planning-only", provider_request["envelope"]["messages"][0]["content"].lower()
-                      + provider_request["envelope"]["messages"][1]["content"].lower())
-        status, body = self.request(
-            "POST", "/api/model/respond",
-            body=json.dumps({
-                "task_id": "task-model-plan",
-                "request_id": provider_request["request_id"],
-                "response": {"protocol": "CYBER_MODEL_RESPONSE_V1", "content": json.dumps(plan)},
-                "extension_id": "test-extension-id",
-                "token": "local-test-token",
-            }),
-            headers=headers,
-        )
-        self.assertEqual(status, 200, body.decode())
-        self.assertTrue(finished.wait(3), "Planner HTTP request did not finish.")
-        worker.join(timeout=1)
-        self.assertNotIn("error", request_result)
-        status, body = request_result["http"]
-        self.assertEqual(status, 200, body.decode())
-        result = json.loads(body)
-        self.assertTrue(result["planning_only"])
-        self.assertFalse(result["execution_started"])
-        self.assertEqual(result["plan"]["plan_id"], plan["plan_id"])
-        self.assertEqual(result["task_steps"][0]["allowed_tools"], [])
-        self.assertEqual(result["task_steps"][0]["budget"]["max_tool_calls"], 0)
-        self.assertEqual(self.server.chatgpt_web_transport.pending_count("task-model-plan"), 0)
-
-        # An identical input retry returns the stored plan and does not ask the provider again.
-        status, body = self.request(
-            "POST", "/api/model/plan", body=json.dumps(payload), headers=headers,
-        )
-        self.assertEqual(status, 200, body.decode())
-        self.assertTrue(json.loads(body)["duplicate"])
-
-    def test_chatgpt_web_planner_rejects_tool_requests_and_bad_auth(self):
-        self.start_extension_session("autonomous", "task-model-plan-block")
-        headers = {
-            "Origin": "chrome-extension://test-extension-id",
-            "Content-Type": "text/plain",
-        }
-        payload = {
-            "task_id": "task-model-plan-block",
-            "input_id": "input-plan-block",
-            "objective": "Inspect a source file",
-            "extension_id": "test-extension-id",
-            "token": "wrong-token",
-        }
+    def test_legacy_planning_only_endpoint_is_disabled(self):
+        self.start_extension_session("autonomous", "task-model-plan-disabled")
         status, _ = self.request(
-            "POST", "/api/model/plan", body=json.dumps(payload), headers=headers,
-        )
-        self.assertEqual(status, 403)
-
-        payload["token"] = "local-test-token"
-        self.register_session_input(
-            "task-model-plan-block", "input-plan-block", payload["objective"]
-        )
-        request_result = {}
-        finished = threading.Event()
-
-        def invoke_planner():
-            request_result["http"] = self.request(
-                "POST", "/api/model/plan", body=json.dumps(payload), headers=headers,
-            )
-            finished.set()
-
-        worker = threading.Thread(target=invoke_planner, daemon=True)
-        worker.start()
-        deadline = time.monotonic() + 3
-        provider_request = None
-        while time.monotonic() < deadline and provider_request is None:
-            status, body = self.request(
-                "POST", "/api/model/poll",
-                body=json.dumps({
-                    "task_id": "task-model-plan-block",
-                    "extension_id": "test-extension-id",
-                    "token": "local-test-token",
-                }),
-                headers=headers,
-            )
-            self.assertEqual(status, 200, body.decode())
-            provider_request = json.loads(body)["request"]
-            if provider_request is None:
-                time.sleep(0.01)
-        self.assertIsNotNone(provider_request)
-        invalid_plan = {
-            "schema": "cyber-ia2-plan-v1",
-            "schema_version": 1,
-            "plan_id": "chatgpt-web-plan-invalid",
-            "objective": payload["objective"],
-            "assumptions": [],
-            "knowledge_assessment": {"available_skills": ["IMPLEMENTATION"], "gaps": []},
-            "research": {"required": False, "questions": []},
-            "subtasks": [{
-                "id": "inspect", "objective": "Inspect", "description": "Inspect.",
-                "depends_on": [], "skill_ids": ["IMPLEMENTATION"],
-                "agent_role": "inspector", "required_capabilities": [],
-                "allowed_tools": ["shell.exec"], "expected_evidence": ["source"],
-                "acceptance": {"checks": [{"path": "output", "operator": "non_empty"}]},
-                "budget": {"max_attempts": 1, "max_model_turns": 1,
-                           "max_tool_calls": 0, "time_limit_seconds": 30},
-                "stop_conditions": ["Unavailable."],
-            }],
-        }
-        status, body = self.request(
-            "POST", "/api/model/respond",
+            "POST", "/api/model/plan",
             body=json.dumps({
-                "task_id": "task-model-plan-block",
-                "request_id": provider_request["request_id"],
-                "response": {"protocol": "CYBER_MODEL_RESPONSE_V1", "content": json.dumps(invalid_plan)},
+                "task_id": "task-model-plan-disabled",
+                "input_id": "legacy-input",
+                "objective": "Legacy planning endpoint",
                 "extension_id": "test-extension-id",
                 "token": "local-test-token",
             }),
-            headers=headers,
+            headers={
+                "Origin": "chrome-extension://test-extension-id",
+                "Content-Type": "text/plain",
+            },
         )
-        self.assertEqual(status, 200, body.decode())
-        self.assertTrue(finished.wait(3))
-        worker.join(timeout=1)
-        status, body = request_result["http"]
-        self.assertEqual(status, 422, body.decode())
-        result = json.loads(body)
-        self.assertTrue(result["blocked"])
-        self.assertTrue(result["planning_only"])
-        self.assertIn("unavailable", result["error"].lower())
+        self.assertEqual(status, 404)
 
     def test_model_transport_rejects_wrong_extension_origin(self):
         self.start_extension_session("autonomous", "task-model-origin")
