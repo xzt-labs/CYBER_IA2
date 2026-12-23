@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from chrome_task_runtime import build_chrome_task_service
+from task_contract import load_task_checkpoint
 from web_app import create_server
 
 
@@ -203,10 +204,8 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
             "approval_id": pending["approval_id"],
         })
         self.assertEqual(status, 403, disabled)
-        checkpoint = json.loads(
-            (self.checkpoint_root / f"{execution_id}.json").read_text(encoding="utf-8")
-        )
-        self.assertEqual(checkpoint["status"], "blocked")
+        checkpoint = load_task_checkpoint(execution_id, root=self.checkpoint_root)
+        self.assertEqual(checkpoint["task"]["status"], "blocked")
         os.environ["CYBER_CHROME_TASKS_ENABLED"] = "1"
 
         status, completed = self.request("/api/task/approve", {
