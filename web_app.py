@@ -66,7 +66,7 @@ def execute_objective(
     if not root.is_dir():
         raise ValueError("Workspace must be an existing directory.")
 
-    agent_id = "chrome-gpt-bridge"
+    agent_id = "chrome-gpt-provider-adapter"
     registry = ToolRegistry()
     register_workspace_tools(registry, root, {agent_id})
     runtime = ToolRuntime(registry, max_result_bytes=32_000)
@@ -121,7 +121,7 @@ def create_server(
     task_checkpoint_root: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     if host != "127.0.0.1":
-        raise ValueError("The Chrome bridge may bind only to 127.0.0.1.")
+        raise ValueError("The Chrome provider adapter may bind only to 127.0.0.1.")
     root = Path(workspace).resolve(strict=True)
     if not root.is_dir():
         raise ValueError("workspace must be an existing directory.")
@@ -859,7 +859,7 @@ def main() -> None:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nStopping CYBER GPT bridge.")
+        print("\nStopping CYBER local server.")
     finally:
         server.server_close()
 
