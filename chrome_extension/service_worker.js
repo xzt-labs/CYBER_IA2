@@ -453,7 +453,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           updated.planSteps = Array.isArray(result.task?.plan) ? result.task.plan : updated.planSteps;
           updated.status = "CYBER ejecutó el paso autorizado. Estado: " + (result.task_status || result.task?.status || "desconocido");
         } else {
-          updated.status = "Autorización rechazada. La tarea permanece bloqueada y no se ejecutará ese paso.";
+          updated.task = result.task || updated.task;
+          updated.planSteps = Array.isArray(result.task?.plan) ? result.task.plan : updated.planSteps;
+          updated.status = "Paso rechazado; la tarea quedó cancelada y no ejecutará más acciones.";
         }
         await writeState(updated);
         if (approved && !updated.pendingApproval
