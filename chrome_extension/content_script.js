@@ -1,13 +1,13 @@
 "use strict";
 
-if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
+if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
   const runtime = {
     active: false, taskId: null, conversationPath: null, observer: null,
     debounce: null, lastProcessedNode: null, lastProcessedUserNode: null,
-    cancelled: false, activated: false, bridgeSubmittedTexts: new Set(),
+    cancelled: false, activated: false, providerSubmittedTexts: new Set(),
     processedUserNodes: new WeakSet(), retryTimer: null, lastDiagnostic: ""
   };
-  globalThis.__CYBER_BRIDGE_RUNTIME__ = runtime;
+  globalThis.__CYBER_PROVIDER_RUNTIME__ = runtime;
 
   function assistantNodes() {
     const modern = Array.from(document.querySelectorAll(
@@ -124,9 +124,9 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
     if (typeof text !== "string" || !text.trim() || text.length > 40000) {
       throw new Error("Texto de sesión no válido.");
     }
-    runtime.bridgeSubmittedTexts.add(text.trim());
-    if (runtime.bridgeSubmittedTexts.size > 32) {
-      runtime.bridgeSubmittedTexts.delete(runtime.bridgeSubmittedTexts.values().next().value);
+    runtime.providerSubmittedTexts.add(text.trim());
+    if (runtime.providerSubmittedTexts.size > 32) {
+      runtime.providerSubmittedTexts.delete(runtime.providerSubmittedTexts.values().next().value);
     }
     setComposerText(text);
     for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -169,8 +169,8 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       if (!rawText) continue;
       unprocessedCount += 1;
       const normalized = rawText.trim();
-      if (runtime.bridgeSubmittedTexts.has(normalized)) {
-        runtime.bridgeSubmittedTexts.delete(normalized);
+      if (runtime.providerSubmittedTexts.has(normalized)) {
+        runtime.providerSubmittedTexts.delete(normalized);
         markUserNodeProcessed(node);
         continue;
       }
@@ -281,7 +281,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       });
       if (!response?.ok) throw new Error(response?.error || "CYBER no aceptó la instrucción.");
       if (composerNode() === composer) setComposerText("");
-      await reportDiagnostic("instruction_registered_for_planning_only");
+      await reportDiagnostic("instruction_submitted_to_cyber_task_runtime");
     } catch (error) {
       await reportDiagnostic("instruction_delivery_error", {
         error: String(error?.message || error).slice(0, 300)
@@ -373,7 +373,7 @@ if (!globalThis.__CYBER_BRIDGE_RUNTIME__) {
       runtime.lastProcessedNode = assistantNodes().at(-1) || null;
       runtime.lastProcessedUserNode = userNodes().at(-1) || null;
       for (const node of userNodes()) runtime.processedUserNodes.add(node);
-      runtime.bridgeSubmittedTexts.clear();
+      runtime.providerSubmittedTexts.clear();
       startObserver();
       reportDiagnostic("listener_started", {
         detectionModuleLoaded: Boolean(globalThis.CYBER_INPUT_DETECTION),
