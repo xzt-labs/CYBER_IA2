@@ -97,18 +97,18 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_plan_validator.py' -v
       - name: Model-backed task planner tests
         run: python -m unittest discover -s tests -p 'test_task_planner.py' -v
-      - name: Chrome task orchestration and approval tests
+      - name: Chrome task orchestration, evidence and provider end-to-end tests
         run: |
           set -o pipefail
-          python -m unittest discover -s tests -p 'test_chrome_task_service.py' -v 2>&1 | tee chrome_task_service_tests.log
-      - name: Chrome provider to CYBER core end-to-end test
-        run: python -m unittest discover -s tests -p 'test_chrome_task_e2e.py' -v
+          python -m unittest discover -s tests -p 'test_chrome_task_service.py' -v 2>&1 | tee chrome_task_tests.log
+          python -m unittest discover -s tests -p 'test_chrome_task_runtime.py' -v 2>&1 | tee -a chrome_task_tests.log
+          python -m unittest discover -s tests -p 'test_chrome_task_e2e.py' -v 2>&1 | tee -a chrome_task_tests.log
       - name: Upload Chrome task test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: chrome-task-test-diagnostics
-          path: chrome_task_service_tests.log
+          path: chrome_task_tests.log
           if-no-files-found: ignore
       - name: Plan execution guard tests
         run: python -m unittest discover -s tests -p 'test_plan_execution_guards.py' -v
