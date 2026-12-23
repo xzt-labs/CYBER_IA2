@@ -77,6 +77,15 @@ class ChromeGitStatusRuntimeTests(unittest.TestCase):
         self.assertEqual(result["reason"], "unsupported_objective_for_git_status_runtime")
         self.assertNotIn("claims", result)
 
+    def test_executor_does_not_execute_explanatory_git_status_questions(self):
+        task = {
+            "task_id": "chrome-runtime-test-004",
+            "objective": "Explain what git status does",
+        }
+        result = self.executor.execute(task, self.step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unsupported_objective_for_git_status_runtime")
+
     def test_executor_does_not_run_negated_git_status_objectives(self):
         task = {
             "task_id": "chrome-runtime-test-003",
