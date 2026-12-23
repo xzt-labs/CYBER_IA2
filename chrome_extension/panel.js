@@ -37,9 +37,8 @@ function updateState(state) {
   activation.textContent = state?.activated
     ? "Activación: confirmada por el backend. " + runtimeStatus
     : (active ? "Activación: pendiente de NEXUS-7 ACTIVAR CYBER. " + runtimeStatus : "Activación: sesión inactiva.");
-  if (state?.lastAssistantResponse) {
-    assistantResponse.textContent = state.lastAssistantResponse.text;
-  }
+  assistantResponse.textContent = state?.lastAssistantResponse?.text
+    || "Todavía no hay una respuesta de ChatGPT.";
   if (diagnostics) {
     diagnostics.textContent = Array.isArray(state?.inputDiagnostics) && state.inputDiagnostics.length
       ? state.inputDiagnostics.map(item => JSON.stringify(item)).join("\n")
