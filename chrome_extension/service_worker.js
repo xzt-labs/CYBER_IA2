@@ -381,7 +381,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ? "Tarea planificada. CYBER espera autorización humana para ejecutar el paso."
           : "CYBER devolvió el estado de ejecución: " + (executed.task_status || executed.task.status);
         await writeState(state);
-        if (!state.pendingApproval && ["completed", "failed", "cancelled"].includes(executed.task.status)) {
+        if (!state.pendingApproval && ["completed", "failed", "cancelled", "blocked"].includes(executed.task.status)) {
           try {
             await deliverToChatGPT(state, {
               protocol: "CYBER_TASK_RESULT_V1",
@@ -459,7 +459,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         await writeState(updated);
         if (approved && !updated.pendingApproval
-            && ["completed", "failed", "cancelled"].includes(result.task?.status)) {
+            && ["completed", "failed", "cancelled", "blocked"].includes(result.task?.status)) {
           try {
             await deliverToChatGPT(updated, {
               protocol: "CYBER_TASK_RESULT_V1",
