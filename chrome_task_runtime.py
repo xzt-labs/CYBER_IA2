@@ -39,29 +39,62 @@ def _supports_git_status_objective(objective: Any) -> bool:
     if not isinstance(objective, str) or not objective.strip():
         return False
     normalized = unicodedata.normalize("NFKD", objective).encode("ascii", "ignore").decode().casefold()
-    negative_intent = (
-        "no necesito", "no quiero", "no hace falta", "no revises", "no compruebes",
-        "no verifiques", "no inspecciones", "no ejecutes", "no hagas",
-        "do not check", "do not inspect", "do not run", "do not execute",
-        "don't check", "don't inspect", "don't run", "don't execute",
-        "never check", "never inspect", "avoid checking", "avoid inspecting",
-    )
-    if any(marker in normalized for marker in negative_intent):
-        return False
-    explanatory_intent = (
-        "explain", "what is", "what does", "how to", "how does",
-        "meaning of", "define", "explica", "que es", "como funciona",
-        "como usar", "para que sirve",
-    )
-    if any(marker in normalized for marker in explanatory_intent):
-        return False
     supported_markers = (
         "git status", "git.status", "estado git", "estado del repositorio",
         "estado del repo", "estado del workspace", "working tree status",
         "repository status", "repo status", "uncommitted changes",
         "cambios sin commit", "cambios pendientes",
     )
-    return any(marker in normalized for marker in supported_markers)
+    if not any(marker in normalized for marker in supported_markers):
+        return False
+
+    # A supported read-only phrase must not mask a second, unsupported action.
+    # Allow explicit prohibitions such as "check status without modifying files".
+    side_effect = (
+        r"\b(?:modify|modifies|modifying|modified|edit|edits|editing|edited|"
+        r"write|writes|writing|wrote|delete|deletes|deleting|deleted|"
+        r"remove|removes|removing|removed|create|creates|creating|created|"
+        r"commit|commits|committing|committed|push|pushes|pushing|pushed|"
+        r"pull|pulls|pulling|install|installs|installing|installed|"
+        r"upload|uploads|uploading|download|downloads|downloading|"
+        r"update|updates|updating|updated|rename|renames|renaming|"
+        r"move|moves|moving|send|sends|sending|connect|connects|connecting|"
+        r"modificar|modifica|modifiques|modificando|editar|edita|editar|"
+        r"escribir|escribe|borrar|eliminar|elimina|crear|crea|"
+        r"instalar|instala|subir|descargar|actualizar|renombrar|mover)\b"
+    )
+    negation = re.compile(
+        r"(?:\bno\b|\bsin\b|\bnunca\b|\bnot\b|\bdon't\b|\bdont\b)"
+        r"(?:\s+[a-z]+){0,2}\s*$"
+    )
+    for match in re.finditer(side_effect, normalized):
+        if not negation.search(normalized[max(0, match.start() - 48):match.start()]):
+            return False
+
+    unsupported_capabilities = (
+        "git diff", "git log", "git show", "workspace.read_text",
+        "workspace.search_text", "workspace.list_files", "read file",
+        "read the file", "open file", "search files", "search the workspace",
+        "leer archivo", "leer el archivo", "abrir archivo", "buscar archivos",
+        "listar archivos", "revisar codigo", "inspeccionar archivos",
+    )
+    if any(marker in normalized for marker in unsupported_capabilities):
+        return False
+
+    explanatory_only = (
+        "what is", "what does", "how to", "how does", "meaning of", "define",
+        "que es", "como funciona", "como usar", "para que sirve",
+    )
+    inspection_intent = (
+        "check", "inspect", "review", "show", "report", "verify", "list",
+        "comprobar", "revisar", "inspeccionar", "mostrar", "informar",
+        "verificar", "listar",
+    )
+    if any(marker in normalized for marker in explanatory_only) and not any(
+        marker in normalized for marker in inspection_intent
+    ):
+        return False
+    return True
 
 
 def _run_git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -107,6 +140,13 @@ class GitStatusStepExecutor:
         if step.get("allowed_tools") != ["git.status"]:
             return {
                 "status": "blocked", "reason": "git_status_executor_allowlist_mismatch",
+                "evidence_refs": [],
+            }
+        step_objective = step.get("objective", step.get("description"))
+        if not _supports_git_status_objective(step_objective):
+            return {
+                "status": "blocked",
+                "reason": "unsupported_step_objective_for_git_status_runtime",
                 "evidence_refs": [],
             }
         try:
