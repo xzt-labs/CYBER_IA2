@@ -55,6 +55,8 @@ function updateState(state) {
     }, null, 2);
   } else if (state?.result) {
     result.textContent = JSON.stringify(state.result, null, 2);
+  } else {
+    result.textContent = "Todavía no hay resultados de una tarea CYBER.";
   }
   if (plan && state?.plan) {
     plan.textContent = JSON.stringify({
