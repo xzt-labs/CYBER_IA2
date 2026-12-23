@@ -128,7 +128,8 @@ async function startSession(message) {
           delete failedState.token;
           await writeState(failedState);
         }
-        if (!latest.active && Number.isInteger(tabId)) {
+        const finalState = await readState();
+        if (!finalState.active && finalState.taskId === taskId && Number.isInteger(tabId)) {
           chrome.tabs.sendMessage(tabId, { type: "CYBER_STOP_LISTENING" }).catch(() => {});
         }
       }
@@ -145,6 +146,12 @@ async function startSession(message) {
 async function stopSession(reason = "Sesión detenida por el usuario.") {
   if (startingSession) {
     cancelStartingSession = true;
+    const startingState = await readState();
+    if (startingState.active && Number.isInteger(startingState.tabId)) {
+      chrome.tabs.sendMessage(startingState.tabId, {
+        type: "CYBER_STOP_LISTENING"
+      }).catch(() => {});
+    }
     const pendingStart = startingSessionPromise;
     if (pendingStart) await pendingStart;
   }
