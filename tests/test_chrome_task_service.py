@@ -193,7 +193,7 @@ class ChromeTaskServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ChromeTaskServiceError):
                 self.make_service(directory, verifier=None)
-            with self.assertRaisesRegex(ChromeTaskServiceError, "two independent sources"):
+            with self.assertRaisesRegex(ChromeTaskServiceError, "two independently authenticated evidence groups"):
                 self.make_service(directory, verifier=WeakEvidenceVerifier())
 
     def test_plan_cannot_exceed_session_tool_call_budget(self):
