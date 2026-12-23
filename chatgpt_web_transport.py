@@ -122,7 +122,9 @@ class ChatGPTWebTransport:
         with self._condition:
             if task_id in self._cancelled_tasks:
                 return None
-            queue = self._queues[task_id]
+            queue = self._queues.get(task_id)
+            if queue is None:
+                return None
             while queue:
                 request_id = queue.popleft()
                 item = self._requests.get(request_id)
