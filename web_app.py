@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import hashlib
 import json
 import os
@@ -27,6 +28,7 @@ from chrome_gpt_session import (
 )
 from chatgpt_web_transport import ChatGPTWebTransport, ChatGPTWebTransportError
 from task_planner import TaskPlanner, TaskPlanningError
+from task_orchestrator import OrchestrationError
 from chrome_task_service import ChromeTaskService, ChromeTaskServiceError
 
 
@@ -1017,13 +1019,34 @@ def create_server(
     return server
 
 
+def _load_task_runtime_factory(spec: str | None):
+    if spec is None or not spec.strip():
+        return None
+    module_name, separator, attribute = spec.strip().partition(":")
+    if not separator or not module_name.strip() or not attribute.strip():
+        raise ValueError("CYBER_CHROME_TASK_RUNTIME_FACTORY must use module:callable syntax.")
+    module = importlib.import_module(module_name.strip())
+    factory = getattr(module, attribute.strip(), None)
+    if not callable(factory):
+        raise TypeError("Configured CYBER Chrome task runtime factory is not callable.")
+    return factory
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the local CYBER GPT bridge.")
+    parser = argparse.ArgumentParser(description="Run the local CYBER Chrome provider adapter.")
     parser.add_argument("--workspace", required=True, help="Existing workspace path exposed read-only.")
     args = parser.parse_args()
-    server = create_server(args.workspace)
-    print(f"CYBER GPT bridge listening at http://127.0.0.1:{server.server_port}")
-    print("Only loopback requests and read-only workspace/Git tools are enabled.")
+    task_runtime_factory = _load_task_runtime_factory(
+        os.environ.get("CYBER_CHROME_TASK_RUNTIME_FACTORY")
+    )
+    server = create_server(
+        args.workspace, task_runtime_factory=task_runtime_factory,
+    )
+    print(f"CYBER local server listening at http://127.0.0.1:{server.server_port}")
+    if task_runtime_factory is None:
+        print("Task execution is disabled: configure CYBER_CHROME_TASK_RUNTIME_FACTORY.")
+    else:
+        print("CYBER task runtime is configured; session policy and approval gates remain enforced.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
