@@ -4,6 +4,7 @@ importScripts("input_detection.js");
 
 const STATE_KEY = "cyberSession";
 const processingResponseIds = new Set();
+const processingUserInputTasks = new Set();
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -417,6 +418,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       sendResponse({ ok: true });
     } else if (message.type === "CYBER_USER_INPUT") {
+      if (typeof message.task_id !== "string") {
+        sendResponse({ ok: false, error: "Identificador de sesión no válido." });
+        return;
+      }
+      const lockedTaskId = message.task_id;
+      if (processingUserInputTasks.has(lockedTaskId)) {
+        sendResponse({ ok: false, busy: true, error: "CYBER ya está procesando otra instrucción." });
+        return;
+      }
+      processingUserInputTasks.add(lockedTaskId);
+      try {
       let state = await readState();
       if (!state.active || !state.activated || !contentSender(sender, state)
           || message.task_id !== state.taskId || typeof message.input_id !== "string"
@@ -441,13 +453,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       const normalizedInput = message.text.trim();
-      await backend("/api/session/input", {
-        task_id: state.taskId, input_id: message.input_id,
-        text: "CYBER: " + normalizedInput
-      }, state.token);
-      state.userInputs = [...inputs.slice(-23), {
-        id: message.input_id, text: normalizedInput, receivedAt: new Date().toISOString()
-      }];
       state.generationCancelled = false;
       state.plan = null;
       state.planSteps = [];
@@ -458,6 +463,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       state.status = "Instrucción recibida; CYBER está planificando y ejecutando mediante su orquestador.";
       await writeState(state);
       try {
+        await backend("/api/session/input", {
+          task_id: state.taskId, input_id: message.input_id,
+          text: "CYBER: " + normalizedInput
+        }, state.token);
+        state = await readState();
+        if (!state.active) {
+          sendResponse({ ok: false, error: "La sesión se detuvo antes de registrar la instrucción." });
+          return;
+        }
+        state.userInputs = [...inputs.slice(-23), {
+          id: message.input_id, text: normalizedInput, receivedAt: new Date().toISOString()
+        }];
+        await writeState(state);
         const executed = await backend("/api/task/submit", {
           task_id: state.taskId,
           input_id: message.input_id,
@@ -499,6 +517,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await writeState(state);
           }
         }
+        processingUserInputTasks.delete(lockedTaskId);
         await notifyContentTaskState(state);
         sendResponse({
           ok: true, execution_started: true,
@@ -526,8 +545,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }).catch(() => {});
           }
         }
+        processingUserInputTasks.delete(lockedTaskId);
         await notifyContentTaskState(state);
         sendResponse({ ok: false, blocked: true, error: error.message });
+      }
+      } finally {
+        processingUserInputTasks.delete(lockedTaskId);
       }
     } else if (message.type === "CYBER_APPROVE_TASK_STEP"
         || message.type === "CYBER_REJECT_TASK_STEP") {
