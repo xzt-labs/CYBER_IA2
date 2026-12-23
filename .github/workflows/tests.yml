@@ -97,7 +97,16 @@ jobs:
       - name: Model-backed task planner tests
         run: python -m unittest discover -s tests -p 'test_task_planner.py' -v
       - name: Chrome task orchestration and approval tests
-        run: python -m unittest discover -s tests -p 'test_chrome_task_service.py' -v
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -p 'test_chrome_task_service.py' -v 2>&1 | tee chrome_task_service_tests.log
+      - name: Upload Chrome task test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chrome-task-test-diagnostics
+          path: chrome_task_service_tests.log
+          if-no-files-found: ignore
       - name: Plan execution guard tests
         run: python -m unittest discover -s tests -p 'test_plan_execution_guards.py' -v
       - name: Independent evidence verifier tests
