@@ -38,7 +38,7 @@ Criterio: no considerar una tarea completada si no existe una cadena verificable
 | F-20 | Alta | `/api/task/submit` espera sincrónicamente la planificación y ejecución; no hay API de trabajo asíncrono con consulta de progreso. | Pendiente: evaluar un protocolo job/status/cancel para tareas largas. El timeout actual y el sondeo corto no sustituyen esa arquitectura. |
 | F-21 | Crítica | No existe todavía una prueba real de Chrome con la extensión cargada y ChatGPT Web. Los harness HTTP/Node no prueban el DOM real, los selectores ni el ciclo visual de envío. | Pendiente: prueba caliente controlada después de pasar la suite fría. |
 | F-22 | Bloqueante | GitHub Actions falla antes de ejecutar los pasos: `runner_id=0`, `runner_name=""`, `steps=[]`, sin logs disponibles. | Bloqueado fuera del código: revisar disponibilidad/permisos/billing de Actions o runners del repositorio. No se puede atribuir el fallo a los tests ni afirmar que pasaron. |
-| F-23 | Crítica | La rama está muy divergente de las bases de integración: respecto a `main`, 1114 commits adelante, 5 detrás y 212 archivos en la comparación; respecto a la rama provider, 166 commits adelante y 24 archivos cambiados; respecto a `audit-fix`, 229 adelante, 12 detrás y 27 archivos cambiados. | Pendiente: reconciliar la base y limpiar/squash del historial antes de cualquier PR. No fusionar directamente con `main` ni con `audit-fix`. |
+| F-23 | Crítica | La rama está muy divergente de las bases de integración: en la comparación del commit `8a0f501456bf6386f5390812046414f16b432fdf`: respecto a `main`, 1123 commits adelante, 5 detrás y 212 archivos; respecto a la rama provider, 175 commits adelante, 0 detrás y 24 archivos; respecto a `audit-fix`, 238 adelante, 12 detrás y 27 archivos. | Pendiente: reconciliar la base y limpiar/squash del historial antes de cualquier PR. No fusionar directamente con `main` ni con `audit-fix`. |
 
 ## Cambios aplicados en esta reparación
 
@@ -75,11 +75,11 @@ Criterio: no considerar una tarea completada si no existe una cadena verificable
 - La recuperación después de reiniciar backend.
 - La integración del endpoint heredado `/api/run`.
 
-Los workflows más recientes del commit `acd45ed0c81cb0a26309d75c4c0232f442303781` fueron:
-- `CYBER_IA2 tests`: run `51371057285`.
-- `CYBER_IA2 skill system`: run `51371057174`.
+Los workflows más recientes del commit `8a0f501456bf6386f5390812046414f16b432fdf` fueron:
+- `CYBER_IA2 tests`: run `51372944512`, job `158722325114`.
+- `CYBER_IA2 skill system`: run `51372944495`, job `158722325551`.
 
-Ambos fallaron antes de ejecutar pasos, con runner ID 0 y sin logs. No son resultados de tests de código.
+Ambos fallaron antes de ejecutar pasos: `runner_id=0`, `runner_name=""`, `steps=[]` y sin logs. No son resultados de tests de código.
 
 ## Orden obligatorio para continuar
 
