@@ -231,6 +231,8 @@ async function testPanelRejectionCallsCoreAndLeavesTaskBlocked() {
       body: {
         rejected: true,
         execution_id: "chrome-execution-test",
+        task_status: "cancelled",
+        task: { status: "cancelled", results: {} },
         rejected_approval: { approval_id: "c".repeat(32) },
       },
     };
@@ -244,8 +246,9 @@ async function testPanelRejectionCallsCoreAndLeavesTaskBlocked() {
   assert.equal(response.ok, true);
   assert.equal(response.approved, false);
   assert.equal(response.state.pendingApproval, null);
-  assert.match(response.state.status, /rechazada/i);
-  assert.equal(harness.getState().task.status, "blocked");
+  assert.match(response.state.status, /cancelada/i);
+  assert.equal(response.state.task.status, "cancelled");
+  assert.equal(harness.getState().task.status, "cancelled");
 }
 
 async function testApprovalMessageFromChatGPTTabIsRejected() {
