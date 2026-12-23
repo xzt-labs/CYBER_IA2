@@ -110,10 +110,12 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
             "CYBER_CHROME_EXTENSION_ID": os.environ.get("CYBER_CHROME_EXTENSION_ID"),
             "CYBER_CHROME_EXTENSION_TOKEN": os.environ.get("CYBER_CHROME_EXTENSION_TOKEN"),
             "CYBER_CHROME_COMMANDS_ENABLED": os.environ.get("CYBER_CHROME_COMMANDS_ENABLED"),
+            "CYBER_CHROME_TASKS_ENABLED": os.environ.get("CYBER_CHROME_TASKS_ENABLED"),
         }
         os.environ["CYBER_CHROME_EXTENSION_ID"] = EXTENSION_ID
         os.environ["CYBER_CHROME_EXTENSION_TOKEN"] = EXTENSION_TOKEN
         os.environ["CYBER_CHROME_COMMANDS_ENABLED"] = "0"
+        os.environ["CYBER_CHROME_TASKS_ENABLED"] = "1"
 
         self.agent_id = "git_inspector"
         self.registry = ToolRegistry()
