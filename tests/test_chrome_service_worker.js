@@ -260,6 +260,90 @@ async function testPanelRejectionCallsCoreAndLeavesTaskBlocked() {
   assert.equal(harness.getState().task.status, "cancelled");
 }
 
+async function testProviderIsPolledPromptlyDuringTaskPlanning() {
+  const requestId = "c".repeat(32);
+  let resolveProviderResponse;
+  const providerResponseReceived = new Promise(resolve => { resolveProviderResponse = resolve; });
+  const harness = makeHarness({
+    active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
+    token: TOKEN, mode: "autonomous", userInputs: [],
+    pendingModelRequest: null, pendingApproval: null,
+    planning: false, task: null, completedProviderRequestIds: [],
+  }, async pathname => {
+    if (pathname === "/api/session/input") {
+      return { status: 200, body: { accepted: true } };
+    }
+    if (pathname === "/api/task/submit") {
+      await providerResponseReceived;
+      return {
+        status: 200,
+        body: {
+          execution_started: true,
+          execution_id: "chrome-execution-provider-poll",
+          task_status: "completed",
+          plan: { plan_id: "plan-provider-poll" },
+          task: { status: "completed", objective: "Inspect Git status", plan: [], results: [] },
+          pending_approval: null,
+        },
+      };
+    }
+    if (pathname === "/api/model/poll") {
+      return {
+        status: 200,
+        body: {
+          request: {
+            protocol: "CYBER_MODEL_REQUEST_V1",
+            task_id: TASK_ID,
+            request_id: requestId,
+            envelope: {
+              protocol: "CYBER_MODEL_EXCHANGE_V1",
+              messages: [{ role: "system", content: "Return a valid plan." }],
+            },
+          },
+        },
+      };
+    }
+    if (pathname === "/api/model/respond") {
+      resolveProviderResponse();
+      return { status: 200, body: { accepted: true } };
+    }
+    throw new Error("unexpected backend path " + pathname);
+  });
+
+  const inputPromise = harness.send({
+    type: "CYBER_USER_INPUT", task_id: TASK_ID,
+    input_id: "input-provider-poll", text: "inspect the current Git status",
+  }, contentSender);
+
+  const deadline = Date.now() + 5000;
+  let providerMessage = null;
+  while (Date.now() < deadline) {
+    providerMessage = harness.tabMessages.find(item =>
+      item.message.type === "CYBER_RETURN_RESULT"
+      && item.message.providerRequestId === requestId
+    );
+    if (providerMessage) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.ok(providerMessage, "provider request should be delivered without waiting for the 30-second alarm");
+  assert.ok(providerMessage.message.text.includes("CYBER_PROVIDER_REQUEST_ID:" + requestId));
+
+  const accepted = await harness.send({
+    type: "CYBER_ASSISTANT_RESPONSE",
+    task_id: TASK_ID,
+    response_id: "response-provider-poll",
+    request_id: requestId,
+    text: "{\"plan\":\"valid\"}",
+  }, contentSender);
+  assert.equal(accepted.ok, true);
+
+  const taskResponse = await inputPromise;
+  assert.equal(taskResponse.ok, true);
+  assert.equal(taskResponse.task_status, "completed");
+  assert.ok(harness.getState().completedProviderRequestIds.includes(requestId));
+  assert.ok(harness.fetchCalls.some(call => call.path === "/api/model/poll"));
+}
+
 async function testUserInputIsBlockedWhileAnotherTaskIsPlanning() {
   const harness = makeHarness({
     active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
@@ -436,10 +520,11 @@ async function testStopSessionClearsStoredToken() {
   await testPanelRejectionCallsCoreAndLeavesTaskBlocked();
   await testProviderResponseRequiresExactRequestCorrelation();
   await testExpiredProviderRequestStopsSessionAndClearsPendingState();
+  await testProviderIsPolledPromptlyDuringTaskPlanning();
   await testUserInputIsBlockedWhileAnotherTaskIsPlanning();
   await testConcurrentUserInputsAreSerialized();
   await testApprovalMessageFromChatGPTTabIsRejected();
-  process.stdout.write("10 Chrome service-worker integration tests passed.\n");
+  process.stdout.write("11 Chrome service-worker integration tests passed.\n");
 })().catch(error => {
   process.stderr.write((error && error.stack) || String(error));
   process.exitCode = 1;
