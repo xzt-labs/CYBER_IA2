@@ -126,6 +126,8 @@ class ChatGPTWebTransportTests(unittest.TestCase):
         self.assertTrue(finished.wait(1))
         self.assertIsInstance(result["error"], ChatGPTWebTransportError)
         self.assertIsNone(transport.poll("task-a"))
+        self.assertEqual(transport._requests, {})
+        self.assertNotIn("task-a", transport._queues)
 
     def test_invalid_response_shape_is_rejected(self):
         transport = ChatGPTWebTransport()
