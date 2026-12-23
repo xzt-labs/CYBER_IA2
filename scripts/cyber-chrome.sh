@@ -81,7 +81,14 @@ setup() {
     printf 'CYBER_CHROME_EXTENSION_TOKEN=%q\n' "$token"
   } > "$CONFIG"
   chmod 600 "$CONFIG"
-  install_desktop_entry
+  case "$ROOT" in
+    /tmp/*)
+      info "El worktree está en /tmp; se omite el acceso directo porque esa ruta puede desaparecer al reiniciar."
+      ;;
+    *)
+      install_desktop_entry
+      ;;
+  esac
 
   printf '\n'
   info "Configuración guardada con permisos 600."
