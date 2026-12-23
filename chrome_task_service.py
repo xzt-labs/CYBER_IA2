@@ -1,0 +1,332 @@
+"""Chrome provider adapter into CYBER's existing task orchestration path.
+
+ChatGPT Web is used only as the planner gateway. Execution is delegated to
+configured CYBER role executors, supervised by the existing verifier, and
+persisted by TaskOrchestrator. This module does not create a parallel runner.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import threading
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from agent_router import RoleBasedStepExecutor
+from execution_ledger import ExecutionLedger
+from task_contract import TASK_ID, create_task, load_task_checkpoint
+from task_orchestrator import OrchestrationError, resume_task, run_task
+from task_planner import TaskPlanner, TaskPlanningError
+from task_supervisor import SupervisedStepExecutor
+
+
+class ChromeTaskServiceError(RuntimeError):
+    """Invalid Chrome-to-CYBER runtime configuration or lifecycle request."""
+
+
+def _step_fingerprint(task: dict[str, Any], step: dict[str, Any]) -> str:
+    payload = {
+        "task_id": task["task_id"],
+        "objective": task["objective"],
+        "step": step,
+    }
+    try:
+        canonical = json.dumps(
+            payload, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError) as error:
+        raise ChromeTaskServiceError("Approval target is not finite JSON data.") from error
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class StepApprovalRegistry:
+    """One-use, in-memory approvals bound to an exact task step fingerprint."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pending: dict[str, dict[str, Any]] = {}
+        self._approved: dict[str, str] = {}
+
+    def request(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
+        fingerprint = _step_fingerprint(task, step)
+        with self._lock:
+            for pending in self._pending.values():
+                if pending["fingerprint"] == fingerprint:
+                    return copy.deepcopy(pending)
+            approval = {
+                "approval_id": uuid.uuid4().hex,
+                "task_id": task["task_id"],
+                "step_id": step["id"],
+                "fingerprint": fingerprint,
+                "agent_role": step.get("agent_role"),
+                "description": step.get("description", step.get("objective", "")),
+                "allowed_tools": list(step.get("allowed_tools", [])),
+            }
+            self._pending[approval["approval_id"]] = approval
+            return copy.deepcopy(approval)
+
+    def approve(self, approval_id: str, task_id: str) -> dict[str, Any]:
+        if not isinstance(approval_id, str) or not approval_id.strip():
+            raise ChromeTaskServiceError("approval_id is required.")
+        with self._lock:
+            pending = self._pending.get(approval_id)
+            if pending is None or pending["task_id"] != task_id:
+                raise ChromeTaskServiceError("Approval is unknown, expired, or bound to another task.")
+            self._approved[pending["fingerprint"]] = approval_id
+            del self._pending[approval_id]
+            return copy.deepcopy(pending)
+
+    def reject(self, approval_id: str, task_id: str) -> dict[str, Any]:
+        if not isinstance(approval_id, str) or not approval_id.strip():
+            raise ChromeTaskServiceError("approval_id is required.")
+        with self._lock:
+            pending = self._pending.get(approval_id)
+            if pending is None or pending["task_id"] != task_id:
+                raise ChromeTaskServiceError("Approval is unknown, expired, or bound to another task.")
+            del self._pending[approval_id]
+            return copy.deepcopy(pending)
+
+    def consume(self, task: dict[str, Any], step: dict[str, Any]) -> bool:
+        fingerprint = _step_fingerprint(task, step)
+        with self._lock:
+            return self._approved.pop(fingerprint, None) is not None
+
+    def pending_for_task(self, task_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            for pending in self._pending.values():
+                if pending["task_id"] == task_id:
+                    return copy.deepcopy(pending)
+        return None
+
+
+class _StepApprovalGate:
+    """Require human approval before supervised steps that invoke tools."""
+
+    def __init__(self, executor, *, mode: str, approvals: StepApprovalRegistry):
+        self.executor = executor
+        self.mode = mode
+        self.approvals = approvals
+        self.provider = getattr(executor, "provider", None)
+        self.model = getattr(executor, "model", None)
+
+    def _pending(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any] | None:
+        tools = step.get("allowed_tools", [])
+        if self.mode != "supervised" or not tools:
+            return None
+        if self.approvals.consume(task, step):
+            return None
+        return self.approvals.request(task, step)
+
+    def execute(self, task: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
+        pending = self._pending(task, step)
+        if pending is not None:
+            return {
+                "status": "blocked",
+                "reason": "human_approval_required",
+                "pending_approval": pending,
+                "evidence_refs": [],
+            }
+        return self.executor.execute(task, step)
+
+    def execute_with_attempt_callbacks(
+        self, task: dict[str, Any], step: dict[str, Any], *,
+        on_attempt_started, on_attempt_finished,
+    ) -> dict[str, Any]:
+        pending = self._pending(task, step)
+        if pending is not None:
+            return {
+                "status": "blocked",
+                "reason": "human_approval_required",
+                "pending_approval": pending,
+                "evidence_refs": [],
+            }
+        callback = getattr(self.executor, "execute_with_attempt_callbacks", None)
+        if callable(callback):
+            return callback(
+                task, step,
+                on_attempt_started=on_attempt_started,
+                on_attempt_finished=on_attempt_finished,
+            )
+        on_attempt_started(1, [])
+        result = self.executor.execute(task, step)
+        on_attempt_finished(
+            {"attempt": 1, "executor_status": result.get("status", "blocked"),
+             "comparison": {"status": "deferred", "checks": []},
+             "result": copy.deepcopy(result), "terminal_success": False},
+            [], None, "in_progress",
+        )
+        return result
+
+
+class ChromeTaskService:
+    """Plan through ChatGPT Web, then execute through CYBER's core components."""
+
+    def __init__(
+        self,
+        *,
+        session_task_id: str,
+        mode: str,
+        planner_gateway,
+        executors_by_role: Mapping[str, Any],
+        evidence_verifier,
+        available_tools,
+        allowed_tools_by_role: Mapping[str, Any],
+        checkpoint_root: str | Path,
+        ledger: ExecutionLedger | None = None,
+        approval_registry: StepApprovalRegistry | None = None,
+        max_subtasks: int = 12,
+        max_total_tool_calls: int = 12,
+        max_attempts: int = 3,
+        max_execution_model_turns: int = 4,
+        max_execution_seconds: int = 300,
+    ) -> None:
+        if not isinstance(session_task_id, str) or not TASK_ID.fullmatch(session_task_id):
+            raise ChromeTaskServiceError("session_task_id does not satisfy the CYBER task ID contract.")
+        if mode not in {"supervised", "autonomous"}:
+            raise ChromeTaskServiceError("Unsupported Chrome session mode.")
+        if not isinstance(evidence_verifier, object) or not callable(
+            getattr(evidence_verifier, "verify", None)
+        ):
+            raise ChromeTaskServiceError("A real evidence_verifier implementing verify(result) is required.")
+        minimum_sources = getattr(evidence_verifier, "min_independent_sources", None)
+        if (isinstance(minimum_sources, bool) or not isinstance(minimum_sources, int)
+                or minimum_sources < 2):
+            raise ChromeTaskServiceError("The evidence verifier must enforce at least two independent sources.")
+        if not isinstance(allowed_tools_by_role, Mapping):
+            raise ChromeTaskServiceError("allowed_tools_by_role must map configured roles to tool names.")
+        if not isinstance(executors_by_role, Mapping) or not executors_by_role:
+            raise ChromeTaskServiceError("At least one CYBER role executor must be configured.")
+        if set(allowed_tools_by_role) != set(executors_by_role):
+            raise ChromeTaskServiceError("Every executor role must have exactly one explicit tool allowlist.")
+        try:
+            tools = tuple(sorted(set(available_tools)))
+            role_tools = {
+                role: tuple(sorted(set(names)))
+                for role, names in allowed_tools_by_role.items()
+            }
+        except (TypeError, ValueError) as error:
+            raise ChromeTaskServiceError("Tool allowlists must contain valid names.") from error
+        if any(not isinstance(name, str) or not name.strip() for name in tools):
+            raise ChromeTaskServiceError("available_tools contains an invalid name.")
+        for role, names in role_tools.items():
+            if not isinstance(role, str) or not role.strip():
+                raise ChromeTaskServiceError("Executor roles must be non-empty strings.")
+            if any(not isinstance(name, str) or not name.strip() for name in names):
+                raise ChromeTaskServiceError(f"Tool allowlist for {role} contains an invalid name.")
+            if not set(names).issubset(set(tools)):
+                raise ChromeTaskServiceError(f"Role {role} exceeds the global session tool allowlist.")
+        if isinstance(max_total_tool_calls, bool) or not isinstance(max_total_tool_calls, int) or max_total_tool_calls < 0:
+            raise ChromeTaskServiceError("max_total_tool_calls must be a non-negative integer.")
+
+        self.session_task_id = session_task_id
+        self.mode = mode
+        self.available_tools = tools
+        self.checkpoint_root = Path(checkpoint_root)
+        self.ledger = ledger
+        self.approvals = approval_registry or StepApprovalRegistry()
+        self.planner = TaskPlanner(
+            planner_gateway,
+            available_tools=tools,
+            research_tools=(),
+            allowed_tools_by_role=role_tools,
+            max_subtasks=max_subtasks,
+            max_model_turns=1,
+            max_execution_attempts=max_attempts,
+            max_execution_model_turns=max_execution_model_turns,
+            max_execution_tool_calls=max_total_tool_calls,
+            max_execution_seconds=max_execution_seconds,
+        )
+        dispatcher = RoleBasedStepExecutor(executors_by_role)
+        supervised = SupervisedStepExecutor(
+            dispatcher,
+            max_attempts=max_attempts,
+            require_acceptance=True,
+            evidence_verifier=evidence_verifier,
+        )
+        self.executor = _StepApprovalGate(
+            supervised, mode=mode, approvals=self.approvals,
+        )
+        self.max_total_tool_calls = max_total_tool_calls
+
+    def submit(
+        self,
+        execution_id: str,
+        objective: str,
+        *,
+        context: dict[str, Any] | None = None,
+        scope: dict[str, Any] | None = None,
+        constraints: list[str] | None = None,
+        timeout_seconds: float = 125,
+    ) -> dict[str, Any]:
+        if not isinstance(execution_id, str) or not TASK_ID.fullmatch(execution_id):
+            raise ChromeTaskServiceError("execution_id does not satisfy the CYBER task ID contract.")
+        try:
+            load_task_checkpoint(execution_id, root=self.checkpoint_root)
+        except Exception:
+            pass
+        else:
+            raise ChromeTaskServiceError("This execution_id already has a checkpoint; resume it instead.")
+        plan = self.planner.create_plan(
+            objective, context=context, timeout_seconds=timeout_seconds,
+        )
+        steps = self.planner.to_task_steps(plan)
+        total_tool_calls = sum(step.get("budget", {}).get("max_tool_calls", 0) for step in steps)
+        if total_tool_calls > self.max_total_tool_calls:
+            raise TaskPlanningError(
+                "Plan exceeds the session-wide tool-call budget; no step was executed."
+            )
+        task = create_task(
+            execution_id, objective,
+            scope=scope or {},
+            constraints=constraints or [],
+            context={
+                **(copy.deepcopy(context) if isinstance(context, dict) else {}),
+                "session_task_id": self.session_task_id,
+                "planner_plan_id": plan["plan_id"],
+            },
+            plan=steps,
+            provider=getattr(self.planner.gateway, "provider", "unknown"),
+            model=getattr(self.planner.gateway, "model", "unknown"),
+        )
+        result = run_task(
+            task, self.executor,
+            checkpoint_root=self.checkpoint_root, ledger=self.ledger,
+        )
+        return {
+            "execution_id": execution_id,
+            "plan": plan,
+            "task": result,
+            "pending_approval": self.approvals.pending_for_task(execution_id),
+        }
+
+    def resume(self, execution_id: str) -> dict[str, Any]:
+        result = resume_task(
+            execution_id, self.executor,
+            checkpoint_root=self.checkpoint_root, ledger=self.ledger,
+        )
+        return {
+            "execution_id": execution_id,
+            "task": result,
+            "pending_approval": self.approvals.pending_for_task(execution_id),
+        }
+
+    def approve_and_resume(self, execution_id: str, approval_id: str) -> dict[str, Any]:
+        self.approvals.approve(approval_id, execution_id)
+        return self.resume(execution_id)
+
+    def reject_approval(self, execution_id: str, approval_id: str) -> dict[str, Any]:
+        rejected = self.approvals.reject(approval_id, execution_id)
+        return {
+            "execution_id": execution_id,
+            "rejected_approval": rejected,
+            "pending_approval": self.approvals.pending_for_task(execution_id),
+        }
+
+
+__all__ = [
+    "ChromeTaskService", "ChromeTaskServiceError", "StepApprovalRegistry",
+]
