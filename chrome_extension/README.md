@@ -116,7 +116,7 @@ El servidor escucha únicamente en `127.0.0.1:8765`. Las rutas de sesión, prove
 
 - Los resultados de CYBER y el contenido de la conversación se tratan como datos no confiables.
 - El backend vuelve a validar cada orden; la validación del navegador no es suficiente por sí sola.
-- La sesión activa y las aprobaciones pendientes residen en memoria del backend; reiniciarlo invalida esas sesiones y aprobaciones. Los checkpoints de tareas se conservan mediante TaskOrchestrator, pero la recuperación requiere volver a adjuntar una sesión/runtime válido.
+- La sesión activa y las aprobaciones pendientes residen en memoria del backend; reiniciarlo invalida esas sesiones y aprobaciones. Los checkpoints se conservan para auditoría, pero la reanudación de una sesión Chrome después de reiniciar el backend todavía no está integrada. Un paso marcado como in-flight no se repite automáticamente.
 - El estado y el token de la extensión usan almacenamiento de sesión de Chrome, no almacenamiento permanente.
 - El límite de acciones es 12 por tarea. El límite de turnos de ChatGPT también es 12.
 - El botón **Detener sesión** bloquea nuevas acciones y desactiva la escucha.
