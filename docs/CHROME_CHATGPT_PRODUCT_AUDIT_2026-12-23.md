@@ -2,7 +2,8 @@
 
 Fecha: 2026-12-23  
 Rama auditada: `codex/repair-chrome-cyber-task-integration-2026-12-22`  
-Commit de referencia antes de este informe: `acd45ed0c81cb0a26309d75c4c0232f442303781`
+Commit de referencia de las primeras correcciones: `acd45ed0c81cb0a26309d75c4c0232f442303781`  
+Seguimiento de correcciones de sesión: `68e3ab699bf5e75e221d49769bcbad5a6f14e6c5`
 
 ## Alcance y criterio
 
@@ -21,7 +22,7 @@ Criterio: no considerar una tarea completada si no existe una cadena verificable
 | F-05 | Crítica | La extensión no protegía de forma suficiente dos instrucciones concurrentes. El estado singular de tarea/aprobación podía recibir envíos superpuestos. | Reparado en el adaptador: lock por sesión, estado `planning`, rechazo `busy`, notificación al content script cuando la tarea cambia de estado. El backend también conserva su exclusión por `planning_input_id`. |
 | F-06 | Alta | Una instrucción escrita mientras ChatGPT generaba podía descartarse o enviarse en un momento incorrecto. | Reparado parcialmente: se conserva una instrucción en cola, se reintenta al cambiar el estado y no se sobrescribe texto nuevo. La cola admite una instrucción pendiente; una segunda distinta se deja en el compositor y se informa como cola ocupada. Requiere validación real en Chrome. |
 | F-07 | Crítica | El envío programático podía confundir el botón de detener generación con el botón de enviar y podía sobrescribir texto no enviado del usuario. | Reparado de forma conservadora: se exige estado de generación completado, se excluye el control de detener y se rechaza sobrescribir texto ajeno. Si hay texto no enviado en el compositor, el envío del proveedor falla de forma segura; la experiencia de recuperación debe validarse en Chrome. |
-| F-08 | Alta | Una operación asíncrona del content script podía terminar después de detener una sesión y modificar la sesión nueva. | Reparado: generación de sesión, invalidación al detener, limpieza de temporizadores/estado y comprobación del identificador antes de completar operaciones antiguas. |
+| F-08 | Alta | Una operación asíncrona del content script podía terminar después de detener una sesión y modificar la sesión nueva; además, un `start` tardío o un `stop` antiguo podía sobrescribir/detener una sesión nueva. | Reparado: generación de sesión, invalidación al detener, limpieza de temporizadores/estado, exclusión mutua de inicio, cancelación de inicios pendientes y comprobación del `task_id` antes de actualizar estado o enviar `CYBER_STOP_LISTENING`. Añadidos tests de carreras start/stop. |
 | F-09 | Alta | El token de extensión podía permanecer en el almacenamiento de sesión después de detener una sesión o fallar su inicio. | Reparado: el token se usa para la llamada de parada y se elimina del estado persistido. Añadido test de detención. |
 | F-10 | Alta | El backend permitía reutilizar un `task_id` después de retirar una sesión detenida, aunque el transporte ya había marcado ese ID como cancelado. | Reparado: conjunto de IDs utilizados durante la vida del servidor y respuesta 409 ante reutilización. Añadido test después de detener la sesión. |
 | F-11 | Alta | El test E2E construía una respuesta del proveedor con `tool_calls`, campo que el contrato de transporte no admite. El test no representaba el proveedor real. | Reparado: fixture de texto ajustada al contrato del transporte. |
@@ -36,7 +37,7 @@ Criterio: no considerar una tarea completada si no existe una cadena verificable
 | F-20 | Alta | `/api/task/submit` espera sincrónicamente la planificación y ejecución; no hay API de trabajo asíncrono con consulta de progreso. | Pendiente: evaluar un protocolo job/status/cancel para tareas largas. El timeout actual y el sondeo corto no sustituyen esa arquitectura. |
 | F-21 | Crítica | No existe todavía una prueba real de Chrome con la extensión cargada y ChatGPT Web. Los harness HTTP/Node no prueban el DOM real, los selectores ni el ciclo visual de envío. | Pendiente: prueba caliente controlada después de pasar la suite fría. |
 | F-22 | Bloqueante | GitHub Actions falla antes de ejecutar los pasos: `runner_id=0`, `runner_name=""`, `steps=[]`, sin logs disponibles. | Bloqueado fuera del código: revisar disponibilidad/permisos/billing de Actions o runners del repositorio. No se puede atribuir el fallo a los tests ni afirmar que pasaron. |
-| F-23 | Crítica | La rama está muy divergente de las bases de integración: respecto a `main`, 1109 commits adelante, 5 detrás y 211 archivos en la comparación; respecto a la rama provider, 161 commits adelante y 23 archivos cambiados; respecto a `audit-fix`, 224 adelante, 12 detrás y 26 archivos cambiados. | Pendiente: reconciliar la base y limpiar/squash del historial antes de cualquier PR. No fusionar directamente con `main` ni con `audit-fix`. |
+| F-23 | Crítica | La rama está muy divergente de las bases de integración: respecto a `main`, 1114 commits adelante, 5 detrás y 212 archivos en la comparación; respecto a la rama provider, 166 commits adelante y 24 archivos cambiados; respecto a `audit-fix`, 229 adelante, 12 detrás y 27 archivos cambiados. | Pendiente: reconciliar la base y limpiar/squash del historial antes de cualquier PR. No fusionar directamente con `main` ni con `audit-fix`. |
 
 ## Cambios aplicados en esta reparación
 
@@ -48,7 +49,7 @@ Criterio: no considerar una tarea completada si no existe una cadena verificable
 - Exclusión mutua de entradas y tareas concurrentes.
 - Cola de una instrucción pendiente y notificaciones de cambio de estado desde el service worker.
 - Protección contra sobrescritura de texto del usuario y contra clic accidental en el control de detener.
-- Aislamiento de operaciones antiguas al cambiar de sesión.
+- Aislamiento de operaciones antiguas al cambiar de sesión; serialización de inicio y protección frente a mensajes de parada tardíos.
 - Limpieza del token al detener o fallar el inicio.
 - Rechazo de reutilización de IDs de sesión.
 - Validación de objetivos compuestos en el runtime Git.
