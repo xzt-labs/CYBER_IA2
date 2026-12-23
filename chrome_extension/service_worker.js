@@ -13,6 +13,7 @@ async function readState() {
   return data[STATE_KEY] || {
     active: false, activated: false, status: "Sesión inactiva.",
     pendingApproval: null, task: null, executionId: null, plan: null,
+    completedProviderRequestIds: [],
   };
 }
 function publicState(state) {
@@ -69,6 +70,7 @@ async function startSession(message) {
     mode: message.mode, objective: message.objective.trim(), taskId, tabId: tab.id,
     token: message.token, pendingApproval: null,
     task: null, executionId: null, plan: null, planSteps: [], planning: false,
+    completedProviderRequestIds: [],
     taskRuntimeConfigured: created.task_runtime_configured === true,
     tasksEnabled: created.tasks_enabled === true,
     processedResponseIds: [], userInputs: [], generationCancelled: false
@@ -224,6 +226,21 @@ async function processAssistantResponse(message, sender) {
       || typeof message.text !== "string" || typeof message.response_id !== "string"
       || message.response_id.length > 128) return;
   const responseId = message.response_id;
+  const completedProviderRequestIds = Array.isArray(state.completedProviderRequestIds)
+    ? state.completedProviderRequestIds : [];
+  if (typeof message.request_id === "string") {
+    if (completedProviderRequestIds.includes(message.request_id)) {
+      sendResponse({ ok: true, duplicate: true });
+      return;
+    }
+    if (!state.pendingModelRequest || message.request_id !== state.pendingModelRequest.request_id) {
+      sendResponse({ ok: false, error: "La respuesta no pertenece a una solicitud de proveedor pendiente." });
+      return;
+    }
+  } else if (state.pendingModelRequest) {
+    sendResponse({ ok: false, error: "Se esperaba la respuesta correlacionada del proveedor." });
+    return;
+  }
   const processedIds = Array.isArray(state.processedResponseIds) ? state.processedResponseIds : [];
   if (processedIds.includes(responseId) || processingResponseIds.has(responseId)) return;
   processingResponseIds.add(responseId);
@@ -257,6 +274,11 @@ async function processAssistantResponse(message, sender) {
         }, state.token);
         state = await readState();
         if (state.active) {
+          state.completedProviderRequestIds = [
+            ...(Array.isArray(state.completedProviderRequestIds)
+              ? state.completedProviderRequestIds : []),
+            pendingRequest.request_id
+          ].slice(-24);
           state.status = "Respuesta del proveedor aceptada por CYBER para la solicitud correlacionada.";
           await writeState(state);
         }
