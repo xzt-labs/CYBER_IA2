@@ -427,7 +427,7 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || ![
       "CYBER_START_SESSION", "CYBER_STOP_LISTENING", "CYBER_RETURN_RESULT",
-      "CYBER_CAPTURE_VISIBLE", "CYBER_INSERT_RESULT"
+      "CYBER_CANCEL_PROVIDER_REQUEST", "CYBER_CAPTURE_VISIBLE", "CYBER_INSERT_RESULT"
     ].includes(message.type)) return false;
     if (location.origin !== "https://chatgpt.com") {
       sendResponse({ ok: false, error: "Esta pestaña no es chatgpt.com." });
@@ -467,6 +467,14 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     }
     if (message.type === "CYBER_STOP_LISTENING") {
       stopObserver();
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (message.type === "CYBER_CANCEL_PROVIDER_REQUEST") {
+      if (runtime.pendingProviderRequest
+          && runtime.pendingProviderRequest.requestId === message.request_id) {
+        runtime.pendingProviderRequest = null;
+      }
       sendResponse({ ok: true });
       return false;
     }
