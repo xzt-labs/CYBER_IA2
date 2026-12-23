@@ -151,15 +151,7 @@ class _StepApprovalGate:
                 on_attempt_started=on_attempt_started,
                 on_attempt_finished=on_attempt_finished,
             )
-        on_attempt_started(1, [])
-        result = self.executor.execute(task, step)
-        on_attempt_finished(
-            {"attempt": 1, "executor_status": result.get("status", "blocked"),
-             "comparison": {"status": "deferred", "checks": []},
-             "result": copy.deepcopy(result), "terminal_success": False},
-            [], None, "in_progress",
-        )
-        return result
+        return self.executor.execute(task, step)
 
 
 class ChromeTaskService:
@@ -188,7 +180,7 @@ class ChromeTaskService:
             raise ChromeTaskServiceError("session_task_id does not satisfy the CYBER task ID contract.")
         if mode not in {"supervised", "autonomous"}:
             raise ChromeTaskServiceError("Unsupported Chrome session mode.")
-        if not isinstance(evidence_verifier, object) or not callable(
+        if evidence_verifier is None or not callable(
             getattr(evidence_verifier, "verify", None)
         ):
             raise ChromeTaskServiceError("A real evidence_verifier implementing verify(result) is required.")
@@ -202,6 +194,10 @@ class ChromeTaskService:
             raise ChromeTaskServiceError("At least one CYBER role executor must be configured.")
         if set(allowed_tools_by_role) != set(executors_by_role):
             raise ChromeTaskServiceError("Every executor role must have exactly one explicit tool allowlist.")
+        if isinstance(available_tools, (str, bytes)):
+            raise ChromeTaskServiceError("available_tools must be an iterable of tool names.")
+        if any(isinstance(names, (str, bytes)) for names in allowed_tools_by_role.values()):
+            raise ChromeTaskServiceError("Role allowlists must be iterables of tool names.")
         try:
             tools = tuple(sorted(set(available_tools)))
             role_tools = {
@@ -264,12 +260,21 @@ class ChromeTaskService:
     ) -> dict[str, Any]:
         if not isinstance(execution_id, str) or not TASK_ID.fullmatch(execution_id):
             raise ChromeTaskServiceError("execution_id does not satisfy the CYBER task ID contract.")
-        try:
-            load_task_checkpoint(execution_id, root=self.checkpoint_root)
-        except Exception:
-            pass
-        else:
-            raise ChromeTaskServiceError("This execution_id already has a checkpoint; resume it instead.")
+        if context is not None and not isinstance(context, dict):
+            raise ChromeTaskServiceError("context must be an object when supplied.")
+        checkpoint_path = self.checkpoint_root / f"{execution_id}.json"
+        if checkpoint_path.exists() or checkpoint_path.is_symlink():
+            restored = load_task_checkpoint(execution_id, root=self.checkpoint_root)
+            existing_task = restored["task"]
+            if existing_task["status"] in {"completed", "failed", "cancelled"}:
+                return {
+                    "execution_id": execution_id,
+                    "plan": None,
+                    "task": existing_task,
+                    "duplicate": True,
+                    "pending_approval": self.approvals.pending_for_task(execution_id),
+                }
+            return self.resume(execution_id)
         plan = self.planner.create_plan(
             objective, context=context, timeout_seconds=timeout_seconds,
         )
