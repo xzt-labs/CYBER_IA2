@@ -174,7 +174,7 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
                 continue
             response = {
                 "protocol": "CYBER_MODEL_RESPONSE_V1",
-                "content": json.dumps(_plan(self.objective)),
+                "content": json.dumps(_plan("inspect the current Git status")),
                 "tool_calls": [],
             }
             status, accepted_response = self.request("/api/model/respond", {
@@ -207,6 +207,8 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
         self.assertEqual(completed["task"]["execution"]["provider"], "cyber-local-deterministic")
         self.assertEqual(completed["task"]["execution"]["model"], "git-status-readonly-v1")
         self.assertEqual(completed["task"]["context"]["session_task_id"], self.task_id)
+        self.assertEqual(completed["task"]["context"]["session_objective"], self.objective)
+        self.assertEqual(completed["task"]["objective"], "inspect the current Git status")
         step_result = completed["task"]["results"]["inspect_git"]
         observed_output = step_result["output"]
         self.assertIn('"git_status"', observed_output.lower())
