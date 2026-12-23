@@ -132,6 +132,8 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
         })
         self.assertEqual(status, 200, session)
         self.assertEqual(session["contract"]["task_id"], self.task_id)
+        self.assertTrue(session["task_runtime_configured"])
+        self.assertTrue(session["tasks_enabled"])
 
         status, activation = self.request("/api/session/activate", {
             "task_id": self.task_id,
