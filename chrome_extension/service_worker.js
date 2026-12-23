@@ -577,7 +577,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({
           ok: true,
           approved,
-          task_status: result.task_status || result.task?.status || "blocked"
+          task_status: result.task_status || result.task?.status || "blocked",
+          state: updated
         });
       } catch (error) {
         sendResponse({ ok: false, error: error.message || "CYBER no pudo procesar la decisión." });
