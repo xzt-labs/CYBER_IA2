@@ -978,7 +978,7 @@ class ChromeBridgeWebTests(unittest.TestCase):
         payload = {
             "task_id": "task-live-input-invalid",
             "input_id": "input-invalid",
-            "text": "x" * 8001,
+            "text": "CYBER: " + "x" * 8001,
             "extension_id": "test-extension-id",
             "token": "local-test-token",
         }
