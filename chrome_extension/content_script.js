@@ -2,7 +2,7 @@
 
 if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
   const runtime = {
-    active: false, taskId: null, conversationPath: null, observer: null,
+    active: false, taskId: null, sessionGeneration: 0, conversationPath: null, observer: null,
     debounce: null, lastProcessedNode: null, lastProcessedUserNode: null,
     cancelled: false, activated: false, providerSubmittedTexts: new Set(),
     pendingProviderRequest: null, queuedInstruction: null,
@@ -153,12 +153,18 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     runtime.retryTimer = null;
     if (runtime.responseRetryTimer) clearTimeout(runtime.responseRetryTimer);
     runtime.responseRetryTimer = null;
+    runtime.sessionGeneration += 1;
     runtime.pendingProviderRequest = null;
     runtime.queuedInstruction = null;
     runtime.queuedInstructionReady = false;
+    runtime.processingInput = false;
+    runtime.providerSubmittedTexts.clear();
+    runtime.responseIdsByNode = new WeakMap();
     runtime.active = false;
     runtime.taskId = null;
     runtime.conversationPath = null;
+    runtime.lastProcessedNode = null;
+    runtime.lastProcessedUserNode = null;
     runtime.cancelled = false;
     runtime.activated = false;
     runtime.processedUserNodes = new WeakSet();
@@ -342,6 +348,8 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
   }
   async function submitInterceptedCyberInstruction(queuedText = null) {
     if (!runtime.active || !runtime.activated) return;
+    const taskId = runtime.taskId;
+    const sessionGeneration = runtime.sessionGeneration;
     const composer = composerNode();
     const raw = queuedText || composerText(composer);
     if (!raw || raw.length > 8000) return;
@@ -382,10 +390,12 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     try {
       const response = await chrome.runtime.sendMessage({
         type: "CYBER_USER_INPUT",
-        task_id: runtime.taskId,
+        task_id: taskId,
         input_id: crypto.randomUUID(),
         text: decision.text
       });
+      if (!runtime.active || runtime.taskId !== taskId
+          || runtime.sessionGeneration !== sessionGeneration) return;
       if (response?.busy) {
         if (!runtime.queuedInstruction || runtime.queuedInstruction === raw) {
           runtime.queuedInstruction = raw;
@@ -400,20 +410,25 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
       if (composerNode() === composer && composerText(composer) === raw) setComposerText("");
       await reportDiagnostic("instruction_submitted_to_cyber_task_runtime");
     } catch (error) {
-      await reportDiagnostic("instruction_delivery_error", {
-        error: String(error?.message || error).slice(0, 300)
-      });
+      if (runtime.active && runtime.taskId === taskId
+          && runtime.sessionGeneration === sessionGeneration) {
+        await reportDiagnostic("instruction_delivery_error", {
+          error: String(error?.message || error).slice(0, 300)
+        });
+      }
     } finally {
-      runtime.processingInput = false;
-      if (runtime.queuedInstruction && runtime.queuedInstructionReady) {
-        runtime.queuedInstructionReady = false;
-        setTimeout(() => {
-          processQueuedInstruction().catch(error => {
-            reportDiagnostic("queued_instruction_resume_error", {
-              error: String(error?.message || error).slice(0, 300)
+      if (runtime.taskId === taskId && runtime.sessionGeneration === sessionGeneration) {
+        runtime.processingInput = false;
+        if (runtime.queuedInstruction && runtime.queuedInstructionReady) {
+          runtime.queuedInstructionReady = false;
+          setTimeout(() => {
+            processQueuedInstruction().catch(error => {
+              reportDiagnostic("queued_instruction_resume_error", {
+                error: String(error?.message || error).slice(0, 300)
+              });
             });
-          });
-        }, 0);
+          }, 0);
+        }
       }
     }
   }
@@ -492,9 +507,15 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
         sendResponse({ ok: false, error: "Contrato de sesión no válido." });
         return false;
       }
+      runtime.sessionGeneration += 1;
       runtime.active = true;
       runtime.cancelled = false;
       runtime.activated = false;
+      runtime.processingInput = false;
+      runtime.pendingProviderRequest = null;
+      runtime.queuedInstruction = null;
+      runtime.queuedInstructionReady = false;
+      runtime.responseIdsByNode = new WeakMap();
       runtime.processedUserNodes = new WeakSet();
       runtime.taskId = message.task_id;
       runtime.conversationPath = location.pathname.startsWith("/c/") ? location.pathname : null;
