@@ -419,7 +419,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     } else if (message.type === "CYBER_APPROVE_TASK_STEP"
         || message.type === "CYBER_REJECT_TASK_STEP") {
       const state = await readState();
-      if (!state.active || !state.activated || !contentSender(sender, state)
+      if (!state.active || !state.activated || !panelSender(sender)
           || message.task_id !== state.taskId
           || typeof message.execution_id !== "string"
           || message.execution_id !== state.executionId
