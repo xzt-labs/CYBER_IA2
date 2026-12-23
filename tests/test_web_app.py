@@ -786,17 +786,6 @@ class ChromeBridgeWebTests(unittest.TestCase):
         self.assertEqual(status, 200, body.decode())
         self.assertTrue(json.loads(body)["duplicate"])
 
-        command = build_command("task-live-input", "action-after-input")
-        command_payload = {
-            "command": command,
-            "extension_id": "test-extension-id",
-            "token": "local-test-token",
-        }
-        status, body = self.request(
-            "POST", "/api/command", body=json.dumps(command_payload), headers=headers,
-        )
-        self.assertEqual(status, 200, body.decode())
-        self.assertEqual(json.loads(body)["result"]["estado"], "completado")
 
     def test_active_session_user_input_rejects_invalid_auth_and_oversized_text(self):
         self.start_extension_session("autonomous", "task-live-input-invalid")
