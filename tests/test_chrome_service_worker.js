@@ -432,9 +432,11 @@ async function testStopDuringSessionCreationCancelsThePendingStart() {
     token: TOKEN,
   }, panelSender);
   await new Promise(resolve => setTimeout(resolve, 0));
-  const stop = await harness.send({ type: "CYBER_STOP_SESSION" }, panelSender);
-  assert.equal(stop.ok, true);
+  const stopPromise = harness.send({ type: "CYBER_STOP_SESSION" }, panelSender);
+  await new Promise(resolve => setTimeout(resolve, 0));
   releaseCreate();
+  const stop = await stopPromise;
+  assert.equal(stop.ok, true);
   const start = await startPromise;
   assert.equal(start.ok, false);
   assert.equal(harness.getState().active, false);
