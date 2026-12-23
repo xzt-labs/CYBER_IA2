@@ -131,6 +131,8 @@ async function testUserInstructionSubmitsCoreTaskAndReturnsCompletedResult() {
     pending_steps: [],
     results: { inspect_git: { status: "completed", output: "{\"status\":\"\"}" } },
     execution: { provider: "test-executor", model: "test-model" },
+    scope: { workspace: "/home/private/workspace", access: "read-only" },
+    context: { private_marker: "must-not-reach-provider" },
   };
   const harness = makeHarness({
     active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
@@ -173,6 +175,8 @@ async function testUserInstructionSubmitsCoreTaskAndReturnsCompletedResult() {
   assert.equal(harness.tabMessages.length, 1);
   assert.equal(harness.tabMessages[0].message.type, "CYBER_RETURN_RESULT");
   assert.match(harness.tabMessages[0].message.text, /CYBER_TASK_RESULT_V1/);
+  assert.doesNotMatch(harness.tabMessages[0].message.text, /\/home\/private\/workspace/);
+  assert.doesNotMatch(harness.tabMessages[0].message.text, /must-not-reach-provider/);
 }
 
 async function testPanelApprovalCallsCoreApprovalEndpointAndReturnsState() {
