@@ -171,6 +171,9 @@ async function testUserInstructionSubmitsCoreTaskAndReturnsCompletedResult() {
   assert.deepEqual(harness.fetchCalls.map(call => call.path), [
     "/api/session/input", "/api/task/submit",
   ]);
+  assert.equal(harness.fetchCalls[0].body.input_id, "input-test-1");
+  assert.equal(harness.fetchCalls[0].body.text, "CYBER: inspect the current Git status");
+  assert.equal(harness.fetchCalls[1].body.input_id, "input-test-1");
   assert.equal(harness.fetchCalls[1].body.objective, "inspect the current Git status");
   assert.equal(harness.tabMessages.length, 1);
   assert.equal(harness.tabMessages[0].message.type, "CYBER_RETURN_RESULT");
