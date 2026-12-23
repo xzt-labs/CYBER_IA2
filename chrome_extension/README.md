@@ -72,6 +72,18 @@ En modo supervisado, cada paso que invoque herramientas queda bloqueado hasta re
 
 La fábrica integrada por defecto es `chrome_task_runtime:build_chrome_task_service`. Solo admite objetivos de inspección del estado Git y la herramienta `git.status`: ejecuta una observación mediante ToolRuntime y la contrasta con una segunda inspección Git CLI de solo lectura; `IndependentEvidenceVerifier` autentica ambas rutas antes de aceptar el paso. Los objetivos que requieran modificar archivos, ejecutar comandos generales, red u otras capacidades se bloquean, no se declaran completados. La fábrica recibe `planner_gateway`, `workspace`, `session_task_id`, `mode`, `allowed_tools`, `checkpoint_root` y `ledger_path`. Puedes sustituirla mediante `CYBER_CHROME_TASK_RUNTIME_FACTORY=modulo:funcion`, pero la nueva fábrica debe devolver `ChromeTaskService` y aportar un autenticador real con al menos dos grupos de evidencia. No se permite ampliar la allowlist sin un autenticador específico y pruebas frías nuevas.
 
+## Pruebas en frío antes de instalar
+
+La CI ejecuta estas capas por separado:
+
+- `test_chrome_task_service.py`: planificación, orquestación, aprobación, rechazo y cancelación.
+- `test_chrome_task_runtime.py`: ejecución Git de solo lectura, autenticación de evidencias, detección de cambios entre observación y verificación, y rechazo de objetivos fuera de alcance.
+- `test_chrome_task_e2e.py`: recorrido HTTP completo desde la entrada del proveedor ChatGPT Web hasta TaskPlanner, TaskOrchestrator, aprobación, ToolRuntime, verificador y checkpoint.
+- `test_chrome_service_worker.js`: mensajes de la extensión, correlación de tareas, aprobación/rechazo y filtrado de datos privados.
+- Pruebas generales de backend, sintaxis JavaScript y manifiesto.
+
+Estas pruebas son frías y no requieren instalar la extensión ni ejecutar modelos locales. Las pruebas HTTP y el harness Node simulan el transporte del navegador; **no sustituyen todavía una prueba visual en Chrome real**. No considero la integración validada hasta que la CI complete todos los pasos y, después, se supere una prueba controlada en Chrome.
+
 ## Instalar o actualizar
 
 1. Abre `chrome://extensions` y activa **Modo de desarrollador**.
