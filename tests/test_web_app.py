@@ -10,6 +10,8 @@ from unittest.mock import patch
 from pathlib import Path
 
 from model_gateway import ModelResponse, ToolCall
+from chrome_task_service import ChromeTaskService
+from execution_ledger import ExecutionLedger
 import web_app
 from web_app import create_server
 
@@ -289,6 +291,122 @@ class ChromeAdapterWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 200, body.decode())
         return json.loads(body)
+
+    def test_session_stop_cancels_chatgpt_provider_wait_during_task_planning(self):
+        previous_enabled = os.environ.get("CYBER_CHROME_TASKS_ENABLED")
+        os.environ["CYBER_CHROME_TASKS_ENABLED"] = "1"
+        created_services = []
+
+        class Executor:
+            provider = "test-executor"
+            model = "test-model"
+            def execute(self, task, step):
+                return {"status": "completed", "output": "read-only test result"}
+
+        class Verifier:
+            verifier_id = "web-stop-test-verifier"
+            min_independent_sources = 2
+            def verify(self, result):
+                return {
+                    "status": "verified", "verifier_id": self.verifier_id,
+                    "min_independent_sources": self.min_independent_sources,
+                }
+
+        def runtime_factory(**kwargs):
+            service = ChromeTaskService(
+                session_task_id=kwargs["session_task_id"],
+                mode=kwargs["mode"],
+                planner_gateway=kwargs["planner_gateway"],
+                executors_by_role={"git_inspector": Executor()},
+                evidence_verifier=Verifier(),
+                available_tools=("git.status",),
+                allowed_tools_by_role={"git_inspector": ("git.status",)},
+                checkpoint_root=kwargs["checkpoint_root"],
+                ledger=ExecutionLedger(kwargs["ledger_path"]),
+                max_subtasks=1, max_total_tool_calls=1, max_attempts=1,
+            )
+            created_services.append(service)
+            return service
+
+        server = create_server(
+            self.workspace, port=0, task_runtime_factory=runtime_factory,
+            task_checkpoint_root=Path(self.tmp.name) / "stop-checkpoints",
+            ledger_path=Path(self.tmp.name) / "stop-ledger.sqlite3",
+        )
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        port = server.server_port
+
+        def request(path, payload):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            connection.request(
+                "POST", path, body=json.dumps(payload),
+                headers={
+                    "Origin": "chrome-extension://test-extension-id",
+                    "Content-Type": "text/plain",
+                },
+            )
+            response = connection.getresponse()
+            body = response.read()
+            status = response.status
+            connection.close()
+            return status, body
+
+        task_id = "task-stop-provider-wait"
+        input_id = "input-stop-provider-wait"
+        try:
+            status, body = request("/api/session", {
+                "mode": "autonomous", "objective": "Inspect repository state",
+                "task_id": task_id, "extension_id": "test-extension-id",
+                "token": "local-test-token",
+            })
+            self.assertEqual(status, 200, body.decode())
+            status, body = request("/api/session/activate", {
+                "task_id": task_id, "phrase": "NEXUS-7 ACTIVAR CYBER",
+                "extension_id": "test-extension-id", "token": "local-test-token",
+            })
+            self.assertEqual(status, 200, body.decode())
+            status, body = request("/api/session/input", {
+                "task_id": task_id, "input_id": input_id,
+                "text": "CYBER: Inspect the configured repository and report its Git status.",
+                "extension_id": "test-extension-id", "token": "local-test-token",
+            })
+            self.assertEqual(status, 200, body.decode())
+
+            submit_result = {}
+            def submit():
+                submit_result["response"] = request("/api/task/submit", {
+                    "task_id": task_id, "input_id": input_id,
+                    "objective": "Inspect the configured repository and report its Git status.",
+                    "extension_id": "test-extension-id", "token": "local-test-token",
+                })
+            submitter = threading.Thread(target=submit, daemon=True)
+            submitter.start()
+
+            transport = server.chatgpt_web_transport
+            deadline = time.monotonic() + 2
+            while transport.pending_count(task_id) == 0 and time.monotonic() < deadline:
+                time.sleep(0.005)
+            self.assertEqual(transport.pending_count(task_id), 1)
+            self.assertEqual(len(created_services), 1)
+
+            stop_status, stop_body = request("/api/session/stop", {
+                "task_id": task_id, "extension_id": "test-extension-id",
+                "token": "local-test-token",
+            })
+            self.assertEqual(stop_status, 200, stop_body.decode())
+            submitter.join(2)
+            self.assertFalse(submitter.is_alive())
+            self.assertEqual(transport.pending_count(task_id), 0)
+            self.assertIn(submit_result["response"][0], {409, 422})
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
+            if previous_enabled is None:
+                os.environ.pop("CYBER_CHROME_TASKS_ENABLED", None)
+            else:
+                os.environ["CYBER_CHROME_TASKS_ENABLED"] = previous_enabled
 
     def test_session_task_id_cannot_be_reused_after_stop(self):
         task_id = "task-session-id-reuse"
