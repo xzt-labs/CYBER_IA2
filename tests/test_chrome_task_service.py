@@ -196,6 +196,26 @@ class ChromeTaskServiceTests(unittest.TestCase):
             saved = load_task_checkpoint(execution_id, root=directory)["task"]
             self.assertEqual(saved["status"], "cancelled")
 
+    def test_cancellation_at_dispatch_boundary_prevents_executor_invocation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service, executor, _, _, objective = self.make_service(
+                directory, mode="autonomous",
+            )
+            execution_id = "chrome-session-001.input-dispatch-stop"
+            signal = service._cancellation_event(execution_id)
+            original_begin_step = signal.begin_step
+
+            def cancel_at_dispatch(step_id):
+                signal.set()
+                return original_begin_step(step_id)
+
+            signal.begin_step = cancel_at_dispatch
+            submitted = service.submit(execution_id, objective)
+
+            self.assertEqual(submitted["task"]["status"], "cancelled")
+            self.assertIsNone(submitted["task"]["inflight_step"])
+            self.assertEqual(executor.calls, 0)
+
     def test_session_cancellation_during_executor_preserves_result_without_next_step(self):
         with tempfile.TemporaryDirectory() as directory:
             entered = threading.Event()
