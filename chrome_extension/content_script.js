@@ -130,24 +130,43 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     }
     const taskId = runtime.taskId;
     const sessionGeneration = runtime.sessionGeneration;
-    runtime.providerSubmittedTexts.add(text.trim());
-    if (runtime.providerSubmittedTexts.size > 32) {
-      runtime.providerSubmittedTexts.delete(runtime.providerSubmittedTexts.values().next().value);
+    const normalizedText = text.trim();
+    const initialComposerText = composerText(composerNode());
+    if (initialComposerText && initialComposerText !== normalizedText
+        && !runtime.providerSubmittedTexts.has(initialComposerText)) {
+      throw new Error("El compositor contiene texto no enviado; CYBER no lo sobrescribirá.");
     }
-    setComposerText(text);
+    let inserted = initialComposerText === normalizedText;
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 120));
       if (!runtime.active || runtime.taskId !== taskId
           || runtime.sessionGeneration !== sessionGeneration) {
         throw new Error("La sesión cambió antes del envío.");
       }
+      if (globalThis.CYBER_RESPONSE_CAPTURE?.classifyGenerationState(document) !== "completed") {
+        continue;
+      }
+      const currentComposerText = composerText(composerNode());
+      if (currentComposerText && currentComposerText !== normalizedText
+          && !runtime.providerSubmittedTexts.has(currentComposerText)) {
+        throw new Error("El compositor recibió texto del usuario; CYBER no lo sobrescribirá.");
+      }
+      if (!inserted) {
+        setComposerText(text);
+        inserted = true;
+      }
+      runtime.providerSubmittedTexts.add(normalizedText);
+      if (runtime.providerSubmittedTexts.size > 32) {
+        runtime.providerSubmittedTexts.delete(runtime.providerSubmittedTexts.values().next().value);
+      }
       const button = sendButton();
-      if (button && !button.disabled) {
+      if (button && !button.disabled
+          && !globalThis.CYBER_RESPONSE_CAPTURE?.isStopControl(button)) {
         button.click();
         return;
       }
     }
-    throw new Error("ChatGPT no habilitó el botón Enviar; el mensaje quedó sin enviar.");
+    throw new Error("ChatGPT no habilitó el botón Enviar en estado inactivo; el mensaje quedó sin enviar.");
   }
   function stopObserver() {
     if (runtime.observer) runtime.observer.disconnect();
