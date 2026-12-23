@@ -404,6 +404,100 @@ async function testConcurrentUserInputsAreSerialized() {
   assert.equal(harness.fetchCalls.filter(call => call.path === "/api/task/submit").length, 1);
 }
 
+async function testStopDuringSessionCreationCancelsThePendingStart() {
+  let releaseCreate;
+  const createGate = new Promise(resolve => { releaseCreate = resolve; });
+  const harness = makeHarness({ active: false, status: "Sesión inactiva." }, async pathname => {
+    if (pathname === "/api/session") {
+      await createGate;
+      return {
+        status: 200,
+        body: {
+          message: "CYBER session contract",
+          task_runtime_configured: true,
+          tasks_enabled: true,
+        },
+      };
+    }
+    if (pathname === "/api/session/stop") {
+      return { status: 200, body: { stopped: true } };
+    }
+    throw new Error("unexpected backend path " + pathname);
+  });
+
+  const startPromise = harness.send({
+    type: "CYBER_START_SESSION",
+    objective: "Inspect Git status",
+    mode: "autonomous",
+    token: TOKEN,
+  }, panelSender);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const stop = await harness.send({ type: "CYBER_STOP_SESSION" }, panelSender);
+  assert.equal(stop.ok, true);
+  releaseCreate();
+  const start = await startPromise;
+  assert.equal(start.ok, false);
+  assert.equal(harness.getState().active, false);
+  assert.equal(Object.hasOwn(harness.getState(), "token"), false);
+  assert.ok(harness.fetchCalls.some(call => call.path === "/api/session/stop"));
+  assert.equal(harness.tabMessages.some(item =>
+    item.message.type === "CYBER_START_SESSION"
+  ), false);
+}
+
+async function testOldStopDoesNotStopAReplacementSession() {
+  let releaseStop;
+  const stopGate = new Promise(resolve => { releaseStop = resolve; });
+  const harness = makeHarness({
+    active: true, activated: true, taskId: "chrome-old-session",
+    tabId: TAB_ID, token: TOKEN, mode: "autonomous",
+    pendingModelRequest: null, pendingApproval: null,
+  }, async pathname => {
+    if (pathname === "/api/session/stop") {
+      await stopGate;
+      return { status: 200, body: { stopped: true } };
+    }
+    if (pathname === "/api/session") {
+      return {
+        status: 200,
+        body: {
+          message: "new CYBER session contract",
+          task_runtime_configured: true,
+          tasks_enabled: true,
+        },
+      };
+    }
+    throw new Error("unexpected backend path " + pathname);
+  });
+
+  const stopPromise = harness.send({ type: "CYBER_STOP_SESSION" }, panelSender);
+  const stopDeadline = Date.now() + 1000;
+  while (Date.now() < stopDeadline
+      && !harness.fetchCalls.some(call => call.path === "/api/session/stop")) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.ok(harness.fetchCalls.some(call => call.path === "/api/session/stop"));
+
+  const start = await harness.send({
+    type: "CYBER_START_SESSION",
+    objective: "Inspect Git status",
+    mode: "autonomous",
+    token: "replacement-session-token-123456",
+  }, panelSender);
+  assert.equal(start.ok, true);
+  const replacementTaskId = harness.getState().taskId;
+  assert.notEqual(replacementTaskId, "chrome-old-session");
+
+  releaseStop();
+  const stopped = await stopPromise;
+  assert.equal(stopped.ok, true);
+  assert.equal(harness.getState().active, true);
+  assert.equal(harness.getState().taskId, replacementTaskId);
+  assert.equal(harness.tabMessages.some(item =>
+    item.message.type === "CYBER_STOP_LISTENING"
+  ), false);
+}
+
 async function testExpiredProviderRequestStopsSessionAndClearsPendingState() {
   const harness = makeHarness({
     active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
@@ -520,11 +614,13 @@ async function testStopSessionClearsStoredToken() {
   await testPanelRejectionCallsCoreAndLeavesTaskBlocked();
   await testProviderResponseRequiresExactRequestCorrelation();
   await testExpiredProviderRequestStopsSessionAndClearsPendingState();
+  await testStopDuringSessionCreationCancelsThePendingStart();
+  await testOldStopDoesNotStopAReplacementSession();
   await testProviderIsPolledPromptlyDuringTaskPlanning();
   await testUserInputIsBlockedWhileAnotherTaskIsPlanning();
   await testConcurrentUserInputsAreSerialized();
   await testApprovalMessageFromChatGPTTabIsRejected();
-  process.stdout.write("11 Chrome service-worker integration tests passed.\n");
+  process.stdout.write("13 Chrome service-worker integration tests passed.\n");
 })().catch(error => {
   process.stderr.write((error && error.stack) || String(error));
   process.exitCode = 1;
