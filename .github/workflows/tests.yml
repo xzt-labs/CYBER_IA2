@@ -65,9 +65,9 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_agent_runtime.py' -v
       - name: OpenAI Responses gateway tests
         run: python -m unittest discover -s tests -p 'test_openai_gateway.py' -v
-      - name: Chrome bridge command and session contract tests
+      - name: Chrome session contract tests
         run: python -m unittest discover -s tests -p 'test_chrome_gpt_*.py' -v
-      - name: Chrome bridge web app tests
+      - name: Chrome provider adapter web app tests
         run: python -m unittest discover -s tests -p 'test_web_app.py' -v
       - name: Chrome extension JavaScript syntax checks
         run: |
