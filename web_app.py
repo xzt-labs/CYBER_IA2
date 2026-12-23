@@ -133,6 +133,7 @@ def create_server(
     session_lock = threading.Lock()
     task_runtime_lock = threading.Lock()
     active_sessions: dict[str, dict] = {}
+    used_task_ids: set[str] = set()
     model_transport = ChatGPTWebTransport()
     checkpoint_root = Path(task_checkpoint_root) if task_checkpoint_root else (
         Path.home() / ".local" / "state" / "cyber_ia2" / "chrome_tasks"
@@ -275,9 +276,13 @@ def create_server(
                 with session_lock:
                     for old_task_id in [key for key, value in active_sessions.items() if value["stopped"]]:
                         active_sessions.pop(old_task_id, None)
-                    if len(active_sessions) >= 16 and payload["task_id"] not in active_sessions:
+                    if payload["task_id"] in used_task_ids:
+                        self._send_json(409, {"error": "task_id has already been used; create a new session identifier."})
+                        return
+                    if len(active_sessions) >= 16:
                         self._send_json(429, {"error": "Active session limit reached."})
                         return
+                    used_task_ids.add(payload["task_id"])
                     active_sessions[payload["task_id"]] = {
                         "contract": contract,
                         "stopped": False,
