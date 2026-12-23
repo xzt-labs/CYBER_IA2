@@ -350,13 +350,13 @@ class ChromeBridgeWebTests(unittest.TestCase):
         )
         self.assertEqual(status, 409)
 
-        plan_payload = {
+        task_payload = {
             "task_id": task_id, "input_id": input_payload["input_id"],
             "objective": "a different objective",
             "extension_id": "test-extension-id", "token": "local-test-token",
         }
         status, _ = self.request(
-            "POST", "/api/model/plan", body=json.dumps(plan_payload), headers=headers,
+            "POST", "/api/task/submit", body=json.dumps(task_payload), headers=headers,
         )
         self.assertEqual(status, 409)
 
