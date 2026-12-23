@@ -248,6 +248,12 @@ async function processAssistantResponse(message, sender) {
     }
     state = await readState();
     if (state.active) {
+      state.lastAssistantResponse = {
+        text: message.text,
+        receivedAt: Date.now(),
+        taskId: state.taskId,
+        requestId: null,
+      };
       state.status = "Respuesta de ChatGPT visible para el usuario; CYBER espera una nueva instrucción CYBER:.";
       await writeState(state);
     }
