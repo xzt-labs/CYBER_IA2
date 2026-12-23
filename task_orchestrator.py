@@ -168,6 +168,22 @@ def run_task(task: dict[str, Any], executor: StepExecutor, *, checkpoint_root=No
         # dies during the call, resume_task must fail closed rather than replay it.
         current = update_task(current, inflight_step=step_id)
         _persist(current, checkpoint_root, ledger)
+        # Atomically decide whether this step has crossed the dispatch boundary.
+        # Cancellation before this point prevents executor invocation; cancellation
+        # after it treats the step as in-flight and preserves uncertainty semantics.
+        begin_step = getattr(cancel_event, "begin_step", None)
+        if callable(begin_step):
+            dispatch_allowed = begin_step(step_id)
+        else:
+            dispatch_allowed = cancel_event is None or not cancel_event.is_set()
+        if not dispatch_allowed:
+            current = update_task(current, inflight_step=None)
+            current = transition_task(current, "cancelled", reason="cancellation_requested")
+            _persist(current, checkpoint_root, ledger)
+            _record(ledger, current, status="cancelled", tool="task_orchestrator.run",
+                    evidence={"event": "task_cancelled_before_step_dispatch",
+                              "step_id": step_id})
+            return current
         started = time.monotonic()
         try:
             attempt_callback = getattr(executor, "execute_with_attempt_callbacks", None)
