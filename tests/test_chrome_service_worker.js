@@ -258,6 +258,58 @@ async function testPanelRejectionCallsCoreAndLeavesTaskBlocked() {
   assert.equal(harness.getState().task.status, "cancelled");
 }
 
+async function testProviderResponseRequiresExactRequestCorrelation() {
+  const requestId = "a".repeat(32);
+  const harness = makeHarness({
+    active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
+    token: TOKEN, mode: "autonomous",
+    pendingModelRequest: {
+      task_id: TASK_ID, request_id: requestId,
+      expiresAt: Date.now() + 60000,
+    },
+    completedProviderRequestIds: [],
+    processedResponseIds: [],
+  }, async (pathname, body) => {
+    assert.equal(pathname, "/api/model/respond");
+    assert.equal(body.request_id, requestId);
+    return { status: 200, body: { accepted: true } };
+  });
+
+  const wrong = await harness.send({
+    type: "CYBER_ASSISTANT_RESPONSE",
+    task_id: TASK_ID,
+    response_id: "response-wrong",
+    request_id: "b".repeat(32),
+    text: "This response belongs to another request.",
+  }, contentSender);
+  assert.equal(wrong.ok, false);
+  assert.equal(harness.fetchCalls.length, 0);
+  assert.equal(harness.getState().pendingModelRequest.request_id, requestId);
+
+  const accepted = await harness.send({
+    type: "CYBER_ASSISTANT_RESPONSE",
+    task_id: TASK_ID,
+    response_id: "response-correct",
+    request_id: requestId,
+    text: "{\"plan\":\"valid\"}",
+  }, contentSender);
+  assert.equal(accepted.ok, true);
+  assert.equal(harness.fetchCalls.length, 1);
+  assert.equal(harness.getState().pendingModelRequest, null);
+  assert.ok(harness.getState().completedProviderRequestIds.includes(requestId));
+
+  const duplicate = await harness.send({
+    type: "CYBER_ASSISTANT_RESPONSE",
+    task_id: TASK_ID,
+    response_id: "response-duplicate",
+    request_id: requestId,
+    text: "{\"plan\":\"valid\"}",
+  }, contentSender);
+  assert.equal(duplicate.ok, true);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(harness.fetchCalls.length, 1);
+}
+
 async function testApprovalMessageFromChatGPTTabIsRejected() {
   const harness = makeHarness({
     active: true, activated: true, taskId: TASK_ID, tabId: TAB_ID,
@@ -298,8 +350,9 @@ async function testStopSessionClearsStoredToken() {
   await testUserInstructionSubmitsCoreTaskAndReturnsCompletedResult();
   await testPanelApprovalCallsCoreApprovalEndpointAndReturnsState();
   await testPanelRejectionCallsCoreAndLeavesTaskBlocked();
+  await testProviderResponseRequiresExactRequestCorrelation();
   await testApprovalMessageFromChatGPTTabIsRejected();
-  process.stdout.write("5 Chrome service-worker integration tests passed.\n");
+  process.stdout.write("7 Chrome service-worker integration tests passed.\n");
 })().catch(error => {
   process.stderr.write((error && error.stack) || String(error));
   process.exitCode = 1;
