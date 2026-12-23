@@ -100,6 +100,8 @@ jobs:
         run: |
           set -o pipefail
           python -m unittest discover -s tests -p 'test_chrome_task_service.py' -v 2>&1 | tee chrome_task_service_tests.log
+      - name: Chrome provider to CYBER core end-to-end test
+        run: python -m unittest discover -s tests -p 'test_chrome_task_e2e.py' -v
       - name: Upload Chrome task test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
