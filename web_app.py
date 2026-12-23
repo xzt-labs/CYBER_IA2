@@ -45,6 +45,7 @@ MAX_OBJECTIVE_CHARS = 24_000
 MAX_CAPTURE_BYTES = 98_304
 MAX_CAPTURE_CHARS = 20_000
 MAX_SESSION_BYTES = 16_384
+MAX_TASKS_PER_SESSION = 12
 DEFAULT_PORT = 8765
 
 
@@ -440,6 +441,9 @@ def create_server(
                         return
                     if session.get("current_task_status") not in {None, "completed", "failed", "cancelled"}:
                         self._send_json(409, {"error": "The current task is not in a terminal state."})
+                        return
+                    if len(session.get("executions", {})) >= MAX_TASKS_PER_SESSION:
+                        self._send_json(429, {"error": "The session task budget is exhausted."})
                         return
                     if session.get("planning_input_id") is not None:
                         self._send_json(409, {"error": "Another task submission is active for this session."})
