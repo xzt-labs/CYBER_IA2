@@ -204,6 +204,7 @@ class ChromeTaskServiceTests(unittest.TestCase):
         registry.approve(pending["approval_id"], task["task_id"])
         changed_step = dict(step, description="Run a different operation")
         self.assertFalse(registry.consume(task, changed_step))
+        self.assertTrue(registry.consume(task, step))
         self.assertFalse(registry.consume(task, step))
 
     def test_approval_cannot_be_reused_for_another_execution(self):
