@@ -117,7 +117,7 @@ class ChatGPTWebGateway:
             tool_calls=tuple(calls),
             provider=self.provider,
             model=self.model,
-            raw_metadata={"transport": "chrome-bridge", "protocol": "CYBER_MODEL_RESPONSE_V1"},
+            raw_metadata={"transport": "chrome-provider-adapter", "protocol": "CYBER_MODEL_RESPONSE_V1"},
         )
 
 
