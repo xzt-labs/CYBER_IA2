@@ -17,7 +17,9 @@ from typing import Any
 
 from agent_router import RoleBasedStepExecutor
 from execution_ledger import ExecutionLedger
-from task_contract import TASK_ID, create_task, load_task_checkpoint
+from task_contract import (
+    TASK_ID, create_task, load_task_checkpoint, save_task_checkpoint, transition_task,
+)
 from task_orchestrator import OrchestrationError, resume_task, run_task
 from task_planner import TaskPlanner, TaskPlanningError
 from task_supervisor import SupervisedStepExecutor
@@ -255,6 +257,12 @@ class ChromeTaskService:
         self.planner_provider = getattr(planner_gateway, "provider", "unknown")
         self.planner_model = getattr(planner_gateway, "model", "unknown")
         self.max_total_tool_calls = max_total_tool_calls
+        self._execution_locks: dict[str, threading.RLock] = {}
+        self._execution_locks_lock = threading.Lock()
+
+    def _execution_lock(self, execution_id: str) -> threading.RLock:
+        with self._execution_locks_lock:
+            return self._execution_locks.setdefault(execution_id, threading.RLock())
 
     def submit(
         self,
@@ -319,6 +327,10 @@ class ChromeTaskService:
         }
 
     def resume(self, execution_id: str) -> dict[str, Any]:
+        with self._execution_lock(execution_id):
+            return self._resume_unlocked(execution_id)
+
+    def _resume_unlocked(self, execution_id: str) -> dict[str, Any]:
         result = resume_task(
             execution_id, self.executor,
             checkpoint_root=self.checkpoint_root, ledger=self.ledger,
@@ -330,16 +342,37 @@ class ChromeTaskService:
         }
 
     def approve_and_resume(self, execution_id: str, approval_id: str) -> dict[str, Any]:
-        self.approvals.approve(approval_id, execution_id)
-        return self.resume(execution_id)
+        with self._execution_lock(execution_id):
+            self.approvals.approve(approval_id, execution_id)
+            return self._resume_unlocked(execution_id)
 
     def reject_approval(self, execution_id: str, approval_id: str) -> dict[str, Any]:
-        rejected = self.approvals.reject(approval_id, execution_id)
-        return {
-            "execution_id": execution_id,
-            "rejected_approval": rejected,
-            "pending_approval": self.approvals.pending_for_task(execution_id),
-        }
+        with self._execution_lock(execution_id):
+            pending = self.approvals.pending_for_task(execution_id)
+            if pending is None or pending.get("approval_id") != approval_id:
+                raise ChromeTaskServiceError(
+                    "Approval is unknown, expired, or bound to another task."
+                )
+            restored = load_task_checkpoint(execution_id, root=self.checkpoint_root)
+            task = restored["task"]
+            if task.get("status") != "blocked":
+                raise ChromeTaskServiceError(
+                    "Only a blocked task can be cancelled by rejecting its pending step."
+                )
+            cancelled = transition_task(
+                task, "cancelled", reason="human_rejected_step",
+            )
+            save_task_checkpoint(
+                cancelled, root=self.checkpoint_root, ledger=self.ledger,
+            )
+            rejected = self.approvals.reject(approval_id, execution_id)
+            return {
+                "execution_id": execution_id,
+                "rejected_approval": rejected,
+                "task": cancelled,
+                "task_status": cancelled["status"],
+                "pending_approval": self.approvals.pending_for_task(execution_id),
+            }
 
 
 __all__ = [
