@@ -23,6 +23,23 @@ class ChromeGPTSessionContractTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in contract["capabilities"]], ["git.status"])
         self.assertTrue(contract["policy"]["default_deny"])
 
+    def test_capabilities_are_isolated_between_contracts(self):
+        first = build_session_contract("Check status", "autonomous", "task-isolation-1")
+        first["capabilities"][0]["name"] = "shell"
+        first["capabilities"][0]["available_in"].append("untrusted")
+        first["capabilities"][0]["arguments_schema"]["unexpected"] = True
+
+        second = build_session_contract("Check status", "autonomous", "task-isolation-2")
+        self.assertEqual(
+            second["capabilities"],
+            [{
+                "name": "git.status",
+                "arguments_schema": {},
+                "effect": "read_only",
+                "available_in": ["supervised", "autonomous"],
+            }],
+        )
+
     def test_contract_binds_provider_role_and_keeps_execution_in_cyber(self):
         contract = build_session_contract("Check status", "autonomous", "task-3")
         self.assertEqual(contract["provider_protocol"]["protocol"], "CYBER_MODEL_EXCHANGE_V1")
@@ -35,6 +52,8 @@ class ChromeGPTSessionContractTests(unittest.TestCase):
     def test_rejects_unknown_modes_invalid_objectives_and_identifiers(self):
         invalid = [
             ("x", "unattended", "task-1"),
+            ("x", [], "task-1"),
+            ("x", {}, "task-1"),
             (" ", "supervised", "task-1"),
             ("x" * 8001, "supervised", "task-1"),
             ("x", "autonomous", "../unsafe"),
