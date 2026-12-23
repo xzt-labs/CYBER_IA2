@@ -237,6 +237,10 @@ class ChromeTaskService:
             max_execution_seconds=max_execution_seconds,
         )
         dispatcher = RoleBasedStepExecutor(executors_by_role)
+        providers = {getattr(item, "provider", "unknown") for item in executors_by_role.values()}
+        models = {getattr(item, "model", "unknown") for item in executors_by_role.values()}
+        execution_provider = next(iter(providers)) if len(providers) == 1 else "cyber-role-dispatch"
+        execution_model = next(iter(models)) if len(models) == 1 else "role-mapped"
         supervised = SupervisedStepExecutor(
             dispatcher,
             max_attempts=max_attempts,
@@ -246,6 +250,10 @@ class ChromeTaskService:
         self.executor = _StepApprovalGate(
             supervised, mode=mode, approvals=self.approvals,
         )
+        self.executor.provider = execution_provider
+        self.executor.model = execution_model
+        self.planner_provider = getattr(planner_gateway, "provider", "unknown")
+        self.planner_model = getattr(planner_gateway, "model", "unknown")
         self.max_total_tool_calls = max_total_tool_calls
 
     def submit(
@@ -292,10 +300,12 @@ class ChromeTaskService:
                 **(copy.deepcopy(context) if isinstance(context, dict) else {}),
                 "session_task_id": self.session_task_id,
                 "planner_plan_id": plan["plan_id"],
+                "planner_provider": self.planner_provider,
+                "planner_model": self.planner_model,
             },
             plan=steps,
-            provider=getattr(self.planner.gateway, "provider", "unknown"),
-            model=getattr(self.planner.gateway, "model", "unknown"),
+            provider=self.executor.provider,
+            model=self.executor.model,
         )
         result = run_task(
             task, self.executor,
