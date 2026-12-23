@@ -67,6 +67,16 @@ class ChromeGitStatusRuntimeTests(unittest.TestCase):
         self.assertEqual(report["status"], "indeterminate")
         self.assertEqual(report["claims"][0]["support_source_count"], 0)
 
+    def test_executor_blocks_objectives_outside_git_status_scope(self):
+        task = {
+            "task_id": "chrome-runtime-test-002",
+            "objective": "Modify source files and implement a new feature",
+        }
+        result = self.executor.execute(task, self.step)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "unsupported_objective_for_git_status_runtime")
+        self.assertNotIn("claims", result)
+
     def test_executor_fails_closed_for_tools_outside_its_allowlist(self):
         result = self.executor.execute(
             self.task, {"id": "inspect_git", "allowed_tools": ["shell"]},
