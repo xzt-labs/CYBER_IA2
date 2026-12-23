@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import hashlib
+import copy
 import json
 import os
 import hmac
