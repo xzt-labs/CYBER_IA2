@@ -684,16 +684,19 @@ def create_server(
                     current = active_sessions.get(payload["task_id"])
                     if current is not None:
                         current["pending_approval"] = None
-                        current["current_task_status"] = "blocked"
+                        current["current_task_status"] = result.get("task_status", "cancelled")
                         for record in current.get("executions", {}).values():
                             if record.get("execution_id") == payload["execution_id"]:
                                 record["pending_approval"] = None
-                                record["task_status"] = "blocked"
+                                record["task_status"] = result.get("task_status", "cancelled")
+                                record["task"] = result.get("task")
                                 break
                 self._send_json(200, {
                     "rejected": True,
                     "task_id": payload["task_id"],
                     "execution_id": payload["execution_id"],
+                    "task_status": result.get("task_status", "cancelled"),
+                    "task": result.get("task"),
                     "rejected_approval": result.get("rejected_approval"),
                 })
                 return
