@@ -177,8 +177,9 @@ async function testUserInstructionSubmitsCoreTaskAndReturnsCompletedResult() {
   assert.equal(harness.fetchCalls[0].body.text, "CYBER: inspect the current Git status");
   assert.equal(harness.fetchCalls[1].body.input_id, "input-test-1");
   assert.equal(harness.fetchCalls[1].body.objective, "inspect the current Git status");
-  assert.equal(harness.tabMessages.length, 1);
+  assert.equal(harness.tabMessages.length, 2);
   assert.equal(harness.tabMessages[0].message.type, "CYBER_RETURN_RESULT");
+  assert.equal(harness.tabMessages[1].message.type, "CYBER_TASK_STATE_CHANGED");
   assert.match(harness.tabMessages[0].message.text, /CYBER_TASK_RESULT_V1/);
   assert.doesNotMatch(harness.tabMessages[0].message.text, /\/home\/private\/workspace/);
   assert.doesNotMatch(harness.tabMessages[0].message.text, /must-not-reach-provider/);
