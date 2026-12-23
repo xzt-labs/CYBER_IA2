@@ -1,10 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "CYBER Bridge for ChatGPT",
+  "name": "CYBER para ChatGPT",
   "version": "0.5.0",
-  "description": "Conecta ChatGPT con CYBER en modos supervisado y autónomo con política local.",
+  "description": "Proveedor ChatGPT Web conectado al planificador y orquestador local de CYBER_IA2.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "scripting", "storage", "sidePanel", "alarms"],
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "sidePanel",
+    "alarms"
+  ],
   "host_permissions": [
     "https://chatgpt.com/*",
     "http://127.0.0.1:8765/*"
@@ -12,7 +18,9 @@
   "background": {
     "service_worker": "service_worker.js"
   },
-  "side_panel": { "default_path": "panel.html" },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
   "action": {
     "default_title": "Abrir panel CYBER Bridge"
   }
