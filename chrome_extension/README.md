@@ -99,7 +99,7 @@ El servidor escucha únicamente en `127.0.0.1:8765`. Las rutas de sesión, prove
 ## Escucha y envío
 
 - El lector se ejecuta en la pestaña ChatGPT mientras esa pestaña permanece abierta.
-- Para activar CYBER, envía el mensaje independiente `NEXUS-7 ACTIVAR CYBER`. Después, dirige cada instrucción al Bridge con el prefijo `CYBER:`, por ejemplo: `CYBER: comprueba el estado del repositorio`. No detengas ni reinicies la sesión.
+- Para activar CYBER, envía el mensaje independiente `NEXUS-7 ACTIVAR CYBER`. Después, dirige cada instrucción a CYBER con el prefijo `CYBER:`, por ejemplo: `CYBER: comprueba el estado del repositorio`. No detengas ni reinicies la sesión.
 - Los mensajes normales sin el prefijo `CYBER:` se ignoran. Las instrucciones CYBER se registran con el `task_id` activo; la allowlist y los límites del contrato no cambian.
 - La activación se reinicia al detener la sesión, cerrar la pestaña o cambiar de conversación.
 - El panel lateral puede cerrarse sin detener la escucha.
