@@ -39,6 +39,15 @@ def _supports_git_status_objective(objective: Any) -> bool:
     if not isinstance(objective, str) or not objective.strip():
         return False
     normalized = unicodedata.normalize("NFKD", objective).encode("ascii", "ignore").decode().casefold()
+    negative_intent = (
+        "no necesito", "no quiero", "no hace falta", "no revises", "no compruebes",
+        "no verifiques", "no inspecciones", "no ejecutes", "no hagas",
+        "do not check", "do not inspect", "do not run", "do not execute",
+        "don't check", "don't inspect", "don't run", "don't execute",
+        "never check", "never inspect", "avoid checking", "avoid inspecting",
+    )
+    if any(marker in normalized for marker in negative_intent):
+        return False
     supported_markers = (
         "git status", "git.status", "estado git", "estado del repositorio",
         "estado del repo", "estado del workspace", "working tree status",
