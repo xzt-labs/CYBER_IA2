@@ -112,6 +112,8 @@ stop.addEventListener("click", async () => {
 approve.addEventListener("click", async () => {
   if (!pendingAction) return;
   approve.disabled = true;
+  reject.disabled = true;
+  approve.disabled = true;
   try {
     const response = await chrome.runtime.sendMessage({
       type: "CYBER_APPROVE_TASK_STEP",
@@ -125,6 +127,7 @@ approve.addEventListener("click", async () => {
     status.textContent = error.message || "No se pudo autorizar el paso.";
   } finally {
     approve.disabled = false;
+    reject.disabled = false;
   }
 });
 
@@ -144,6 +147,7 @@ reject.addEventListener("click", async () => {
     status.textContent = error.message || "No se pudo rechazar.";
   } finally {
     reject.disabled = false;
+    approve.disabled = false;
   }
 });
 
