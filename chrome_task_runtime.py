@@ -8,6 +8,7 @@ a new authenticator and cold tests; this module fails closed otherwise.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import unicodedata
 from datetime import datetime, timezone
