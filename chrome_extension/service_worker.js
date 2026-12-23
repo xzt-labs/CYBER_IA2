@@ -482,40 +482,96 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       state.generationCancelled = false;
       state.awaitingCyberResponse = false;
       state.planning = true;
-      state.status = "Instrucción recibida; solicitando un plan validado a TaskPlanner. Sin ejecución de tareas.";
+      state.status = "Instrucción recibida; CYBER está planificando y ejecutando mediante su orquestador.";
       await writeState(state);
       try {
-        const planned = await backend("/api/model/plan", {
+        const executed = await backend("/api/task/submit", {
           task_id: state.taskId,
           input_id: message.input_id,
           objective: normalizedInput
         }, state.token);
         state = await readState();
         if (!state.active) {
-          sendResponse({ ok: false, error: "La sesión se detuvo antes de confirmar el plan." });
+          sendResponse({ ok: false, error: "La sesión se detuvo antes de confirmar el estado de la tarea." });
           return;
         }
-        if (planned.planning_only !== true || planned.execution_started !== false
-            || !planned.plan || !Array.isArray(planned.task_steps)) {
-          throw new Error("TaskPlanner devolvió una respuesta fuera del contrato planning-only.");
+        if (executed.execution_started !== true || !executed.task
+            || typeof executed.execution_id !== "string") {
+          throw new Error(executed.message || executed.error || "CYBER no confirmó el inicio del flujo de ejecución.");
         }
         state.planning = false;
-        state.plan = planned.plan;
-        state.planSteps = planned.task_steps;
+        state.plan = executed.plan || state.plan || null;
+        state.planSteps = Array.isArray(executed.task.plan) ? executed.task.plan : [];
+        state.task = executed.task;
+        state.executionId = executed.execution_id;
+        state.pendingApproval = executed.pending_approval || null;
         state.lastPlanInputId = message.input_id;
-        state.status = "Plan validado por TaskPlanner. Solo planificación: ningún ejecutor ni herramienta fue invocado.";
+        state.status = state.pendingApproval
+          ? "Tarea planificada. CYBER espera autorización humana para ejecutar el paso."
+          : "CYBER devolvió el estado de ejecución: " + (executed.task_status || executed.task.status);
         await writeState(state);
-        sendResponse({ ok: true, planning_only: true, plan_id: planned.plan.plan_id });
+        sendResponse({
+          ok: true, execution_started: true,
+          execution_id: executed.execution_id,
+          task_status: executed.task_status || executed.task.status,
+          approval_required: Boolean(state.pendingApproval),
+        });
       } catch (error) {
         state = await readState();
         if (state.active) {
           state.planning = false;
-          state.plan = null;
-          state.planSteps = null;
-          state.status = "Planificación bloqueada; no se ejecutó ninguna tarea: " + error.message;
+          state.task = null;
+          state.pendingApproval = null;
+          state.status = "Ejecución bloqueada; CYBER no confirmó ninguna acción: " + error.message;
           await writeState(state);
         }
         sendResponse({ ok: false, blocked: true, error: error.message });
+      }
+    } else if (message.type === "CYBER_APPROVE_TASK_STEP"
+        || message.type === "CYBER_REJECT_TASK_STEP") {
+      const state = await readState();
+      if (!state.active || !state.activated || !contentSender(sender, state)
+          || message.task_id !== state.taskId
+          || typeof message.execution_id !== "string"
+          || message.execution_id !== state.executionId
+          || typeof message.approval_id !== "string"
+          || !/^[A-Fa-f0-9]{32}$/.test(message.approval_id)
+          || state.mode !== "supervised" || !state.pendingApproval) {
+        sendResponse({ ok: false, error: "La aprobación no corresponde al paso pendiente de esta sesión." });
+        return;
+      }
+      try {
+        const approved = message.type === "CYBER_APPROVE_TASK_STEP";
+        const result = await backend(
+          approved ? "/api/task/approve" : "/api/task/reject",
+          {
+            task_id: state.taskId,
+            execution_id: state.executionId,
+            approval_id: message.approval_id
+          },
+          state.token
+        );
+        const updated = await readState();
+        if (!updated.active) {
+          sendResponse({ ok: false, error: "La sesión se detuvo antes de confirmar la decisión." });
+          return;
+        }
+        updated.pendingApproval = result.pending_approval || null;
+        if (approved) {
+          updated.task = result.task;
+          updated.planSteps = Array.isArray(result.task?.plan) ? result.task.plan : updated.planSteps;
+          updated.status = "CYBER ejecutó el paso autorizado. Estado: " + (result.task_status || result.task?.status || "desconocido");
+        } else {
+          updated.status = "Autorización rechazada. La tarea permanece bloqueada y no se ejecutará ese paso.";
+        }
+        await writeState(updated);
+        sendResponse({
+          ok: true,
+          approved,
+          task_status: result.task_status || result.task?.status || "blocked"
+        });
+      } catch (error) {
+        sendResponse({ ok: false, error: error.message || "CYBER no pudo procesar la decisión." });
       }
     } else if (message.type === "CYBER_SESSION_CONTEXT_CHANGED") {
       const state = await readState();
