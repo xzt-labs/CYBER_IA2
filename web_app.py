@@ -232,7 +232,7 @@ def create_server(
                 max_bytes = MAX_BODY_BYTES
 
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/input", "/api/task/submit", "/api/task/approve", "/api/task/reject", "/api/model/poll", "/api/model/respond", "/api/model/plan"} else "application/json"
+            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/input", "/api/task/submit", "/api/task/approve", "/api/task/reject", "/api/model/poll", "/api/model/respond"} else "application/json"
             if content_type != expected_content_type:
                 self._send_json(415, {"error": f"Content-Type must be {expected_content_type}."})
                 return
