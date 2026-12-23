@@ -64,8 +64,9 @@ def _supports_git_status_objective(objective: Any) -> bool:
         r"instalar|instala|subir|descargar|actualizar|renombrar|mover)\b"
     )
     negation = re.compile(
-        r"(?:\bno\b|\bsin\b|\bnunca\b|\bnot\b|\bdon't\b|\bdont\b)"
-        r"(?:\s+[a-z]+){0,2}\s*$"
+        r"(?:\bno\b|\bsin\b|\bnunca\b|\bnever\b|\bnot\b|\bdon't\b|\bdont\b|"
+        r"\bwithout\b|\bavoid\b|\bevitar\b|\bevites\b)"
+        r"(?:\s+[a-z]+){0,3}\s*$"
     )
     for match in re.finditer(side_effect, normalized):
         if not negation.search(normalized[max(0, match.start() - 48):match.start()]):
