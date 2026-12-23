@@ -78,7 +78,6 @@ async function startSession(message) {
       mode: message.mode, objective: message.objective.trim(), task_id: taskId
     }, token);
     if (cancelStartingSession) {
-      await backend("/api/session/stop", { task_id: taskId }, token).catch(() => {});
       throw new Error("El inicio de sesión fue cancelado.");
     }
     const state = {
@@ -110,8 +109,11 @@ async function startSession(message) {
     return activeState;
   } catch (error) {
     if (taskId && token) {
-      await backend("/api/session/stop", { task_id: taskId }, token).catch(() => {});
       const latest = await readState();
+      const alreadyStopped = latest.taskId === taskId && !latest.active && !latest.token;
+      if (!alreadyStopped) {
+        await backend("/api/session/stop", { task_id: taskId }, token).catch(() => {});
+      }
       if (latest.taskId === taskId && latest.token === token) {
         await chrome.alarms.clear("cyber-provider-poll");
         const failedState = {
