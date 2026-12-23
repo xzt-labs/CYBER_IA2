@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import hmac
+import re
 from datetime import datetime, timezone
 import threading
 import uuid
@@ -19,7 +20,10 @@ from openai_gateway import OpenAIGateway
 from tool_runtime import ToolRegistry, ToolRuntime
 from workspace_tools import register_workspace_tools
 from chrome_gpt_commands import CommandRejected, execute_command, validate_command
-from chrome_gpt_session import SessionContractError, build_session_contract, render_session_message
+from chrome_gpt_session import (
+    ACTIVATION_PHRASE, INSTRUCTION_PREFIX, SessionContractError,
+    build_session_contract, render_session_message,
+)
 from chatgpt_web_transport import ChatGPTWebTransport, ChatGPTWebTransportError
 from task_planner import TaskPlanner, TaskPlanningError
 
@@ -199,17 +203,17 @@ def create_server(
             if not self._local_request():
                 return
             route_path = urlsplit(self.path).path
-            if route_path not in {"/api/run", "/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve", "/api/session/input", "/api/model/poll", "/api/model/respond", "/api/model/plan"}:
+            if route_path not in {"/api/run", "/api/capture", "/api/command", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/approve", "/api/session/input", "/api/model/poll", "/api/model/respond", "/api/model/plan"}:
                 self._send_json(404, {"error": "Not found."})
                 return
 
-            if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve", "/api/session/input", "/api/model/poll", "/api/model/respond", "/api/model/plan"}:
+            if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/approve", "/api/session/input", "/api/model/poll", "/api/model/respond", "/api/model/plan"}:
                 extension_id = os.environ.get("CYBER_CHROME_EXTENSION_ID", "").strip()
                 expected_origin = f"chrome-extension://{extension_id}" if extension_id else ""
                 if (not extension_id or self.headers.get("Origin") != expected_origin):
                     self._send_json(403, {"error": "Extension origin rejected."})
                     return
-                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else (MAX_SESSION_BYTES if route_path in {"/api/session", "/api/session/stop", "/api/session/approve", "/api/session/input"} else MAX_CAPTURE_BYTES)
+                max_bytes = MAX_COMMAND_BYTES if route_path == "/api/command" else (MAX_SESSION_BYTES if route_path in {"/api/session", "/api/session/activate", "/api/session/stop", "/api/session/approve", "/api/session/input"} else MAX_CAPTURE_BYTES)
             else:
                 expected_origin = f"http://127.0.0.1:{self.server.server_port}"
                 if self.headers.get("Origin") != expected_origin:
@@ -218,7 +222,7 @@ def create_server(
                 max_bytes = MAX_BODY_BYTES
 
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/stop", "/api/session/approve", "/api/session/input", "/api/model/poll", "/api/model/respond", "/api/model/plan"} else "application/json"
+            expected_content_type = "text/plain" if route_path in {"/api/capture", "/api/command", "/api/session", "/api/session/activate", "/api/session/stop", "/api/session/approve", "/api/session/input", "/api/model/poll", "/api/model/respond", "/api/model/plan"} else "application/json"
             if content_type != expected_content_type:
                 self._send_json(415, {"error": f"Content-Type must be {expected_content_type}."})
                 return
@@ -266,6 +270,7 @@ def create_server(
                     active_sessions[payload["task_id"]] = {
                         "contract": contract,
                         "stopped": False,
+                        "activated": False,
                         "action_ids": set(),
                         "approved_action_ids": set(),
                         "executing": False,
@@ -281,6 +286,33 @@ def create_server(
                 })
                 return
 
+            if route_path == "/api/session/activate":
+                required = {"task_id", "phrase", "extension_id", "token"}
+                if (not isinstance(payload, dict) or set(payload) != required
+                        or not all(isinstance(payload.get(key), str) for key in required)):
+                    self._send_json(400, {"error": "Expected task_id, phrase and local authentication fields."})
+                    return
+                expected_token = os.environ.get("CYBER_CHROME_EXTENSION_TOKEN", "").strip()
+                if (payload["extension_id"] != extension_id or not expected_token
+                        or not hmac.compare_digest(payload["token"].encode("utf-8"), expected_token.encode("utf-8"))):
+                    self._send_json(403, {"error": "Extension authentication failed."})
+                    return
+                if not hmac.compare_digest(payload["phrase"], ACTIVATION_PHRASE):
+                    self._send_json(403, {"error": "Activation phrase rejected."})
+                    return
+                with session_lock:
+                    session = active_sessions.get(payload["task_id"])
+                    if session is None or session["stopped"]:
+                        self._send_json(404, {"error": "Active session not found."})
+                        return
+                    duplicate = session.get("activated") is True
+                    session["activated"] = True
+                self._send_json(200, {
+                    "activated": True, "duplicate": duplicate,
+                    "task_id": payload["task_id"],
+                })
+                return
+
             if route_path == "/api/session/input":
                 required = {"task_id", "input_id", "text", "extension_id", "token"}
                 if (not isinstance(payload, dict) or set(payload) != required
@@ -292,19 +324,32 @@ def create_server(
                         or not hmac.compare_digest(payload["token"].encode("utf-8"), expected_token.encode("utf-8"))):
                     self._send_json(403, {"error": "Extension authentication failed."})
                     return
-                input_text = payload["text"].strip()
+                raw_input = payload["text"].strip()
                 input_id = payload["input_id"].strip()
-                if (not input_text or len(input_text) > 8_000
+                prefix = INSTRUCTION_PREFIX
+                if (not raw_input or len(raw_input) > 8_000 + len(prefix) + 1
                         or not input_id or len(input_id) > 128):
                     self._send_json(400, {"error": "User input must contain 1 to 8000 characters and a valid input_id."})
                     return
+                match = re.fullmatch(r"CYBER:\s*(.{1,8000})", raw_input, flags=re.IGNORECASE | re.DOTALL)
+                if match is None or not match.group(1).strip():
+                    self._send_json(400, {"error": "User input must begin with the CYBER: prefix."})
+                    return
+                input_text = match.group(1).strip()
                 with session_lock:
                     session = active_sessions.get(payload["task_id"])
                     if session is None or session["stopped"]:
                         self._send_json(404, {"error": "Active session not found."})
                         return
+                    if not session.get("activated"):
+                        self._send_json(403, {"error": "Session activation is required before accepting instructions."})
+                        return
                     inputs = session.setdefault("user_inputs", [])
-                    if any(item["input_id"] == input_id for item in inputs):
+                    duplicate = next((item for item in inputs if item["input_id"] == input_id), None)
+                    if duplicate is not None:
+                        if duplicate["text"] != input_text:
+                            self._send_json(409, {"error": "Input ID was already used with different content."})
+                            return
                         self._send_json(200, {"accepted": True, "duplicate": True})
                         return
                     inputs.append({
@@ -358,6 +403,16 @@ def create_server(
                     session = active_sessions.get(payload["task_id"])
                     if session is None or session["stopped"]:
                         self._send_json(404, {"error": "Active session not found."})
+                        return
+                    if not session.get("activated"):
+                        self._send_json(403, {"error": "Session activation is required before planning."})
+                        return
+                    registered_input = next(
+                        (item for item in session.get("user_inputs", []) if item["input_id"] == input_id),
+                        None,
+                    )
+                    if registered_input is None or registered_input["text"] != objective:
+                        self._send_json(409, {"error": "Planning request does not match a registered CYBER input."})
                         return
                     if session.get("last_plan_input_id") == input_id and isinstance(session.get("last_plan"), dict):
                         self._send_json(200, {
@@ -452,6 +507,9 @@ def create_server(
                     if session is None or session["stopped"]:
                         self._send_json(404, {"error": "Active session not found."})
                         return
+                    if not session.get("activated"):
+                        self._send_json(403, {"error": "Session activation is required before this operation."})
+                        return
                 try:
                     request = model_transport.poll(payload["task_id"])
                 except ChatGPTWebTransportError:
@@ -477,6 +535,9 @@ def create_server(
                     if session is None or session["stopped"]:
                         self._send_json(404, {"error": "Active session not found."})
                         return
+                    if not session.get("activated"):
+                        self._send_json(403, {"error": "Session activation is required before this operation."})
+                        return
                 try:
                     model_transport.respond(payload["task_id"], payload["request_id"], payload["response"])
                 except ChatGPTWebTransportError:
@@ -500,6 +561,9 @@ def create_server(
                     session = active_sessions.get(payload["task_id"])
                     if session is None or session["stopped"]:
                         self._send_json(404, {"error": "Active session not found."})
+                        return
+                    if not session.get("activated"):
+                        self._send_json(403, {"error": "Session activation is required before this operation."})
                         return
                     if session["contract"]["mode"] != "supervised":
                         self._send_json(403, {"error": "Human approval is only valid in supervised mode."})
@@ -538,6 +602,9 @@ def create_server(
                     session = active_sessions.get(order["task_id"])
                     if session is None or session["stopped"]:
                         self._send_json(403, {"error": "No active CYBER session for this task."})
+                        return
+                    if not session.get("activated"):
+                        self._send_json(403, {"error": "Session activation is required before this operation."})
                         return
                     if session["executing"]:
                         self._send_json(409, {"error": "Another action is already executing for this session."})
