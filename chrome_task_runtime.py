@@ -48,6 +48,13 @@ def _supports_git_status_objective(objective: Any) -> bool:
     )
     if any(marker in normalized for marker in negative_intent):
         return False
+    explanatory_intent = (
+        "explain", "what is", "what does", "how to", "how does",
+        "meaning of", "define", "explica", "que es", "como funciona",
+        "como usar", "para que sirve",
+    )
+    if any(marker in normalized for marker in explanatory_intent):
+        return False
     supported_markers = (
         "git status", "git.status", "estado git", "estado del repositorio",
         "estado del repo", "estado del workspace", "working tree status",
