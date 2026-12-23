@@ -70,7 +70,7 @@ En modo supervisado, cada paso que invoque herramientas queda bloqueado hasta re
 - La fábrica debe devolver una instancia de `ChromeTaskService`, con ejecutores por rol y un verificador que implemente `verify(result)` y exija al menos dos fuentes independientes.
 - La allowlist entregada a la fábrica procede del contrato de sesión; la fábrica no puede ampliarla.
 
-La fábrica recibe los argumentos `planner_gateway`, `workspace`, `session_task_id`, `mode`, `allowed_tools`, `checkpoint_root` y `ledger_path`. Debe configurar los ejecutores locales y el verificador real, y construir `ChromeTaskService` con esos componentes. No se incluye un verificador de producción por defecto: si no existe uno confiable, el backend responde con error y no ejecuta la tarea. Las pruebas frías usan dobles de prueba explícitos; no sustituyen la configuración ni la validación del verificador real.
+La fábrica integrada por defecto es `chrome_task_runtime:build_chrome_task_service`. Solo admite `git.status`: ejecuta una observación mediante ToolRuntime y la contrasta con una segunda inspección Git CLI de solo lectura; `IndependentEvidenceVerifier` autentica ambas rutas antes de aceptar el paso. La fábrica recibe `planner_gateway`, `workspace`, `session_task_id`, `mode`, `allowed_tools`, `checkpoint_root` y `ledger_path`. Puedes sustituirla mediante `CYBER_CHROME_TASK_RUNTIME_FACTORY=modulo:funcion`, pero la nueva fábrica debe devolver `ChromeTaskService` y aportar un autenticador real con al menos dos grupos de evidencia. No se permite ampliar la allowlist sin un autenticador específico y pruebas frías nuevas.
 
 ## Instalar o actualizar
 
@@ -88,7 +88,7 @@ Desde la raíz del repositorio:
 export CYBER_CHROME_EXTENSION_ID='ID_ACTUAL_DE_CHROME'
 export CYBER_CHROME_EXTENSION_TOKEN="$(openssl rand -hex 32)"
 export CYBER_CHROME_TASKS_ENABLED=1
-export CYBER_CHROME_TASK_RUNTIME_FACTORY='mi_runtime:crear_servicio_chrome'
+export CYBER_CHROME_TASK_RUNTIME_FACTORY='chrome_task_runtime:build_chrome_task_service'
 python3 web_app.py --workspace "$PWD"
 ```
 
