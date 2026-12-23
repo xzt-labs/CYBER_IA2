@@ -446,9 +446,16 @@ def create_server(
                         and capability.get("effect") == "read_only"
                         for capability in capabilities
                     )
+                    task_service = session.get("task_service")
+                    pending_runtime_approval = (
+                        task_service.approvals.pending_for_task(session.get("current_execution_id"))
+                        if task_service is not None and session.get("current_execution_id")
+                        else None
+                    )
                     blocked_read_only_can_replan = (
                         current_status == "blocked"
                         and session.get("pending_approval") is None
+                        and pending_runtime_approval is None
                         and read_only_session
                     )
                     if current_status not in {None, "completed", "failed", "cancelled"} and not blocked_read_only_can_replan:
