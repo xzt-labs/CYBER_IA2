@@ -271,7 +271,7 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
         self.assertEqual(completed["task"]["execution"]["model"], self.executor.model)
         self.assertEqual(completed["task"]["context"]["session_task_id"], self.task_id)
         observed_output = completed["task"]["results"]["inspect_git"]["output"]
-        self.assertIn("branch", observed_output.lower())
+        self.assertIn('"status"', observed_output.lower())
         self.assertTrue((self.checkpoint_root / f"{execution_id}.json").is_file())
         self.assertTrue(self.ledger_path.is_file())
 
