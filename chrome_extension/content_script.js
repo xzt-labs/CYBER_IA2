@@ -128,6 +128,8 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     if (typeof text !== "string" || !text.trim() || text.length > 40000) {
       throw new Error("Texto de sesión no válido.");
     }
+    const taskId = runtime.taskId;
+    const sessionGeneration = runtime.sessionGeneration;
     runtime.providerSubmittedTexts.add(text.trim());
     if (runtime.providerSubmittedTexts.size > 32) {
       runtime.providerSubmittedTexts.delete(runtime.providerSubmittedTexts.values().next().value);
@@ -135,7 +137,10 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     setComposerText(text);
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, 120));
-      if (!runtime.active) throw new Error("La sesión fue detenida antes del envío.");
+      if (!runtime.active || runtime.taskId !== taskId
+          || runtime.sessionGeneration !== sessionGeneration) {
+        throw new Error("La sesión cambió antes del envío.");
+      }
       const button = sendButton();
       if (button && !button.disabled) {
         button.click();
@@ -387,6 +392,8 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
     runtime.processingInput = true;
     runtime.cancelled = false;
     await reportDiagnostic("instruction_intercepted_before_chatgpt_submission");
+    if (!runtime.active || runtime.taskId !== taskId
+        || runtime.sessionGeneration !== sessionGeneration) return;
     try {
       const response = await chrome.runtime.sendMessage({
         type: "CYBER_USER_INPUT",
@@ -518,6 +525,7 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
       runtime.responseIdsByNode = new WeakMap();
       runtime.processedUserNodes = new WeakSet();
       runtime.taskId = message.task_id;
+      const sessionGeneration = runtime.sessionGeneration;
       runtime.conversationPath = location.pathname.startsWith("/c/") ? location.pathname : null;
       runtime.lastProcessedNode = assistantNodes().at(-1) || null;
       runtime.lastProcessedUserNode = userNodes().at(-1) || null;
@@ -529,6 +537,11 @@ if (!globalThis.__CYBER_PROVIDER_RUNTIME__) {
         initialUserNodeCount: userNodes().length
       });
       submitText(message.message).then(() => {
+        if (!runtime.active || runtime.taskId !== message.task_id
+            || runtime.sessionGeneration !== sessionGeneration) {
+          sendResponse({ ok: false, error: "La sesión cambió durante el envío del contrato." });
+          return;
+        }
         reportDiagnostic("contract_submitted");
         sendResponse({ ok: true });
       }).catch(error => {
