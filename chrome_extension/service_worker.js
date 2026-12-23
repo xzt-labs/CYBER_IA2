@@ -381,15 +381,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           : "CYBER devolvió el estado de ejecución: " + (executed.task_status || executed.task.status);
         await writeState(state);
         if (!state.pendingApproval && ["completed", "failed", "cancelled"].includes(executed.task.status)) {
-          await deliverToChatGPT(state, {
-            protocol: "CYBER_TASK_RESULT_V1",
-            task_id: state.taskId,
-            execution_id: executed.execution_id,
-            task: executed.task,
-          });
-          state = await readState();
-          state.status = "Resultado de tarea entregado a ChatGPT; espera una nueva instrucción CYBER.";
-          await writeState(state);
+          try {
+            await deliverToChatGPT(state, {
+              protocol: "CYBER_TASK_RESULT_V1",
+              task_id: state.taskId,
+              execution_id: executed.execution_id,
+              task: executed.task,
+            });
+            state = await readState();
+            state.status = "Resultado de tarea entregado a ChatGPT; espera una nueva instrucción CYBER.";
+            await writeState(state);
+          } catch (deliveryError) {
+            state.status = "Tarea terminada, pero no se pudo entregar el resultado a ChatGPT: " + deliveryError.message;
+            await writeState(state);
+          }
         }
         sendResponse({
           ok: true, execution_started: true,
@@ -435,7 +440,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           },
           state.token
         );
-        const updated = await readState();
+        let updated = await readState();
         if (!updated.active) {
           sendResponse({ ok: false, error: "La sesión se detuvo antes de confirmar la decisión." });
           return;
@@ -451,15 +456,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await writeState(updated);
         if (approved && !updated.pendingApproval
             && ["completed", "failed", "cancelled"].includes(result.task?.status)) {
-          await deliverToChatGPT(updated, {
-            protocol: "CYBER_TASK_RESULT_V1",
-            task_id: updated.taskId,
-            execution_id: updated.executionId,
-            task: result.task,
-          });
-          updated = await readState();
-          updated.status = "Resultado de tarea entregado a ChatGPT; espera una nueva instrucción CYBER.";
-          await writeState(updated);
+          try {
+            await deliverToChatGPT(updated, {
+              protocol: "CYBER_TASK_RESULT_V1",
+              task_id: updated.taskId,
+              execution_id: updated.executionId,
+              task: result.task,
+            });
+            updated = await readState();
+            updated.status = "Resultado de tarea entregado a ChatGPT; espera una nueva instrucción CYBER.";
+            await writeState(updated);
+          } catch (deliveryError) {
+            updated.status = "Tarea terminada, pero no se pudo entregar el resultado a ChatGPT: " + deliveryError.message;
+            await writeState(updated);
+          }
         }
         sendResponse({
           ok: true,
