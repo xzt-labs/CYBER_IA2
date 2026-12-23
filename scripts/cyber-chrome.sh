@@ -103,8 +103,12 @@ start() {
   [[ -n "$PYTHON" && -x "$PYTHON" ]] || die "Python 3 no está disponible."
   command -v xdg-open >/dev/null 2>&1 || die "No se encontró xdg-open."
   mkdir -p "$STATE_DIR"
-  if is_running && health_check; then
-    info "El backend ya está activo."
+  if is_running; then
+    if health_check; then
+      info "El backend ya está activo."
+    else
+      die "Hay un proceso del backend (PID $(cat "$PIDFILE")) que no responde. No se iniciará otro; revisa el registro: $LOGFILE"
+    fi
   else
     if [[ -s "$PIDFILE" ]]; then rm -f "$PIDFILE"; fi
     info "Iniciando backend local en 127.0.0.1:8765…"
