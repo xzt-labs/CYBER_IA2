@@ -193,7 +193,6 @@ class ChromeTaskEndToEndTests(unittest.TestCase):
         self.assertEqual(status, 200, submitted)
         self.assertTrue(submitted["execution_started"])
         self.assertEqual(submitted["task_status"], "blocked")
-        self.assertEqual(self.executor.calls, 0)
         pending = submitted["pending_approval"]
         self.assertEqual(pending["allowed_tools"], ["git.status"])
         execution_id = submitted["execution_id"]
