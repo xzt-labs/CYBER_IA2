@@ -428,6 +428,9 @@ def create_server(
                         or not input_id or len(input_id) > 128):
                     self._send_json(400, {"error": "Task instruction or input_id is invalid."})
                     return
+                execution_id = "chrome-" + hashlib.sha256(
+                    (payload["task_id"] + ":" + input_id).encode("utf-8")
+                ).hexdigest()[:40]
                 with session_lock:
                     session = active_sessions.get(payload["task_id"])
                     if session is None or session["stopped"]:
@@ -482,6 +485,7 @@ def create_server(
                         self._send_json(409, {"error": "Another task submission is active for this session."})
                         return
                     session["planning_input_id"] = input_id
+                    session["current_execution_id"] = execution_id
                     contract = copy.deepcopy(session["contract"])
                     user_inputs = copy.deepcopy(session.get("user_inputs", []))
                     prior_executions = copy.deepcopy(list(session.get("executions", {}).values())[-12:])
@@ -536,14 +540,10 @@ def create_server(
                                     if current is None or current["stopped"]:
                                         raise ChromeTaskServiceError("Session stopped during runtime initialization.")
                                     current["task_service"] = service
-                    execution_id = "chrome-" + hashlib.sha256(
-                        (payload["task_id"] + ":" + input_id).encode("utf-8")
-                    ).hexdigest()[:40]
                     with session_lock:
                         current = active_sessions.get(payload["task_id"])
                         if current is None or current["stopped"]:
                             raise ChromeTaskServiceError("Session stopped before task execution began.")
-                        current["current_execution_id"] = execution_id
                         current["task_service"] = service
                     context = {
                         "session_task_id": payload["task_id"],
