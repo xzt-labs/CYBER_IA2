@@ -363,6 +363,11 @@ async function processAssistantResponse(message, sender) {
         return { ok: false, error: "La solicitud del proveedor ha vencido." };
       }
       state.pendingModelRequest = null;
+      state.completedProviderRequestIds = [
+        ...(Array.isArray(state.completedProviderRequestIds)
+          ? state.completedProviderRequestIds : []),
+        pendingRequest.request_id
+      ].slice(-24);
       state.status = "Respuesta de ChatGPT recibida; confirmando request_id con CYBER.";
       await writeState(state);
       try {
@@ -375,11 +380,6 @@ async function processAssistantResponse(message, sender) {
         if (!state.active) {
           return { ok: false, error: "La sesión se detuvo antes de confirmar la respuesta del proveedor." };
         }
-        state.completedProviderRequestIds = [
-          ...(Array.isArray(state.completedProviderRequestIds)
-            ? state.completedProviderRequestIds : []),
-          pendingRequest.request_id
-        ].slice(-24);
         state.status = "Respuesta del proveedor aceptada por CYBER para la solicitud correlacionada.";
         await writeState(state);
         return { ok: true };
