@@ -25,8 +25,9 @@ from workspace_tools import register_workspace_tools
 AGENT_ID = "git_inspector"
 CLAIM_ID = "git-status-observation"
 CLAIM_STATEMENT = (
-    "El estado del repositorio fue observado mediante ToolRuntime y una "
-    "inspección Git CLI independiente, ambas de solo lectura."
+    "El estado del mismo repositorio local fue contrastado mediante dos "
+    "métodos de observación de solo lectura: ToolRuntime y Git CLI. "
+    "Cada observación se autentica nuevamente durante la verificación."
 )
 TOOL_SOURCE_ID = "cyber-tool-runtime:git.status"
 TOOL_GROUP = "cyber-tool-runtime"
