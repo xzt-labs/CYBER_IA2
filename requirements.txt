@@ -1,0 +1,3 @@
+# Dependencias de ejecucion de CYBER_IA2.
+# El minimo es una eleccion conservadora; no se ha probado con versiones anteriores.
+cryptography>=42

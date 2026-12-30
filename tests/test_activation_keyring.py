@@ -156,6 +156,128 @@ class ActivationKeyringTests(unittest.TestCase):
                 checkpoint_store=self.checkpoint, clock=self.clock,
             )
 
+    def _snapshot_with(self, **changes):
+        changed = dict(self.snapshot)
+        changed.update(changes)
+        return self._envelope(changed, ("authority-1", "authority-2"))
+
+    def test_accepts_three_signatures(self):
+        envelope = self._envelope(self.snapshot, ("authority-1", "authority-2", "authority-3"))
+        self.assertEqual(self._provider(envelope)()["revision"], 2)
+
+    def test_rejects_more_than_three_signatures(self):
+        envelope = self._envelope(self.snapshot, ("authority-1", "authority-2", "authority-3"))
+        envelope["signatures"].append(dict(envelope["signatures"][0]))
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(envelope)()
+
+    def test_rejects_ttl_longer_than_five_minutes(self):
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(self._snapshot_with(expires_at="2026-12-18T20:05:00Z"))()
+
+    def test_rejects_snapshot_issued_in_the_future(self):
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(self._snapshot_with(issued_at="2026-12-18T20:01:00Z"))()
+
+    def test_rejects_timestamp_without_timezone(self):
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(self._snapshot_with(issued_at="2026-12-18T19:59:00"))()
+
+    def test_rejects_unknown_schema(self):
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(self._snapshot_with(schema="other-schema-v9"))()
+
+    def test_rejects_boolean_revision(self):
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(self._snapshot_with(revision=True))()
+
+    def test_rejects_unexpected_snapshot_field(self):
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(self._snapshot_with(unexpected=1))()
+
+    def test_rejects_malformed_promotion_keys(self):
+        for bad in (base64.b64encode(b"x" * 31).decode(), "not base64!!", 123):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ActivationKeyringError):
+                    self._provider(self._snapshot_with(keys={"promotion-2026-01": bad}))()
+
+    def test_rejects_too_many_promotion_keys(self):
+        key = base64.b64encode(b"k" * 32).decode()
+        keys = {f"promotion-{i:03d}": key for i in range(129)}
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(self._snapshot_with(keys=keys))()
+
+    def test_rejects_snapshot_larger_than_64_kib(self):
+        revoked = [f"revoked-key-{i:05d}" for i in range(6000)]
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(self._snapshot_with(revoked_key_ids=revoked))()
+
+    def test_rejects_clock_returning_naive_datetime(self):
+        self.clock._now = lambda: datetime(2026, 12, 18, 20, 0)
+        with self.assertRaises(ActivationKeyringError):
+            self._provider()()
+
+    def test_rejects_missing_checkpoint(self):
+        store = MemoryCheckpoint()
+        store.read = lambda: None
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(checkpoint=store)()
+
+    def test_same_revision_replay_is_accepted_without_new_cas(self):
+        first = self._provider()()
+        calls = []
+        original = self.checkpoint.compare_and_set
+        self.checkpoint.compare_and_set = lambda *args: calls.append(args) or original(*args)
+        second = self._provider()()
+        self.assertEqual(second["fingerprint"], first["fingerprint"])
+        self.assertEqual(calls, [])
+
+    def test_accepts_when_a_concurrent_caller_committed_the_same_snapshot(self):
+        store = MemoryCheckpoint()
+
+        def lost_race(expected, new, fingerprint):
+            store.value = {"revision": new, "fingerprint": fingerprint}
+            return False
+
+        store.compare_and_set = lost_race
+        self.assertEqual(self._provider(checkpoint=store)()["revision"], 2)
+
+    def test_rejects_when_cas_is_lost_to_a_different_snapshot(self):
+        store = MemoryCheckpoint()
+
+        def lost_race(expected, new, fingerprint):
+            store.value = {"revision": new, "fingerprint": "b" * 64}
+            return False
+
+        store.compare_and_set = lost_race
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(checkpoint=store)()
+
+    def test_rejects_when_cas_reports_success_but_stored_state_differs(self):
+        store = MemoryCheckpoint()
+        original = store.compare_and_set
+
+        def lying_cas(expected, new, fingerprint):
+            original(expected, new, "c" * 64)
+            return True
+
+        store.compare_and_set = lying_cas
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(checkpoint=store)()
+
+    def test_rejects_keyring_that_expires_during_checkpoint_io(self):
+        store = MemoryCheckpoint()
+        original = store.compare_and_set
+
+        def slow_cas(expected, new, fingerprint):
+            result = original(expected, new, fingerprint)
+            self.now = datetime(2026, 12, 18, 20, 4, tzinfo=timezone.utc)
+            return result
+
+        store.compare_and_set = slow_cas
+        with self.assertRaises(ActivationKeyringError):
+            self._provider(checkpoint=store)()
+
 
 if __name__ == "__main__":
     unittest.main()

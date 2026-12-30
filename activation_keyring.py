@@ -166,14 +166,19 @@ class AuthenticatedActivationKeyringProvider:
                 if fingerprint != old_fingerprint:
                     raise ActivationKeyringError("Keyring changed without revision increment.")
             else:
-                if self._checkpoint.compare_and_set(old_revision, revision, fingerprint) is not True:
-                    raise ActivationKeyringError("Keyring checkpoint CAS failed or was ambiguous.")
+                cas_result = self._checkpoint.compare_and_set(old_revision, revision, fingerprint)
+                # The durable checkpoint is the source of truth. A concurrent caller may have
+                # committed this very snapshot first (our CAS lost) or the CAS outcome may be
+                # ambiguous: in both cases accept only if the stored state is exactly this snapshot.
                 committed = self._checkpoint.read()
                 if (not isinstance(committed, Mapping) or set(committed) != {"revision", "fingerprint"}
                         or type(committed.get("revision")) is not int
                         or committed.get("revision") != revision
                         or committed.get("fingerprint") != fingerprint):
-                    raise ActivationKeyringError("Keyring checkpoint read-after-write mismatch.")
+                    raise ActivationKeyringError(
+                        "Keyring checkpoint read-after-write mismatch." if cas_result is True
+                        else "Keyring checkpoint CAS failed or was ambiguous."
+                    )
             end = self._clock()
             if (not isinstance(end, datetime) or end.tzinfo is None or end.utcoffset() is None
                     or expires <= end.astimezone(timezone.utc)):
